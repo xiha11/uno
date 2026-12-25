@@ -44,14 +44,13 @@ pnpm build
 pnpm start
 ```
 
-`pnpm build` 产出服务端的单文件包（`packages/server/dist/index.js`，依赖已内联，运行时不需要 node_modules）和网页端静态文件（`packages/web/dist/`）。`pnpm start` 以单进程、单端口同时提供网页页面和健康检查（默认 <http://localhost:3000>）。
+`pnpm build` 产出服务端的单文件包（`packages/server/dist/index.js`，依赖已内联，运行时不需要 node_modules）和网页端静态文件（`packages/web/dist/`）。`pnpm start` 以单进程、单端口同时提供网页页面（固定取自 `packages/web/dist`）和健康检查（默认 <http://localhost:3000>）。
 
 可用的环境变量：
 
 | 变量 | 作用 | 默认值 |
 | --- | --- | --- |
 | `PORT` | 服务端监听端口 | `3000` |
-| `STATIC_DIR` | 网页端静态文件目录，不设时取 server 包同级的 `web/dist` | 无 |
 | `VITE_GAME_NAME` | 网页端显示的游戏名，构建期读取（构建前设置，或参照 `packages/web/.env.example`） | `UNO` |
 
 ## Docker
@@ -102,4 +101,4 @@ pnpm build
 pnpm check:runtime-deps
 ```
 
-GitHub Actions（`.github/workflows/ci.yml`）在推送到 `main` 和所有 Pull Request 时跑同一套命令。
+GitHub Actions（`.github/workflows/ci.yml`）在每次推送到任意分支、以及所有 Pull Request 时跑同一套命令。
