@@ -32,10 +32,10 @@ pnpm dev
 
 打开 <http://localhost:5173>。`pnpm dev` 会并行启动两个进程：
 
-- 服务端（`@uno/server`，默认端口 3000，`tsx watch` 运行，改动源码后自动重启）
+- 服务端（`@uno/server`，默认端口 1357，`tsx watch` 运行，改动源码后自动重启）
 - 网页端（Vite 开发服务器，默认端口 5173）
 
-Vite 开发服务器把 `/api` 和 `/ws` 请求代理到 `http://127.0.0.1:$PORT` 的服务端，因此一条命令起两个进程、浏览器只访问 5173。服务端健康检查地址是 `http://127.0.0.1:3000/api/health`（经代理则为 `http://localhost:5173/api/health`）。
+Vite 开发服务器把 `/api` 和 `/ws` 请求代理到 `http://127.0.0.1:$PORT` 的服务端，因此一条命令起两个进程、浏览器只访问 5173。服务端健康检查地址是 `http://127.0.0.1:1357/api/health`（经代理则为 `http://localhost:5173/api/health`）。
 
 ## 构建与运行
 
@@ -44,20 +44,20 @@ pnpm build
 pnpm start
 ```
 
-`pnpm build` 产出服务端的单文件包（`packages/server/dist/index.js`，依赖已内联，运行时不需要 node_modules）和网页端静态文件（`packages/web/dist/`）。`pnpm start` 以单进程、单端口同时提供网页页面（固定取自 `packages/web/dist`）和健康检查（默认 <http://localhost:3000>）。
+`pnpm build` 产出服务端的单文件包（`packages/server/dist/index.js`，依赖已内联，运行时不需要 node_modules）和网页端静态文件（`packages/web/dist/`）。`pnpm start` 以单进程、单端口同时提供网页页面（固定取自 `packages/web/dist`）和健康检查（默认 <http://localhost:1357>）。
 
 可用的环境变量：
 
 | 变量 | 作用 | 默认值 |
 | --- | --- | --- |
-| `PORT` | 服务端监听端口 | `3000` |
+| `PORT` | 服务端监听端口 | `1357` |
 | `VITE_GAME_NAME` | 网页端显示的游戏名，构建期读取（构建前设置，或参照 `packages/web/.env.example`） | `UNO` |
 
 ## Docker
 
 ```sh
 docker build -t uno:dev .
-docker run -d --rm --name uno -p 3000:3000 uno:dev
+docker run -d --rm --name uno -p 1357:1357 uno:dev
 ```
 
 镜像内以非 root 用户运行，带 HEALTHCHECK。换一个宿主机端口跑：
@@ -69,8 +69,8 @@ docker run -d --rm --name uno -p 8080:8080 -e PORT=8080 uno:dev
 验证（返回 `{"status":"ok"}` 即健康）：
 
 ```sh
-curl http://localhost:3000/api/health
-curl http://localhost:3000/
+curl http://localhost:1357/api/health
+curl http://localhost:1357/
 ```
 
 ## 根脚本一览

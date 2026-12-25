@@ -3,7 +3,7 @@ import process from "node:process";
 import { serve } from "@hono/node-server";
 import { createApp } from "./app.js";
 
-const DEFAULT_PORT = 3000;
+const DEFAULT_PORT = 1357;
 
 // 空或缺省用默认端口；其余必须是 1–65535 的整数
 function parsePort(rawPort: string | undefined): number {
