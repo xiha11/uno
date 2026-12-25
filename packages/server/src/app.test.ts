@@ -35,7 +35,7 @@ describe("健康检查", () => {
   });
 });
 
-describe("静态托管", () => {
+describe("静态文件", () => {
   it("访问根路径返回 index.html 并带 no-cache", async () => {
     const app = createApp({ staticDir: staticRoot });
     const res = await app.request("/");
