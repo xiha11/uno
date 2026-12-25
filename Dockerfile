@@ -8,7 +8,7 @@ RUN pnpm install --frozen-lockfile
 RUN pnpm build
 
 # 运行阶段：只有两份 dist，保持 packages/server/dist 与 packages/web/dist 的相对位置，
-# 服务端按这个相对位置找静态目录，不需要 STATIC_DIR
+# 服务端按这个相对位置找静态目录
 FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production PORT=3000
