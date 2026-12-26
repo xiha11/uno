@@ -434,8 +434,9 @@ describe("功能牌：+2", () => {
       }
       const playedCard = view.hand.find((card) => card.id === plusTwo.cardId);
       const victim = player === "p1" ? "p2" : "p1";
-      const victimCount = view.players.find((seat) => seat.playerId === victim)
-        ?.handCount;
+      const victimCount = view.players.find(
+        (seat) => seat.playerId === victim,
+      )?.handCount;
       const result = submitAction(current, player, plusTwo);
       if (!result.ok) {
         throw new Error(`合法动作被拒：${result.reason}`);
@@ -602,6 +603,64 @@ describe("摸牌", () => {
         cardId: "red-9-2",
       }),
     ).toEqual({ ok: false, reason: "illegal_card" });
+  });
+
+  // 种子 105：首张数字 blue-4-2（方向 backward，p1 先手），摸牌堆顶是
+  // blue-reverse-2——与当前颜色同色的功能牌，摸到时能出。
+  it("摸到能出的功能牌时可以出：落地并结算效果", () => {
+    const match = twoPlayerMatch(105);
+    const drawn = submitAction(match, "p1", { type: "draw" });
+    if (!drawn.ok) {
+      throw new Error(`摸牌被拒：${drawn.reason}`);
+    }
+    expect(drawn.events).toEqual([{ type: "drew", playerId: "p1", count: 1 }]);
+    const own = getView(drawn.match, "p1");
+    expect(own.phase).toBe("awaiting_play_drawn");
+    expect(own.drawnCard).toEqual({
+      id: "blue-reverse-2",
+      kind: "reverse",
+      color: "blue",
+    });
+    expect(own.legalActions).toEqual([
+      { type: "play_drawn", cardId: "blue-reverse-2" },
+      { type: "keep_drawn" },
+    ]);
+    const result = submitAction(drawn.match, "p1", {
+      type: "play_drawn",
+      cardId: "blue-reverse-2",
+    });
+    if (!result.ok) {
+      throw new Error(`合法动作被拒：${result.reason}`);
+    }
+    // 两人局里反转等同跳过：p2 失去回合，方向不变
+    expect(result.events).toEqual([
+      {
+        type: "played",
+        playerId: "p1",
+        card: { id: "blue-reverse-2", kind: "reverse", color: "blue" },
+      },
+      { type: "skipped", playerId: "p2" },
+    ]);
+    const view = getView(result.match, "p1");
+    expect(view.currentPlayerId).toBe("p1");
+    expect(view.direction).toBe("backward");
+  });
+
+  it("摸到能出的功能牌时也可以放弃：轮到下一位，手牌保留", () => {
+    const match = twoPlayerMatch(105);
+    const drawn = submitAction(match, "p1", { type: "draw" });
+    if (!drawn.ok) {
+      throw new Error(`摸牌被拒：${drawn.reason}`);
+    }
+    const result = submitAction(drawn.match, "p1", { type: "keep_drawn" });
+    if (!result.ok) {
+      throw new Error(`放弃被拒：${result.reason}`);
+    }
+    expect(result.events).toEqual([]);
+    const view = getView(result.match, "p1");
+    expect(view.phase).toBe("awaiting_play");
+    expect(view.currentPlayerId).toBe("p2");
+    expect(view.players.map((seat) => seat.handCount)).toEqual([8, 7]);
   });
 });
 

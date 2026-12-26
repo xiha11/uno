@@ -384,9 +384,7 @@ function canPlayCard(
     return true;
   }
   if (card.kind === "number") {
-    return (
-      discardTop.kind === "number" && card.value === discardTop.value
-    );
+    return discardTop.kind === "number" && card.value === discardTop.value;
   }
   return discardTop.kind === card.kind;
 }
@@ -538,8 +536,7 @@ function resolveActionCard(
   events: MatchEvent[];
 } {
   const count = players.length;
-  const playerIdOf = (index: number): string =>
-    players[index]?.playerId ?? "";
+  const playerIdOf = (index: number): string => players[index]?.playerId ?? "";
   // 两人局的反转等同跳过（方向不变，下一位失去回合）
   if (card.kind === "skip" || (card.kind === "reverse" && count === 2)) {
     const victim = stepFrom(direction, count, actorIndex);
@@ -588,11 +585,7 @@ function resolveActionCard(
  * 一张有颜色的牌落地（hands 里已经移除了这张牌）：产生 played 事件、换当前颜色；
  * 手牌出完则对局结束（功能牌不结算效果），否则结算效果并轮到下一位。
  */
-function landCard(
-  state: MatchState,
-  card: Card,
-  hands: Card[][],
-): MatchResult {
+function landCard(state: MatchState, card: Card, hands: Card[][]): MatchResult {
   const playerId = state.players[state.currentPlayerIndex]?.playerId ?? "";
   const discardPile = [...state.discardPile, { ...card }];
   const events: MatchEvent[] = [
@@ -634,6 +627,14 @@ function landCard(
       }),
       events,
     };
+  }
+  if (
+    card.kind !== "skip" &&
+    card.kind !== "reverse" &&
+    card.kind !== "draw_two"
+  ) {
+    // canPlayCard 不放行万能牌和 +4，能走到这里的只有功能牌
+    throw new Error("对局状态不完整");
   }
   const resolved = resolveActionCard(
     card,

@@ -286,7 +286,12 @@ describe("首张功能牌", () => {
     expect(getOpeningEvents(match)).toEqual([
       {
         type: "match_started",
-        openingCard: { id: "green-1-2", kind: "number", color: "green", value: 1 },
+        openingCard: {
+          id: "green-1-2",
+          kind: "number",
+          color: "green",
+          value: 1,
+        },
         direction: "backward",
       },
     ]);
