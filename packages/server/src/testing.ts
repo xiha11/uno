@@ -10,8 +10,9 @@ import {
   type ConnectionHandler,
   type ProtocolServerOptions,
 } from "./connection.js";
+import type { RandomSource } from "./random.js";
 
-// 协议测试工具：进程内启动服务器、内存假客户端、假时钟。
+// 协议测试工具：进程内启动服务器、内存假客户端、假时钟、假随机源。
 // 之后所有协议测试都从这里建服务器，不占真实网络端口。
 
 interface TimerEntry {
@@ -60,6 +61,31 @@ export function createFakeClock(startAt = 0): FakeClock {
         }
       }
       now = target;
+    },
+  };
+}
+
+/**
+ * 确定性的假随机源：同一种子产生同一序列，测试据此断言可复现的房间码和凭据。
+ * 内部用 mulberry32 伪随机；上界契约与真随机源一致。
+ */
+export function createFakeRandomSource(seed = 1): RandomSource {
+  let state = seed >>> 0;
+  return {
+    nextInt(maxExclusive) {
+      if (
+        !Number.isInteger(maxExclusive) ||
+        maxExclusive < 1 ||
+        maxExclusive > 2 ** 48
+      ) {
+        throw new Error(`假随机源上界无效：${maxExclusive}`);
+      }
+      state = (state + 0x6d2b79f5) | 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      const unit = ((t ^ (t >>> 14)) >>> 0) / 2 ** 32;
+      return Math.min(maxExclusive - 1, Math.floor(unit * maxExclusive));
     },
   };
 }
