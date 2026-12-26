@@ -4,14 +4,20 @@ import {
   type CreateRoomMessage,
   type ErrorMessageCode,
   type HouseRules,
+  type IllegalActionReason,
   type JoinRoomMessage,
   type Match,
+  type MatchAction,
+  type MatchEvent,
   type RemoveSeatMessage,
   type RoomSeat,
   type RoomSnapshot,
+  type RoomSnapshotMessage,
   type RoomState,
   createMatch,
+  getLegalActions,
   getView,
+  submitAction,
 } from "@uno/shared";
 import type { Clock, Session } from "./connection.js";
 import type { RandomSource } from "./random.js";
@@ -21,6 +27,9 @@ import type { RandomSource } from "./random.js";
 
 /** 房间空闲多久删除：自创建或最近一次状态变化起算 */
 export const ROOM_IDLE_EXPIRE_MS = 2 * 60 * 60 * 1000;
+
+/** AI 和托管断线真人从轮到自己到提交动作的延迟 */
+export const AUTO_ACTION_DELAY_MS = 1500;
 
 export const MAX_SEATS = 8;
 export const NICKNAME_MAX_LENGTH = 16;
@@ -41,6 +50,13 @@ const NOT_IN_LOBBY_TEXT = "只有在大厅里才能这样做";
 const NOT_ENOUGH_PLAYERS_TEXT = "至少需要 2 名玩家才能开始";
 const ROOM_IN_MATCH_TEXT = "该房间正在对局，暂时无法加入";
 const ALREADY_IN_ROOM_TEXT = "你已经在房间里了，请先离开当前房间";
+/** 动作被拒的原因文案；reason 是规则引擎给出的，服务器不重新判断 */
+const ILLEGAL_ACTION_TEXTS: Record<IllegalActionReason, string> = {
+  not_your_turn: "还没轮到你",
+  wrong_phase: "现在不能这样操作",
+  illegal_card: "这张牌现在不能出",
+  unknown_card: "没有这张牌",
+};
 /** 对局的随机种子取值空间：uint32，与规则引擎的种子归一化一致 */
 const MATCH_SEAT_SEED_EXCLUSIVE = 2 ** 32;
 
@@ -52,6 +68,8 @@ interface RoomMember {
   credential: string;
   /** 真人当前绑定的连接；AI 没有连接。对局中断线时置回 undefined（座位保留） */
   session?: Session;
+  /** 自上次给这位成员发快照以来积攒的对局事件；断线真人的队列一直累积到重连 */
+  pendingEvents: MatchEvent[];
 }
 
 interface Room {
@@ -67,6 +85,8 @@ interface Room {
   match?: Match;
   /** 空闲过期定时器的取消函数；每次状态变化重排 */
   cancelIdleTimer: () => void;
+  /** 自动行动定时器的取消函数；同一时间至多一个，每次状态变化先取消再重排 */
+  cancelAutoActionTimer: () => void;
 }
 
 export interface RoomRegistry {
@@ -79,10 +99,13 @@ export interface RoomRegistry {
 export interface RoomRegistryOptions {
   random: RandomSource;
   clock: Clock;
+  /** 自动行动延迟；不传用 AUTO_ACTION_DELAY_MS */
+  autoActionDelayMs?: number;
 }
 
 export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   const { random, clock } = options;
+  const autoActionDelayMs = options.autoActionDelayMs ?? AUTO_ACTION_DELAY_MS;
   const rooms = new Map<string, Room>();
   let nextPlayerNumber = 0;
 
@@ -163,10 +186,26 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   /** 状态变化后向房间里每位真人下发各自过滤后的快照；AI 没有连接，收不到 */
   function broadcastSnapshot(room: Room): void {
     for (const member of room.members) {
-      member.session?.send({
+      const message: RoomSnapshotMessage = {
         type: "room_snapshot",
         room: buildSnapshot(room, member),
-      });
+      };
+      // 对局事件随快照下发：发给本人后清掉他的积压队列
+      if (room.match !== undefined && member.pendingEvents.length > 0) {
+        message.events = member.pendingEvents;
+        member.pendingEvents = [];
+      }
+      member.session?.send(message);
+    }
+  }
+
+  /** 这次对局状态变化产生的事件，记到每位成员的名下，等下次广播随快照带走 */
+  function appendEvents(room: Room, events: MatchEvent[]): void {
+    if (events.length === 0) {
+      return;
+    }
+    for (const member of room.members) {
+      member.pendingEvents.push(...events);
     }
   }
 
@@ -182,6 +221,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
 
   function deleteRoom(room: Room): void {
     room.cancelIdleTimer();
+    room.cancelAutoActionTimer();
     rooms.delete(room.code);
     for (const member of room.members) {
       if (member.session !== undefined) {
@@ -226,6 +266,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (member.session !== undefined) {
       unbind(room, member.session);
     }
+    // 成员变动会改变座位的在线状态：作废旧的自动行动定时器，下面重排
+    room.cancelAutoActionTimer();
     if (!room.members.some((current) => !current.isAi)) {
       // 房间里没有真人了：房间删除，无人需要通知
       deleteRoom(room);
@@ -251,6 +293,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (member === undefined) {
       return;
     }
+    if (room.state === "match") {
+      // 对局中离开等同断线：座位保留到对局结束，托管由自动行动接管
+      handleDisconnectDuringMatch(session, room);
+      return;
+    }
     removeMember(room, member);
   }
 
@@ -264,6 +311,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     unbind(room, session);
     touchRoom(room);
     broadcastSnapshot(room);
+    // 断线可能让轮到的座位失去真人连接：重排自动行动
+    scheduleAutoActionIfNeeded(room);
   }
 
   function handleRemoveSeat(
@@ -343,6 +392,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       nickname: nextAiNickname(room),
       isAi: true,
       credential: "",
+      pendingEvents: [],
     };
     room.members.push(member);
     touchRoom(room);
@@ -382,6 +432,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       isAi: false,
       credential: newCredential(),
       session,
+      pendingEvents: [],
     };
     const room: Room = {
       code: newRoomCode(),
@@ -391,6 +442,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       houseRules: { stacking: false, sevenZero: false, jumpIn: false },
       nextAiNumber: 0,
       cancelIdleTimer: () => {},
+      cancelAutoActionTimer: () => {},
     };
     rooms.set(room.code, room);
     sessionRooms.set(session, room);
@@ -435,12 +487,119 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       isAi: false,
       credential: newCredential(),
       session,
+      pendingEvents: [],
     };
     room.members.push(member);
     sessionRooms.set(session, room);
     touchRoom(room);
     session.send({ type: "room_joined", credential: member.credential });
     broadcastSnapshot(room);
+  }
+
+  /**
+   * 把一个对局动作提交给规则引擎并把成功的结果落进房间：
+   * 更新对局、事件记到成员名下、重排空闲定时器、广播带事件的快照。
+   * 失败返回原因且状态不变；房间不在对局中一律按 wrong_phase 拒绝。
+   */
+  function commitAction(
+    room: Room,
+    playerId: string,
+    action: MatchAction,
+  ): { ok: false; reason: IllegalActionReason } | { ok: true } {
+    const match = room.match;
+    if (room.state !== "match" || match === undefined) {
+      return { ok: false, reason: "wrong_phase" };
+    }
+    const result = submitAction(match, playerId, action);
+    if (!result.ok) {
+      return result;
+    }
+    room.match = result.match;
+    appendEvents(room, result.events);
+    touchRoom(room);
+    broadcastSnapshot(room);
+    scheduleAutoActionIfNeeded(room);
+    return { ok: true };
+  }
+
+  /**
+   * 每次对局状态变化（或成员在线状态变化）后看轮到谁：轮到 AI 或已断线的真人时，
+   * 先取消旧的定时器再排一个新的，到点走和真人完全相同的提交路径。
+   * 轮到在线真人、对局已结束或房间不在对局中时不排。
+   */
+  function scheduleAutoActionIfNeeded(room: Room): void {
+    room.cancelAutoActionTimer();
+    const match = room.match;
+    if (room.state !== "match" || match === undefined) {
+      return;
+    }
+    const viewer = room.members[0];
+    if (viewer === undefined) {
+      return;
+    }
+    const view = getView(match, viewer.playerId);
+    if (view.phase === "finished") {
+      return;
+    }
+    const current = room.members.find(
+      (member) => member.playerId === view.currentPlayerId,
+    );
+    if (current === undefined) {
+      return;
+    }
+    if (!current.isAi && current.session !== undefined) {
+      return;
+    }
+    room.cancelAutoActionTimer = clock.setTimeout(() => {
+      runAutoAction(room, current);
+    }, autoActionDelayMs);
+  }
+
+  /** 自动行动到点：取合法动作随机挑一个提交，commitAction 里接着重排下一位 */
+  function runAutoAction(room: Room, member: RoomMember): void {
+    const match = room.match;
+    if (room.state !== "match" || match === undefined) {
+      return;
+    }
+    const actions = getLegalActions(match, member.playerId);
+    if (actions.length === 0) {
+      return;
+    }
+    const action = actions[random.nextInt(actions.length)];
+    if (action === undefined) {
+      return;
+    }
+    commitAction(room, member.playerId, action);
+  }
+
+  /** 真人的对局动作：从连接反查房间，成功广播新快照，失败只回发给发信人 */
+  function handleMatchAction(session: Session, action: MatchAction): void {
+    const room = sessionRooms.get(session);
+    if (room === undefined) {
+      sendError(
+        session,
+        ERROR_CODES.ILLEGAL_ACTION,
+        ILLEGAL_ACTION_TEXTS.wrong_phase,
+      );
+      return;
+    }
+    const member = room.members.find((current) => current.session === session);
+    if (member === undefined) {
+      sendError(
+        session,
+        ERROR_CODES.ILLEGAL_ACTION,
+        ILLEGAL_ACTION_TEXTS.wrong_phase,
+      );
+      return;
+    }
+    const result = commitAction(room, member.playerId, action);
+    if (!result.ok) {
+      sendError(
+        session,
+        ERROR_CODES.ILLEGAL_ACTION,
+        ILLEGAL_ACTION_TEXTS[result.reason],
+      );
+    }
   }
 
   /** 开始对局：仅房主、仅大厅、至少 2 名玩家；对局对象存在房间上 */
@@ -482,6 +641,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     room.match = match;
     touchRoom(room);
     broadcastSnapshot(room);
+    // 开始对局那一次暂不附带开局事件（getOpeningEvents 尚未从 @uno/shared 导出）
+    scheduleAutoActionIfNeeded(room);
   }
 
   return {
@@ -504,6 +665,12 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
           return;
         case "start_match":
           handleStartMatch(session);
+          return;
+        case "play":
+        case "draw":
+        case "play_drawn":
+        case "keep_drawn":
+          handleMatchAction(session, message);
           return;
       }
     },

@@ -85,6 +85,57 @@ describe("编码", () => {
     );
   });
 
+  it("出牌消息编码为 JSON 文本", () => {
+    expect(encodeClientMessage({ type: "play", cardId: "red-5-1" })).toBe(
+      '{"type":"play","cardId":"red-5-1"}',
+    );
+  });
+
+  it("摸牌消息编码为 JSON 文本", () => {
+    expect(encodeClientMessage({ type: "draw" })).toBe('{"type":"draw"}');
+  });
+
+  it("出刚摸到的牌消息编码为 JSON 文本", () => {
+    expect(
+      encodeClientMessage({ type: "play_drawn", cardId: "blue-5-2" }),
+    ).toBe('{"type":"play_drawn","cardId":"blue-5-2"}');
+  });
+
+  it("放弃出刚摸到的牌消息编码为 JSON 文本", () => {
+    expect(encodeClientMessage({ type: "keep_drawn" })).toBe(
+      '{"type":"keep_drawn"}',
+    );
+  });
+
+  it("带对局事件的快照编码为 JSON 文本", () => {
+    const room: RoomSnapshot = {
+      roomCode: "AB2D",
+      state: "match",
+      hostPlayerId: "p1",
+      seats: [
+        { playerId: "p1", nickname: "阿明", isAi: false, connected: true },
+      ],
+      houseRules: { stacking: false, sevenZero: false, jumpIn: false },
+      you: { playerId: "p1" },
+    };
+    expect(
+      encodeServerMessage({
+        type: "room_snapshot",
+        room,
+        events: [
+          {
+            type: "played",
+            playerId: "p1",
+            card: { id: "red-5-1", kind: "number", color: "red", value: 5 },
+          },
+          { type: "drew", playerId: "p2", count: 1 },
+        ],
+      }),
+    ).toBe(
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"match","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":true}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"events":[{"type":"played","playerId":"p1","card":{"id":"red-5-1","kind":"number","color":"red","value":5}},{"type":"drew","playerId":"p2","count":1}]}',
+    );
+  });
+
   it("被移出消息编码为 JSON 文本", () => {
     expect(encodeServerMessage({ type: "kicked" })).toBe('{"type":"kicked"}');
   });
@@ -234,6 +285,47 @@ describe("解码客户端消息", () => {
       message: { type: "start_match" },
     });
   });
+
+  it("出牌消息解码成功，多余字段忽略", () => {
+    expect(
+      decodeClientMessage('{"type":"play","cardId":"red-5-1","extra":1}'),
+    ).toEqual({ ok: true, message: { type: "play", cardId: "red-5-1" } });
+  });
+
+  it("摸牌消息解码成功，多余字段忽略", () => {
+    expect(decodeClientMessage('{"type":"draw","extra":1}')).toEqual({
+      ok: true,
+      message: { type: "draw" },
+    });
+  });
+
+  it("出刚摸到的牌消息解码成功，多余字段忽略", () => {
+    expect(
+      decodeClientMessage(
+        '{"type":"play_drawn","cardId":"blue-5-2","extra":1}',
+      ),
+    ).toEqual({
+      ok: true,
+      message: { type: "play_drawn", cardId: "blue-5-2" },
+    });
+  });
+
+  it("放弃出刚摸到的牌消息解码成功，多余字段忽略", () => {
+    expect(decodeClientMessage('{"type":"keep_drawn","extra":1}')).toEqual({
+      ok: true,
+      message: { type: "keep_drawn" },
+    });
+  });
+
+  it.each([
+    ["出牌缺 cardId", '{"type":"play"}'],
+    ["出牌 cardId 是数字", '{"type":"play","cardId":42}'],
+    ["出牌 cardId 是 null", '{"type":"play","cardId":null}'],
+    ["出刚摸到的牌缺 cardId", '{"type":"play_drawn"}'],
+    ["出刚摸到的牌 cardId 是数字", '{"type":"play_drawn","cardId":42}'],
+  ])("非法输入（%s）返回失败", (_name, text) => {
+    expect(decodeClientMessage(text)).toEqual({ ok: false });
+  });
 });
 
 describe("解码服务器消息", () => {
@@ -362,6 +454,54 @@ describe("解码服务器消息", () => {
     const room = { ...validRoom, state: "match", match };
     expect(
       decodeServerMessage(JSON.stringify({ type: "room_snapshot", room })),
+    ).toEqual({ ok: false });
+  });
+
+  it("快照带事件列表时解码成功：事件是数组即放行，内容不逐项校验", () => {
+    const room = { ...validRoom, state: "match" };
+    const events = [
+      {
+        type: "played",
+        playerId: "p1",
+        card: { id: "red-5-1", kind: "number", color: "red", value: 5 },
+      },
+      { type: "drew", playerId: "p2", count: 1 },
+      // 规则线之后还会增加事件类型：未知形状也原样放行
+      { type: "some_future_event", payload: { nested: true } },
+    ];
+    expect(
+      decodeServerMessage(
+        JSON.stringify({ type: "room_snapshot", room, events }),
+      ),
+    ).toEqual({
+      ok: true,
+      message: { type: "room_snapshot", room, events },
+    });
+  });
+
+  it("快照带空事件列表时解码成功", () => {
+    const room = { ...validRoom, state: "match" };
+    expect(
+      decodeServerMessage(
+        JSON.stringify({ type: "room_snapshot", room, events: [] }),
+      ),
+    ).toEqual({
+      ok: true,
+      message: { type: "room_snapshot", room, events: [] },
+    });
+  });
+
+  it.each([
+    ["events 是对象", { type: "played" }],
+    ["events 是 null", null],
+    ["events 是数字", 42],
+    ["events 是字符串", "nope"],
+  ])("非法快照（%s）返回失败", (_name, events) => {
+    const room = { ...validRoom, state: "match" };
+    expect(
+      decodeServerMessage(
+        JSON.stringify({ type: "room_snapshot", room, events }),
+      ),
     ).toEqual({ ok: false });
   });
 
