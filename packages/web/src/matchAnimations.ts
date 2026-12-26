@@ -27,6 +27,26 @@ export function incomingEvents(
   return current.slice(prefix);
 }
 
+/**
+ * 消费事件列表（纯函数）：已消费列表 + 最新列表 → 刚到的批次与推进后的已消费列表。
+ * 牌桌与最近动作提示都持有已消费列表（useRef）：事件列表每次变化调用一次，
+ * 先分发返回的 incoming，再把返回的 consumed 存回 ref。events 还没到
+ * （undefined）视为还没有列表、批次为空；两个入参都不修改。
+ */
+export function consumeEvents(
+  consumed: ReadonlyArray<MatchEvent> | undefined,
+  events: ReadonlyArray<MatchEvent> | undefined,
+): {
+  incoming: ReadonlyArray<MatchEvent>;
+  consumed: ReadonlyArray<MatchEvent>;
+} {
+  const current = events ?? [];
+  return {
+    incoming: incomingEvents(consumed ?? [], current),
+    consumed: current,
+  };
+}
+
 /** 出牌者相对桌心的方位，决定弃牌堆顶新牌滑入动画的来向 */
 export type DealInDirection = "left" | "right" | "top" | "bottom";
 

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { MatchEvent } from "@uno/client-core";
 import type { NicknameEntry } from "./describeEvent";
-import { incomingEvents } from "./matchAnimations";
+import { consumeEvents } from "./matchAnimations";
 import {
   appendRecentActionLines,
   recentActionLines,
@@ -15,7 +15,7 @@ import styles from "./RecentActions.module.css";
 // 现在跨批次追加，只在对局开始（批次里有 match_started）时清空；
 // 累积与裁剪的算法在 recentActionLines.appendRecentActionLines（纯函数，有单测）。
 // 「这一批」= 本次事件列表相对上一次新增的部分（快照附带的是自上次以来的
-// 新事件，累积列表里的分界用 matchAnimations.incomingEvents 的公共前缀算）。
+// 新事件，累积列表里的分界用 matchAnimations.consumeEvents 的公共前缀算）。
 // 没有事件时显示占位文案。更新时读屏只朗读新增的行：可见块不再挂 aria-live
 // （避免整块重读），另设一块视觉隐藏的 live 区，内容是每批新增的行。
 
@@ -50,8 +50,11 @@ export default function RecentActions({
   const consumedEventsRef = useRef<ReadonlyArray<MatchEvent>>(events);
 
   useEffect(() => {
-    const incoming = incomingEvents(consumedEventsRef.current, events);
-    consumedEventsRef.current = events;
+    const { incoming, consumed } = consumeEvents(
+      consumedEventsRef.current,
+      events,
+    );
+    consumedEventsRef.current = consumed;
     if (incoming.length === 0) {
       return;
     }

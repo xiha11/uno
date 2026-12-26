@@ -8,7 +8,9 @@ import { normalizeRoomCode, ROOM_CODE_LENGTH } from "./roomCode";
 import { useRoomStore } from "./roomStore";
 import { advanceSoloFlow } from "./soloFlow";
 import ConnectionStatusText from "./ConnectionStatusText";
+import ErrorText from "./ErrorText";
 import { roomClient } from "./unoClient";
+import { useSubmit } from "./useSubmit";
 import styles from "./App.module.css";
 
 // 首页：填昵称，单机（建房加 1 个 AI 并立刻开局），建房，或输入房间码去加入页。
@@ -18,8 +20,6 @@ export default function HomePage() {
   const status = useConnectionStore((state) => state.status);
   const nickname = useProfileStore((state) => state.nickname);
   const setNickname = useProfileStore((state) => state.setNickname);
-  const error = useRoomStore((state) => state.error);
-  const clearError = useRoomStore((state) => state.clearError);
   const kicked = useRoomStore((state) => state.kicked);
   const setKicked = useRoomStore((state) => state.setKicked);
   const roomExpired = useRoomStore((state) => state.roomExpired);
@@ -27,8 +27,8 @@ export default function HomePage() {
   const roomLost = useRoomStore((state) => state.roomLost);
   const setRoomLost = useRoomStore((state) => state.setRoomLost);
   const pendingSubmit = useRoomStore((state) => state.pendingSubmit);
-  const setPendingSubmit = useRoomStore((state) => state.setPendingSubmit);
   const setSoloStep = useRoomStore((state) => state.setSoloStep);
+  const submit = useSubmit();
   const [roomCodeInput, setRoomCodeInput] = useState("");
 
   const connected = status === "connected";
@@ -36,33 +36,29 @@ export default function HomePage() {
   const roomCodeReady = roomCode.length === ROOM_CODE_LENGTH;
 
   function handleCreateRoom() {
-    clearError();
     setKicked(undefined);
     setRoomExpired(false);
     setRoomLost(false);
     // 走普通建房（玩家自己调整 AI 数量与开局时机），取消可能残留的「单机」流程
     setSoloStep("idle");
-    // 在途保护：提交后禁用，收到房间快照或错误、或连接断开时由桥接处解除
-    setPendingSubmit(true);
-    const trimmed = nickname.trim();
-    roomClient.createRoom(trimmed === "" ? undefined : trimmed);
+    // 昵称原样发出：服务器会剔除危险字符并去首尾空白，全空白时用随机昵称
+    submit(() => roomClient.createRoom(nickname));
   }
 
   // 「单机」（规格第 19 行：1 名真人加 1 到 7 个 AI，立刻开局）：点一下就
   // 连续完成建房、加 1 个 AI、开始对局。三步由 unoClient.ts 的桥接按
   // soloFlow 状态机推进——每步等上一步的快照再发下一条；在途保护覆盖全程。
   function handleSolo() {
-    clearError();
     setKicked(undefined);
     setRoomExpired(false);
     setRoomLost(false);
     const { step, action } = advanceSoloFlow("idle", { kind: "start" });
     setSoloStep(step);
-    setPendingSubmit(true);
-    if (action === "create_room") {
-      const trimmed = nickname.trim();
-      roomClient.createRoom(trimmed === "" ? undefined : trimmed);
-    }
+    submit(() => {
+      if (action === "create_room") {
+        roomClient.createRoom(nickname);
+      }
+    });
   }
 
   function handleGoToJoin() {
@@ -138,11 +134,7 @@ export default function HomePage() {
           网络已重新连上，但你已不在房间中
         </p>
       )}
-      {error && (
-        <p className={styles.error} role="alert">
-          {error.message}
-        </p>
-      )}
+      <ErrorText />
     </section>
   );
 }

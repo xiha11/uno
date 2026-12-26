@@ -18,6 +18,7 @@ export type {
   MatchOutcome,
   MatchRanking,
   MatchView,
+  PlayDirection,
   RoomSeat,
   RoomSnapshot,
 } from "@uno/shared";

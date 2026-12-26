@@ -10,6 +10,7 @@ import {
 import { realClock, type Clock, type UnoClient } from "./client.js";
 import { createClockSync } from "./clockSync.js";
 import type { CredentialStorage, RoomStorage } from "./storage.js";
+import { subscribe } from "./subscribe.js";
 
 // 房间状态与动作：建房、加入、离开、移出座位，凭据保存与大厅快照订阅；
 // 凭据重连（连接建立时凭持久化的房间和凭据找回座位）与房间链路的连接状态；
@@ -373,15 +374,8 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
       client.send({ type: "leave_room" });
       // 立刻挂上离开闩：之后到达的（在途）快照一律忽略，见 room_snapshot 处理器
       detached = true;
-      credentialStorage.clear();
-      roomStorage?.clear();
-      matchEvents = [];
-      clearTurn();
       // 未连接时 send 已丢弃消息，但本地状态照清：离开是玩家的明确意图
-      if (room !== undefined) {
-        room = undefined;
-        notifyRoom(undefined);
-      }
+      forgetRoom();
     },
     removeSeat(playerId) {
       client.send({ type: "remove_seat", playerId });
@@ -433,56 +427,32 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     },
     getMatchEvents: () => [...matchEvents],
     onMatchEvents(listener) {
-      matchEventListeners.add(listener);
-      return () => {
-        matchEventListeners.delete(listener);
-      };
+      return subscribe(matchEventListeners, listener);
     },
     getRoom: () => room,
     getTurnDeadline: () => turnDeadline,
     remainingMs: remainingTurnMs,
     onTurnTick(listener) {
-      turnListeners.add(listener);
-      return () => {
-        turnListeners.delete(listener);
-      };
+      return subscribe(turnListeners, listener);
     },
     onRoomChange(listener) {
-      roomListeners.add(listener);
-      return () => {
-        roomListeners.delete(listener);
-      };
+      return subscribe(roomListeners, listener);
     },
     onKicked(listener) {
-      kickedListeners.add(listener);
-      return () => {
-        kickedListeners.delete(listener);
-      };
+      return subscribe(kickedListeners, listener);
     },
     getLinkState: () => linkState,
     onLinkStateChange(listener) {
-      linkListeners.add(listener);
-      return () => {
-        linkListeners.delete(listener);
-      };
+      return subscribe(linkListeners, listener);
     },
     onRoomExpired(listener) {
-      expiredListeners.add(listener);
-      return () => {
-        expiredListeners.delete(listener);
-      };
+      return subscribe(expiredListeners, listener);
     },
     onRoomLost(listener) {
-      roomLostListeners.add(listener);
-      return () => {
-        roomLostListeners.delete(listener);
-      };
+      return subscribe(roomLostListeners, listener);
     },
     onError(listener) {
-      errorListeners.add(listener);
-      return () => {
-        errorListeners.delete(listener);
-      };
+      return subscribe(errorListeners, listener);
     },
   };
 }

@@ -42,13 +42,14 @@ const CHOSEN_COLOR_CLASSES: Record<Color, string> = {
 };
 
 // 颜色形状标记：统一用 currentColor 填充，颜色由外层 CSS 控制。
-// 导出给选色弹层的颜色按钮复用（issue #10），形状与卡面保持一致。
+// 导出给选色弹层的颜色按钮复用（issue #10），形状与卡面保持一致；
+// 不传 className 时可直接放进由外层样式定位的容器（牌桌的当前颜色标记）。
 export function ColorShape({
   color,
   className,
 }: {
   color: Color;
-  className: string;
+  className?: string;
 }) {
   switch (color) {
     case "red":

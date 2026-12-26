@@ -1,5 +1,5 @@
-import type { Color, MatchEvent } from "@uno/client-core";
-import { cardFaceLabel } from "./cardFaceLabel";
+import type { MatchEvent, PlayDirection } from "@uno/client-core";
+import { cardFaceLabel, COLOR_NAMES } from "./cardFaceLabel";
 
 // 昵称来源的形状：房间快照的 seats 就满足（RoomSeat 多出的字段不影响）。
 // takeover 可选带上：牌桌据此显示「托管中」徽章。
@@ -29,19 +29,10 @@ function playerName(
   return playerId === meId ? "你" : nicknameOf(playerId, nicknames);
 }
 
-// 出牌方向的中文（与牌桌一致；术语表把「顺时针/逆时针」列为避免用词）。
-// 参数用同值的字面量联合，不必再出口 PlayDirection。
-function directionText(direction: "forward" | "backward"): string {
+// 出牌方向的中文（与牌桌一致）。
+function directionText(direction: PlayDirection): string {
   return direction === "forward" ? "正向" : "反向";
 }
-
-// 颜色中文名（与牌桌、卡面标签里的映射同值，各自独立，暂不互相依赖）。
-const COLOR_NAMES: Record<Color, string> = {
-  red: "红色",
-  yellow: "黄色",
-  green: "绿色",
-  blue: "蓝色",
-};
 
 /** describeEvent 的补充信息：事件本身不带、要从当前视图取的字段 */
 export interface DescribeEventOptions {

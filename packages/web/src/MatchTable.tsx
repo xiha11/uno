@@ -4,7 +4,8 @@ import CardFace, { ColorShape } from "./CardFace";
 import { computeSeatPositions } from "./tableSeats";
 import RecentActions from "./RecentActions";
 import { nicknameOf, type NicknameEntry } from "./describeEvent";
-import { dealInDirection, incomingEvents } from "./matchAnimations";
+import { COLOR_NAMES } from "./cardFaceLabel";
+import { consumeEvents, dealInDirection } from "./matchAnimations";
 import type { DealInDirection } from "./matchAnimations";
 import {
   acceptDrawControl,
@@ -59,14 +60,6 @@ interface MatchTableProps {
   events?: ReadonlyArray<MatchEvent>;
 }
 
-// 颜色中文名（界面文案；与 cardFaceLabel 里的映射一致，那边面向读屏标签，暂不互相依赖）
-const COLOR_NAMES: Record<Color, string> = {
-  red: "红色",
-  yellow: "黄色",
-  green: "绿色",
-  blue: "蓝色",
-};
-
 // 选色弹层的四个颜色按钮，按引擎列出 choose_color 的固定顺序（红黄绿蓝）
 const CHOICE_COLORS: ReadonlyArray<Color> = ["red", "yellow", "green", "blue"];
 
@@ -75,47 +68,6 @@ const CHOICE_COLORS: ReadonlyArray<Color> = ["red", "yellow", "green", "blue"];
 const DEAL_ANIMATION_MS = 1200;
 // 我出的那张牌在手牌区保留退出占位的时长（动画 0.35s，稍长留出余量）
 const LEAVING_CARD_MS = 400;
-
-// 当前颜色的形状标记：与卡面一致的四色形状（红=三角、黄=圆、绿=方、蓝=五角星），
-// 灰度下只凭形状可辨。这是界面标记，不是牌面，形状路径独立放在这里。
-function CurrentColorShape({ color }: { color: Color }) {
-  switch (color) {
-    case "red":
-      return (
-        <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
-          <path d="M50 9 L92 85 L8 85 Z" fill="currentColor" />
-        </svg>
-      );
-    case "yellow":
-      return (
-        <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
-          <circle cx="50" cy="50" r="41" fill="currentColor" />
-        </svg>
-      );
-    case "green":
-      return (
-        <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
-          <rect
-            x="11"
-            y="11"
-            width="78"
-            height="78"
-            rx="10"
-            fill="currentColor"
-          />
-        </svg>
-      );
-    case "blue":
-      return (
-        <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
-          <path
-            d="M50 8 L60 38.2 L91.8 38.4 L66.2 57.3 L75.9 87.6 L50 69 L24.1 87.6 L33.8 57.3 L8.2 38.4 L40 38.2 Z"
-            fill="currentColor"
-          />
-        </svg>
-      );
-  }
-}
 
 // 出牌方向箭头：forward 的弧沿屏幕绕行方向画（sweep=1），backward 相反（sweep=0），
 // 两条弧绕行方向相反、箭头落点分别在左、右侧，配合文字可辨。
@@ -249,8 +201,11 @@ export default function MatchTable({
     if (events === undefined) {
       return;
     }
-    const incoming = incomingEvents(consumedEventsRef.current ?? [], events);
-    consumedEventsRef.current = events;
+    const { incoming, consumed } = consumeEvents(
+      consumedEventsRef.current,
+      events,
+    );
+    consumedEventsRef.current = consumed;
     if (incoming.length === 0) {
       return;
     }
@@ -496,7 +451,7 @@ export default function MatchTable({
                     styles[`currentColor_${currentColor}`],
                   ].join(" ")}
                 >
-                  <CurrentColorShape color={currentColor} />
+                  <ColorShape color={currentColor} />
                 </div>
                 <p className={styles.infoText}>
                   当前颜色：{COLOR_NAMES[currentColor]}

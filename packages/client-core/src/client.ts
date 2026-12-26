@@ -5,6 +5,7 @@ import {
   type ServerMessage,
 } from "@uno/shared";
 import type { Transport, TransportHandler } from "./transport.js";
+import { subscribe } from "./subscribe.js";
 
 // 无界面核心的连接管理：状态机、自动重连（指数退避）、心跳与消息收发，
 // 全部建立在平台传输接口之上。时间与随机数可注入（见 testing.ts）。
@@ -202,16 +203,10 @@ export function createUnoClient(options: UnoClientOptions): UnoClient {
     },
     getStatus: () => status,
     onStatusChange(listener) {
-      statusListeners.add(listener);
-      return () => {
-        statusListeners.delete(listener);
-      };
+      return subscribe(statusListeners, listener);
     },
     onReconnected(listener) {
-      reconnectListeners.add(listener);
-      return () => {
-        reconnectListeners.delete(listener);
-      };
+      return subscribe(reconnectListeners, listener);
     },
     send(message) {
       if (status !== "connected") {
@@ -220,10 +215,7 @@ export function createUnoClient(options: UnoClientOptions): UnoClient {
       transport.send(encodeClientMessage(message));
     },
     onMessage(listener) {
-      messageListeners.add(listener);
-      return () => {
-        messageListeners.delete(listener);
-      };
+      return subscribe(messageListeners, listener);
     },
     onMessageType(type, typedHandler) {
       let handlers = typedHandlers.get(type);
