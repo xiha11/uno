@@ -141,6 +141,56 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
   }
 
+  /** 连接与房间的反查：一条连接同一时间至多在一个房间里 */
+  const sessionRooms = new Map<Session, Room>();
+
+  function deleteRoom(room: Room): void {
+    rooms.delete(room.code);
+    for (const member of room.members) {
+      sessionRooms.delete(member.session);
+    }
+  }
+
+  /**
+   * 把一位成员移出房间：座位释放，其余真人收到新快照；
+   * 房主离开时房主立即转给加入最早的真人（不转回）；没有真人时删除房间。
+   * 移出者与房间的绑定在这里解除，之后其连接可以建房或再加入。
+   */
+  function removeMember(room: Room, member: RoomMember): void {
+    const index = room.members.indexOf(member);
+    if (index === -1) {
+      return;
+    }
+    const wasHost = room.hostPlayerId === member.playerId;
+    room.members.splice(index, 1);
+    sessionRooms.delete(member.session);
+    if (!room.members.some((current) => !current.isAi)) {
+      // 房间里没有真人了：房间删除，无人需要通知
+      deleteRoom(room);
+      return;
+    }
+    if (wasHost) {
+      const earliestHuman = room.members.find((current) => !current.isAi);
+      if (earliestHuman !== undefined) {
+        room.hostPlayerId = earliestHuman.playerId;
+      }
+    }
+    broadcastSnapshot(room);
+  }
+
+  function handleLeaveRoom(session: Session): void {
+    const room = sessionRooms.get(session);
+    if (room === undefined) {
+      // 不在任何房间里：忽略
+      return;
+    }
+    const member = room.members.find((current) => current.session === session);
+    if (member === undefined) {
+      return;
+    }
+    removeMember(room, member);
+  }
+
   /** 房间码去掉首尾空白、转大写后必须是 4 个合法字符 */
   function isRoomCodeFormat(code: string): boolean {
     if (code.length !== ROOM_CODE_LENGTH) {
@@ -178,6 +228,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       houseRules: { stacking: false, sevenZero: false, jumpIn: false },
     };
     rooms.set(room.code, room);
+    sessionRooms.set(session, room);
     session.send({ type: "room_joined", credential: member.credential });
     broadcastSnapshot(room);
   }
@@ -210,6 +261,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       session,
     };
     room.members.push(member);
+    sessionRooms.set(session, room);
     session.send({ type: "room_joined", credential: member.credential });
     broadcastSnapshot(room);
   }
@@ -223,7 +275,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         case "join_room":
           handleJoinRoom(message, session);
           return;
-        // 离开、踢人、房主转移、开始对局等由后半接入
+        case "leave_room":
+          handleLeaveRoom(session);
+          return;
+        // 踢人、房主转移、开始对局等由后续任务接入
       }
     },
   };

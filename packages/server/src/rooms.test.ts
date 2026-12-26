@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { RoomSnapshot, ServerMessage } from "@uno/shared";
+import type { RoomSeat, RoomSnapshot, ServerMessage } from "@uno/shared";
 import {
   createFakeClock,
   createFakeRandomSource,
@@ -38,6 +38,10 @@ function credentialOf(messages: ServerMessage[]): string {
     throw new Error("没有收到重连凭据");
   }
   return found.credential;
+}
+
+function nicknameOf(seat: RoomSeat): string {
+  return seat.nickname;
 }
 
 describe("建房", () => {
@@ -309,6 +313,50 @@ describe("加入", () => {
         }
       }
     }
+    server.close();
+  });
+});
+
+describe("离开", () => {
+  it("非房主离开后其余人收到少了一个座位的快照，离开者凭码再加入排末尾、拿到新凭据", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    const guestCredential = credentialOf(guest.receive());
+    const guestPlayerId = snapshotOf(host.receive()).seats[1]?.playerId;
+
+    guest.send({ type: "leave_room" });
+    const hostRoom = snapshotOf(host.receive());
+    expect(hostRoom.seats.map(nicknameOf)).toEqual(["房主"]);
+    expect(hostRoom.seats.map((seat) => seat.playerId)).not.toContain(
+      guestPlayerId,
+    );
+    // 主动离开不收到任何消息
+    expect(guest.receive()).toEqual([]);
+
+    // 凭同一个房间码再加入：排末尾，作为新成员拿到新凭据
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    const rejoinedMessages = guest.receive();
+    expect(rejoinedMessages).toHaveLength(2);
+    expect(credentialOf(rejoinedMessages)).not.toBe(guestCredential);
+    const rejoinedRoom = snapshotOf(rejoinedMessages);
+    expect(rejoinedRoom.seats.map(nicknameOf)).toEqual(["房主", "小明"]);
+    expect(rejoinedRoom.you.playerId).toBe(rejoinedRoom.seats[1]?.playerId);
+    expect(rejoinedRoom.you.playerId).not.toBe(guestPlayerId);
+    const hostRoomAfterRejoin = snapshotOf(host.receive());
+    expect(hostRoomAfterRejoin.seats).toEqual(rejoinedRoom.seats);
+    server.close();
+  });
+
+  it("不在任何房间里时 leave_room 被忽略", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.send({ type: "leave_room" });
+    expect(client.receive()).toEqual([]);
     server.close();
   });
 });
