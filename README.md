@@ -1,6 +1,6 @@
 # UNO
 
-好友通过房间码联机、或单人加 AI 游玩的 UNO 对战网页。当前进度是工程骨架：pnpm workspace、可部署的空壳（健康检查与占位页面）和全套检查流水线，对局玩法尚未开始。
+好友通过房间码联机、或单人加 AI 游玩的 UNO 对战网页。对局玩法已实现：建房、添加 AI、三条房规、报 UNO、抓 UNO、质疑、断线托管与重连都能用，装好依赖后一条命令即可在浏览器里完整打一局。
 
 - 术语表：[GLOSSARY.md](GLOSSARY.md)（对局、房间、座位、真人、AI 等词的固定用法）
 - 架构决策：[docs/adr/](docs/adr/)（服务器权威主持对局、客户端拆成无界面核心与网页界面两层）
@@ -18,7 +18,7 @@ pnpm workspace，四个包都在 `packages/` 下：
 | --- | --- |
 | `@uno/shared` | 对局规则与协议等与运行端无关的领域代码 |
 | `@uno/client-core` | 无界面的客户端核心：连接、重连、房间与对局状态 |
-| `@uno/server` | 服务器权威端：提供 HTTP API、静态页面与健康检查 |
+| `@uno/server` | 服务器权威端：HTTP API、WebSocket、静态页面与健康检查 |
 | `@uno/web` | 网页界面（React + Vite） |
 
 依赖方向：`web → client-core → shared`，`server → shared`。`@uno/shared` 与 `@uno/client-core` 不允许任何第三方运行时依赖，由 `pnpm check:runtime-deps` 检查（本地与 CI 都会跑）。
@@ -37,6 +37,41 @@ pnpm dev
 
 Vite 开发服务器把 `/api` 和 `/ws` 请求代理到 `http://127.0.0.1:$PORT` 的服务端，因此一条命令起两个进程、浏览器只访问 5173。服务端健康检查地址是 `http://127.0.0.1:1357/api/health`（经代理则为 `http://localhost:5173/api/health`）。
 
+## 打一局（单机）
+
+`pnpm dev` 后在浏览器打开 <http://localhost:5173>：
+
+1. 填昵称（留空则随机分配）。
+2. 点「单机」：自动建房并添加 1 名 AI。
+3. 点「开始对局」。
+4. 轮到自己时点手牌里的牌出牌；不能出时点「摸一张」；刚摸到的牌能出时点「打出这张牌」或「保留」。
+5. 打出万能牌或 +4 后，在弹层里点一个颜色作为当前颜色。
+6. 手牌剩两张时，出牌后在响应窗口内点「UNO!」报 UNO；被 +4 指到时可以点「质疑」。
+7. 有人出完手牌后进入结算，显示获胜者与名次；房主可点「再来一局」回到大厅，或点「离开」回首页。
+
+## 局域网联机
+
+服务端监听所有网卡（`0.0.0.0`）。`pnpm start` 与 Docker 都是单进程单端口，同一局域网的设备直接打开 `http://<这台电脑的局域网地址>:1357`（改过 `PORT` 就用对应端口；局域网地址可用 `ipconfig` 或 `ip addr` 查看）。开发模式下页面由 Vite 提供（5173），Vite 默认只监听本机回环地址，局域网设备访问不到；要在局域网里玩，用 `pnpm build && pnpm start` 或 Docker。
+
+加入房间有两种方式：
+
+- 打开房主分享的加入链接。房主在大厅点「复制链接」得到；格式是 `<页面地址>#/join/<房间码>`，例如 `http://192.168.1.10:1357/#/join/AB2D`。房主要用局域网地址打开页面，链接里的地址其他设备才访问得到。
+- 在首页输入 4 位房间码，点「加入」。
+
+打开加入链接后确认房间码、填昵称，点「加入房间」即进入同一房间；人数不少于 2 后房主点「开始对局」。
+
+## 手机竖屏检查
+
+人工检查，没有自动化：用浏览器开发者工具的设备模拟，或手机直接访问局域网地址。已实测通过的视口：375×667、390×844、430×932。逐页检查首页、加入页、大厅、对局（牌桌）、结算；页面不出现横向滚动、手牌和操作按钮完整可见可点，即通过。
+
+## 断线与托管
+
+- 对局中断线：由 AI 立即托管，座位保留到对局结束；重连后立即收回控制权。
+- 大厅断线：座位保留 60 秒，期间重连即回到座位。
+- 房主断线超过 60 秒：房主转给加入最早的真人。
+- 同一座位在别处连入：旧页面收到提示并回首页。
+- 刷新或短暂断网：自动重连，回到原座位。
+
 ## 构建与运行
 
 ```sh
@@ -44,7 +79,7 @@ pnpm build
 pnpm start
 ```
 
-`pnpm build` 产出服务端的单文件包（`packages/server/dist/index.js`，依赖已内联，运行时不需要 node_modules）和网页端静态文件（`packages/web/dist/`）。`pnpm start` 以单进程、单端口同时提供网页页面（固定取自 `packages/web/dist`）和健康检查（默认 <http://localhost:1357>）。
+只有 `@uno/server` 和 `@uno/web` 有构建步骤：服务端用 esbuild 打包成单文件（`packages/server/dist/index.js`，依赖已内联，运行时不需要 node_modules），网页端用 Vite 产出静态文件（`packages/web/dist/`）；`@uno/shared` 与 `@uno/client-core` 没有构建步骤，入口直接指向 TypeScript 源码。`pnpm start` 以单进程、单端口同时提供网页页面（固定取自 `packages/web/dist`）和健康检查（默认 <http://localhost:1357>）。
 
 可用的环境变量：
 
@@ -66,19 +101,45 @@ docker run -d --rm --name uno -p 1357:1357 uno:dev
 docker run -d --rm --name uno -p 8080:8080 -e PORT=8080 uno:dev
 ```
 
-验证（返回 `{"status":"ok"}` 即健康）：
+健康检查（返回 `{"status":"ok"}` 即健康）：
 
 ```sh
 curl http://localhost:1357/api/health
 curl http://localhost:1357/
 ```
 
+完整验证：浏览器打开 <http://localhost:1357>，按「打一局（单机）」的步骤完整打完一局。
+
+## 代码导读
+
+- `packages/shared/src/`：牌与规则引擎（`match.ts`）、协议消息（`protocol.ts`）、确定性随机数（`random.ts`）。
+- `packages/client-core/src/`：连接与重连（`connection.ts`）、房间与对局状态（`room.ts`）。
+- `packages/server/src/`：入口（`index.ts`）、HTTP 路由（`app.ts`）、WebSocket（`ws.ts`）、房间与连接管理（`rooms.ts`、`connection.ts`）、AI 策略（`ai.ts`）。
+- `packages/web/src/`：页面组件（`HomePage.tsx`、`RoomPage.tsx` 等）与界面状态。
+
+测试和被测文件放在同一目录（如 `rooms.ts` 旁边是 `rooms.test.ts`）。依赖只能向下（`web → client-core → shared`、`server → shared`），由 `pnpm check:runtime-deps` 保证。
+
+## 测试缝
+
+- `packages/server/src/testing.ts`：`createTestServer` 在进程内启动服务器，`FakeClient` 代替真实连接，`createFakeClock` 与 `createFakeRandomSource` 注入时间和随机数——测试不占端口、不等真实时间，直接断言每个假客户端收到了什么。
+- `packages/client-core/src/testing.ts`：`FakeTransport` 与 `createFakeClock`，在不连真实服务器的情况下测客户端核心。
+
+新行为优先在服务器协议这一层测。
+
+## 协议
+
+客户端与服务器之间的消息类型都定义在 `packages/shared/src/protocol.ts`；两端都从这里取类型，新增或调整消息先改这里。
+
+## 规则引擎的确定性
+
+对局由种子、房规、座位创建（`createMatch`）；随机数发生器的状态作为对局状态的一部分保存，同样的初始条件加同样的动作序列得到同样的结果。见 `packages/shared/src/random.ts`。
+
 ## 根脚本一览
 
 | 脚本 | 作用 |
 | --- | --- |
 | `pnpm dev` | 并行启动服务端（tsx watch）与网页端（Vite） |
-| `pnpm build` | 按依赖顺序构建所有包 |
+| `pnpm build` | 构建 `@uno/server` 与 `@uno/web`（另外两个包没有构建步骤） |
 | `pnpm start` | 运行构建产物（单进程单端口） |
 | `pnpm lint` | ESLint 检查 |
 | `pnpm format` | Prettier 格式化 |
