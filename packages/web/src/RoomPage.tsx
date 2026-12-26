@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { HouseRules, RoomSnapshot, RoomSeat } from "@uno/client-core";
+import type { HouseRules } from "@uno/client-core";
 import ConnectionStatusText from "./ConnectionStatusText";
 import { copyText } from "./copyText";
 import { gameName } from "./config";
@@ -8,59 +8,42 @@ import { HOME_HASH } from "./router";
 import { buildJoinLink } from "./joinLink";
 import { addAiBlocker, MAX_SEATS, startMatchBlocker } from "./lobbyActions";
 import { houseRuleSwitches } from "./houseRuleSwitches";
+import { linkHint } from "./linkHint";
 import MatchResult from "./MatchResult";
 import { canRemoveSeat } from "./seatActions";
+import { seatBadges } from "./seatBadges";
 import { roomPageView } from "./roomPageView";
 import { useRoomStore } from "./roomStore";
-import { useConnectionStore } from "./connectionStore";
 import { roomClient } from "./unoClient";
 import MatchTable from "./MatchTable";
 import appStyles from "./App.module.css";
 import styles from "./Room.module.css";
 
 // 房间页：大厅、对局中、结算三态按 roomPageView 二层判断（room.state 加结算数据）。
-// 大厅：房间码、加入链接与复制、座位列表（按加入顺序，空位补齐到 8）、
-// 三条房规的开关（各带一句话说明；只有房主能改，非房主禁用，对局中不显示）、
-// 房主的「添加 AI」「开始对局」、离开；连接状态一直可见。
+// 大厅：房间码、加入链接与复制、座位列表（按加入顺序，空位补齐到 8，托管中的
+// 座位带「托管中」徽章）、三条房规的开关（各带一句话说明；只有房主能改，
+// 非房主禁用，对局中不显示）、房主的「添加 AI」「开始对局」、离开；连接状态一直可见。
 // 对局中：大厅信息收起，渲染牌桌（出牌、摸牌等操作在牌桌内），连接状态和「离开」保留。
 // 结算：渲染结算页（获胜者与名次）；房主点「再来一局」回到大厅（在途保护与
 // 连接判定沿用现有机制），非房主显示等待提示；两种身份都能离开。
+// 连接不在「已连接」时三个形态都显示一条状态提示（重连中 / 回到座位中），
+// 对服务器的操作按钮此时禁用（离开是本机动作，保持可用）。
 // 被拒的错误（如 not_host、not_enough_players、not_in_result）在此显示，清除时机
 // 沿用现有机制（路由变化、重新提交）；被踢/过期/重连清理的提示与回首页在 App 与首页。
 
 type CopyState = "idle" | "copied" | "failed";
 
-interface SeatBadge {
-  text: string;
-  /** 断线标记：用醒目的错误色显示 */
-  disconnected?: boolean;
-}
-
-function seatBadges(seat: RoomSeat, room: RoomSnapshot): SeatBadge[] {
-  const badges: SeatBadge[] = [];
-  if (seat.playerId === room.hostPlayerId) {
-    badges.push({ text: "房主" });
-  }
-  if (seat.playerId === room.you.playerId) {
-    badges.push({ text: "我" });
-  }
-  if (seat.isAi) {
-    badges.push({ text: "AI" });
-  }
-  if (!seat.connected) {
-    badges.push({ text: "连接中断", disconnected: true });
-  }
-  return badges;
-}
-
 export default function RoomPage() {
   const room = useRoomStore((state) => state.room);
   const matchEvents = useRoomStore((state) => state.matchEvents);
+  const linkState = useRoomStore((state) => state.linkState);
   const error = useRoomStore((state) => state.error);
   const clearError = useRoomStore((state) => state.clearError);
   const pendingSubmit = useRoomStore((state) => state.pendingSubmit);
   const setPendingSubmit = useRoomStore((state) => state.setPendingSubmit);
-  const connected = useConnectionStore((state) => state.status) === "connected";
+  // 链路就绪（已连接且不在「回到座位」途中）才允许对服务器操作
+  const linkConnected = linkState === "connected";
+  const hint = linkHint(linkState);
   const [copyState, setCopyState] = useState<CopyState>("idle");
 
   useEffect(() => {
@@ -72,7 +55,16 @@ export default function RoomPage() {
   }, [copyState]);
 
   if (room === undefined) {
-    // 直接打开 #/room 或刷新后没有房间数据：提示后回首页
+    // 刷新后正在找回座位：显示等待提示（快照到达后本页自动有数据；
+    // 找不回会经「房间丢失」回首页）
+    if (linkState === "recovering") {
+      return (
+        <section className={appStyles.panel}>
+          <p className={appStyles.note}>正在回到座位…</p>
+        </section>
+      );
+    }
+    // 直接打开 #/room 且没有房间数据：提示后回首页
     return (
       <section className={appStyles.panel}>
         <p className={appStyles.note}>你还没有进入任何房间。</p>
@@ -102,12 +94,21 @@ export default function RoomPage() {
 
   const view = roomPageView(room);
 
+  // 连接状态提示行：非「已连接」时三个形态都显示（重连中 / 回到座位中）
+  const hintLine =
+    hint !== undefined ? (
+      <p className={appStyles.note} role="status">
+        {hint}
+      </p>
+    ) : undefined;
+
   // 对局中：大厅信息收起，只留连接状态、牌桌和离开。
   // 结算状态但结算数据还没到（roomPageView 兜底成对局中）时，同样显示等待提示。
   if (view === "match") {
     return (
       <section className={styles.matchView}>
         <ConnectionStatusText />
+        {hintLine}
         {room.match !== undefined ? (
           <MatchTable
             match={room.match}
@@ -141,12 +142,13 @@ export default function RoomPage() {
     return (
       <section className={styles.matchView}>
         <ConnectionStatusText />
+        {hintLine}
         <MatchResult
           result={room.match.result}
           nicknames={room.seats}
           meId={room.you.playerId}
           isHost={room.you.playerId === room.hostPlayerId}
-          rematchDisabled={!connected || pendingSubmit}
+          rematchDisabled={!linkConnected || pendingSubmit}
           onRematch={handleRematch}
           onLeave={handleLeave}
         />
@@ -210,6 +212,7 @@ export default function RoomPage() {
   return (
     <section className={`${appStyles.panel} ${styles.lobby}`}>
       <ConnectionStatusText />
+      {hintLine}
       <p className={styles.roomCodeLabel}>{gameName}房间码</p>
       <p className={styles.roomCode}>{room.roomCode}</p>
       <div className={styles.joinLinkRow}>
@@ -250,6 +253,7 @@ export default function RoomPage() {
               <button
                 type="button"
                 className={styles.removeSeatButton}
+                disabled={!linkConnected}
                 onClick={() => roomClient.removeSeat(seat.playerId)}
               >
                 {seat.isAi ? "移除" : "移出"}
@@ -276,7 +280,7 @@ export default function RoomPage() {
               <input
                 type="checkbox"
                 checked={rule.checked}
-                disabled={rule.disabled}
+                disabled={rule.disabled || !linkConnected}
                 onChange={() => handleHouseRuleChange(rule.key)}
               />
               {rule.label}
@@ -291,7 +295,9 @@ export default function RoomPage() {
             <button
               type="button"
               className={appStyles.button}
-              disabled={aiBlocker === "room_full" || pendingSubmit}
+              disabled={
+                aiBlocker === "room_full" || pendingSubmit || !linkConnected
+              }
               onClick={handleAddAi}
             >
               添加 AI
@@ -299,7 +305,9 @@ export default function RoomPage() {
             <button
               type="button"
               className={appStyles.primaryButton}
-              disabled={startBlocker !== undefined || pendingSubmit}
+              disabled={
+                startBlocker !== undefined || pendingSubmit || !linkConnected
+              }
               onClick={handleStartMatch}
             >
               开始对局

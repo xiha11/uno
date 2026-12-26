@@ -1,15 +1,20 @@
 import { createRoomClient, createUnoClient } from "@uno/client-core";
 import { useConnectionStore } from "./connectionStore";
-import { createSessionCredentialStorage } from "./credentialStorage";
+import {
+  createSessionCredentialStorage,
+  createSessionRoomStorage,
+} from "./credentialStorage";
 import { settlesPendingSubmit } from "./pendingSubmit";
 import { useRoomStore } from "./roomStore";
 import { createWebSocketTransport } from "./webSocketTransport";
 import { resolveWebSocketUrl } from "./wsUrl";
 
-// 页面级的无界面核心实例：传输地址与页面同源，凭据只保存在当前标签页。
-// 房间状态、错误、被移出、房间过期与提交在途在这里桥接进 zustand，界面只订阅 store。
+// 页面级的无界面核心实例：传输地址与页面同源，凭据与房间状态只保存在当前标签页。
+// 房间状态、错误、被移出、房间过期、房间链路连接状态与提交在途在这里桥接进
+// zustand，界面只订阅 store。
 
 export const credentialStorage = createSessionCredentialStorage(sessionStorage);
+export const roomStorage = createSessionRoomStorage(sessionStorage);
 
 export const unoClient = createUnoClient({
   transport: createWebSocketTransport(resolveWebSocketUrl(window.location)),
@@ -18,6 +23,7 @@ export const unoClient = createUnoClient({
 export const roomClient = createRoomClient({
   client: unoClient,
   credentialStorage,
+  roomStorage,
 });
 
 unoClient.onStatusChange((status) => {
@@ -66,8 +72,14 @@ roomClient.onError((error) => {
   }
 });
 
-roomClient.onKicked(() => {
-  useRoomStore.getState().setKicked(true);
+// 房间链路的连接状态（已连接 / 重连中 / 回到座位中 / 未连接）进 store，
+// 大厅与对局页据此显示状态提示、禁用操作按钮
+roomClient.onLinkStateChange((linkState) => {
+  useRoomStore.getState().setLinkState(linkState);
+});
+
+roomClient.onKicked((reason) => {
+  useRoomStore.getState().setKicked(reason);
 });
 
 roomClient.onRoomExpired(() => {

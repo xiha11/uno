@@ -25,10 +25,7 @@ const TURN_TICK_MS = 1000;
  * recovering 连接已恢复且已发出 reconnect（在等服务器回快照）、connected 就绪。
  */
 export type RoomLinkState =
-  | "offline"
-  | "reconnecting"
-  | "recovering"
-  | "connected";
+  "offline" | "reconnecting" | "recovering" | "connected";
 
 /** 连接建立时是否发 reconnect：本地（内存或持久化）还有房间和凭据、且不是主动离开过 */
 export function shouldReconnect(input: {
@@ -143,9 +140,7 @@ export interface RoomClient {
   /** 房间链路的连接状态（见 RoomLinkState）；连接建立时由本模块自动发 reconnect */
   getLinkState(): RoomLinkState;
   /** 订阅房间链路连接状态变化，返回取消订阅函数 */
-  onLinkStateChange(
-    listener: (state: RoomLinkState) => void,
-  ): () => void;
+  onLinkStateChange(listener: (state: RoomLinkState) => void): () => void;
 }
 
 export function createRoomClient(options: RoomClientOptions): RoomClient {
@@ -198,7 +193,10 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
       // 判定用的房间状态：内存里还有就用它，否则看持久化的（刷新后内存为空）
       const knownRoom = room ?? roomStorage?.read();
       const credential = credentialStorage.read();
-      if (shouldReconnect({ room: knownRoom, credential, detached })) {
+      if (
+        credential !== undefined &&
+        shouldReconnect({ room: knownRoom, credential, detached })
+      ) {
         recovering = true;
         client.send({ type: "reconnect", credential });
         setLinkState("recovering");

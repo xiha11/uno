@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { ErrorMessage, MatchEvent, RoomSnapshot } from "@uno/shared";
 import { createUnoClient } from "./client.js";
-import { createRoomClient, shouldReconnect, type RoomLinkState } from "./room.js";
+import {
+  createRoomClient,
+  shouldReconnect,
+  type RoomLinkState,
+} from "./room.js";
 import type { CredentialStorage, RoomStorage } from "./storage.js";
 import { createFakeClock, FakeTransport } from "./testing.js";
 
@@ -63,7 +67,12 @@ function setup(startAt = 0) {
   });
   const credentialStorage = createMemoryCredentialStorage();
   const roomStorage = createMemoryRoomStorage();
-  const rooms = createRoomClient({ client, credentialStorage, roomStorage, clock });
+  const rooms = createRoomClient({
+    client,
+    credentialStorage,
+    roomStorage,
+    clock,
+  });
   client.start();
   transport.fireOpen();
   return { clock, transport, client, rooms, credentialStorage, roomStorage };
@@ -407,7 +416,12 @@ describe("凭据重连与连接状态", () => {
       clock,
       backoff: { random: () => 1 },
     });
-    const rooms = createRoomClient({ client, credentialStorage, roomStorage, clock });
+    const rooms = createRoomClient({
+      client,
+      credentialStorage,
+      roomStorage,
+      clock,
+    });
     client.start();
     transport.fireOpen();
     return { clock, transport, client, rooms, credentialStorage, roomStorage };
@@ -567,13 +581,25 @@ describe("shouldReconnect", () => {
       }),
     ).toBe(true);
     expect(
-      shouldReconnect({ room: lobbySnapshot(), credential: undefined, detached: false }),
+      shouldReconnect({
+        room: lobbySnapshot(),
+        credential: undefined,
+        detached: false,
+      }),
     ).toBe(false);
     expect(
-      shouldReconnect({ room: undefined, credential: "cred-1", detached: false }),
+      shouldReconnect({
+        room: undefined,
+        credential: "cred-1",
+        detached: false,
+      }),
     ).toBe(false);
     expect(
-      shouldReconnect({ room: lobbySnapshot(), credential: "cred-1", detached: true }),
+      shouldReconnect({
+        room: lobbySnapshot(),
+        credential: "cred-1",
+        detached: true,
+      }),
     ).toBe(false);
   });
 });

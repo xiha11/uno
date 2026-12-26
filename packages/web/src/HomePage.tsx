@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useConnectionStore } from "./connectionStore";
+import { kickMessage } from "./kickMessage";
 import { navigateToHash } from "./hashNavigate";
 import { NICKNAME_MAX_LENGTH } from "./nickname";
 import { useProfileStore } from "./profileStore";
@@ -35,7 +36,7 @@ export default function HomePage() {
 
   function handleCreateRoom() {
     clearError();
-    setKicked(false);
+    setKicked(undefined);
     setRoomExpired(false);
     setRoomLost(false);
     // 走普通建房，取消可能残留的「单机」标记
@@ -50,7 +51,7 @@ export default function HomePage() {
   // 之后由玩家自己在房间页点「开始对局」
   function handleSolo() {
     clearError();
-    setKicked(false);
+    setKicked(undefined);
     setRoomExpired(false);
     setRoomLost(false);
     setSoloRequested(true);
@@ -120,7 +121,7 @@ export default function HomePage() {
       </button>
       {kicked && (
         <p className={styles.error} role="alert">
-          你已被房主移出房间
+          {kickMessage(kicked)}
         </p>
       )}
       {roomExpired && (
@@ -130,7 +131,7 @@ export default function HomePage() {
       )}
       {roomLost && (
         <p className={styles.error} role="alert">
-          连接已恢复，但你已不在房间中
+          网络已重新连上，但你已不在房间中
         </p>
       )}
       {error && (
