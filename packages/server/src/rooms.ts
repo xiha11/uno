@@ -1227,7 +1227,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    * 的动作，之后才调用 onAutoActionRejected（单独包 try/catch，回调抛异常
    * 不影响已经落地的回退）。
    */
-  function runAutoAction(room: Room, member: RoomMember, isRetry: boolean): void {
+  function runAutoAction(
+    room: Room,
+    member: RoomMember,
+    isRetry: boolean,
+  ): void {
     const match = room.match;
     if (room.state !== "match" || match === undefined) {
       return;

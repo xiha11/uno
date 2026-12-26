@@ -51,7 +51,11 @@ const sharedControl = vi.hoisted(() => ({
 
 vi.mock("@uno/shared", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@uno/shared")>();
-  const submitAction: typeof actual.submitAction = (match, playerId, action) => {
+  const submitAction: typeof actual.submitAction = (
+    match,
+    playerId,
+    action,
+  ) => {
     if (sharedControl.bombSubmitDraw && action.type === "draw") {
       throw new Error(`规则引擎炸了：${playerId} 摸牌`);
     }
@@ -145,15 +149,19 @@ function sendActionMessage(client: FakeClient, action: MatchAction): void {
   }
 }
 
-interface ThreeSeatRoom {
+interface SoloRoom {
   server: TestServer;
   clock: FakeClock;
   host: FakeClient;
   roomCode: string;
   hostPlayerId: string;
-  guestPlayerId: string;
   aiPlayerId: string;
   view: MatchView;
+}
+
+interface ThreeSeatRoom extends SoloRoom {
+  guest: FakeClient;
+  guestPlayerId: string;
 }
 
 /** 建一个「房主 + 小明 + AI」的房间并开局；可选注入房规、回合计时时长与拒绝回调 */
@@ -211,7 +219,7 @@ function createThreeSeatRoom(
 }
 
 /** 建一个「房主 + 1 个 AI」的房间并开局 */
-function createSoloRoom(seed: number): ThreeSeatRoom {
+function createSoloRoom(seed: number): SoloRoom {
   const clock = createFakeClock();
   const server = createTestServer({
     clock,
@@ -235,7 +243,6 @@ function createSoloRoom(seed: number): ThreeSeatRoom {
     host,
     roomCode,
     hostPlayerId: view.players.find((seat) => !seat.isAi)?.playerId ?? "",
-    guestPlayerId: "",
     aiPlayerId,
     view,
   };
@@ -478,8 +485,7 @@ describe("自动行动的按阶段回退", () => {
         : realChooseAiAction(view2, random);
     const room = createSoloRoom(0);
     let view = room.view;
-    let guard = 0;
-    while (guard < 200 && view.phase !== "finished") {
+    for (let guard = 0; guard < 200 && view.phase !== "finished"; guard += 1) {
       const isAiUnoWindow =
         view.phase === "response_window" &&
         view.responseWindow?.playerId === room.aiPlayerId &&
@@ -521,7 +527,9 @@ describe("自动行动的按阶段回退", () => {
     // 窗口照常由窗口计时关闭，对局继续（没有 uno_called、没有错误消息）
     room.clock.advance(3_000);
     const afterExpiry = room.host.receive();
-    expect(afterExpiry.filter((message) => message.type === "error")).toEqual([]);
+    expect(afterExpiry.filter((message) => message.type === "error")).toEqual(
+      [],
+    );
     expect(
       eventsOf(afterExpiry).filter((event) => event.type === "uno_called"),
     ).toEqual([]);
@@ -553,8 +561,7 @@ describe("自动行动的按阶段回退", () => {
     expect(
       errorLogs.some((args) =>
         args.some(
-          (arg) =>
-            arg instanceof Error && arg.message.includes("回调炸了"),
+          (arg) => arg instanceof Error && arg.message.includes("回调炸了"),
         ),
       ),
     ).toBe(true);
@@ -637,7 +644,11 @@ describe("定时器回调的异常防护与重试", () => {
     roomAHost.send({ type: "create_room", nickname: "房主A" });
     const roomACode = snapshotOf(roomAHost.receive()).roomCode;
     const roomAGuest = server.connect();
-    roomAGuest.send({ type: "join_room", roomCode: roomACode, nickname: "小明A" });
+    roomAGuest.send({
+      type: "join_room",
+      roomCode: roomACode,
+      nickname: "小明A",
+    });
     roomAGuest.receive();
     roomAHost.receive();
     roomAHost.send({ type: "add_ai" });
@@ -651,7 +662,11 @@ describe("定时器回调的异常防护与重试", () => {
     roomBHost.send({ type: "create_room", nickname: "房主B" });
     const roomBCode = snapshotOf(roomBHost.receive()).roomCode;
     const roomBGuest = server.connect();
-    roomBGuest.send({ type: "join_room", roomCode: roomBCode, nickname: "小明B" });
+    roomBGuest.send({
+      type: "join_room",
+      roomCode: roomBCode,
+      nickname: "小明B",
+    });
     roomBGuest.receive();
     roomBHost.receive();
     roomBHost.send({ type: "add_ai" });
@@ -746,7 +761,9 @@ describe("定时器回调的异常防护与重试", () => {
 
     // 修好规则引擎后房主照常出牌：对局继续推进
     sharedControl.bombSubmitDraw = false;
-    const play = room.view.legalActions.find((action) => action.type === "play");
+    const play = room.view.legalActions.find(
+      (action) => action.type === "play",
+    );
     if (play?.type !== "play") {
       throw new Error("种子前提不成立：房主没有可出的牌");
     }
