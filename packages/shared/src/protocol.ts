@@ -20,6 +20,8 @@ export const ERROR_CODES = {
   ROOM_EXPIRED: "room_expired",
   /** 只有在大厅里才能这样做 */
   NOT_IN_LOBBY: "not_in_lobby",
+  /** 只有对局结束后才能再来一局 */
+  NOT_IN_RESULT: "not_in_result",
   /** 至少需要 2 名玩家才能开始 */
   NOT_ENOUGH_PLAYERS: "not_enough_players",
   /** 房间正在对局，暂时无法加入 */
@@ -69,6 +71,11 @@ export interface StartMatchMessage {
   type: "start_match";
 }
 
+/** 再来一局：仅房主、仅结算；房间带着座位和房规回到大厅 */
+export interface RematchMessage {
+  type: "rematch";
+}
+
 // 对局中的动作：形状与规则引擎的 MatchAction 一致，由服务器原样交给 submitAction
 
 export interface PlayMessage {
@@ -99,6 +106,7 @@ export type ClientMessage =
   | RemoveSeatMessage
   | AddAiMessage
   | StartMatchMessage
+  | RematchMessage
   | PlayMessage
   | DrawMessage
   | PlayDrawnMessage
@@ -398,6 +406,10 @@ function startMatchParser(): StartMatchMessage {
   return { type: "start_match" };
 }
 
+function rematchParser(): RematchMessage {
+  return { type: "rematch" };
+}
+
 function playParser(value: Record<string, unknown>): PlayMessage | undefined {
   const { cardId } = value;
   if (typeof cardId !== "string") {
@@ -436,6 +448,7 @@ const CLIENT_PARSERS = new Map<string, Parser<ClientMessage>>([
   ["remove_seat", removeSeatParser],
   ["add_ai", addAiParser],
   ["start_match", startMatchParser],
+  ["rematch", rematchParser],
   ["play", playParser],
   ["draw", drawParser],
   ["play_drawn", playDrawnParser],
