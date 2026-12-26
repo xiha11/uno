@@ -18,6 +18,8 @@ interface RoomStoreState {
   roomLost: boolean;
   /** 建房、加入已提交但还没有结果；提交按钮据此禁用，防重复提交 */
   pendingSubmit: boolean;
+  /** 「单机」已提交建房、等待第一份快照后自动添加 1 个 AI；由 unoClient.ts 消费 */
+  soloRequested: boolean;
   setRoom: (room: RoomSnapshot | undefined) => void;
   setError: (error: ErrorMessage) => void;
   clearError: () => void;
@@ -25,6 +27,7 @@ interface RoomStoreState {
   setRoomExpired: (roomExpired: boolean) => void;
   setRoomLost: (roomLost: boolean) => void;
   setPendingSubmit: (pendingSubmit: boolean) => void;
+  setSoloRequested: (soloRequested: boolean) => void;
 }
 
 export const useRoomStore = create<RoomStoreState>((set) => ({
@@ -34,6 +37,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   roomExpired: false,
   roomLost: false,
   pendingSubmit: false,
+  soloRequested: false,
   setRoom: (room) => set({ room }),
   setError: (error) => set({ error }),
   clearError: () => set({ error: undefined }),
@@ -41,4 +45,5 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   setRoomExpired: (roomExpired) => set({ roomExpired }),
   setRoomLost: (roomLost) => set({ roomLost }),
   setPendingSubmit: (pendingSubmit) => set({ pendingSubmit }),
+  setSoloRequested: (soloRequested) => set({ soloRequested }),
 }));

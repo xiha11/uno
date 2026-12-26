@@ -1,21 +1,25 @@
 import { useEffect, useState } from "react";
 import type { RoomSnapshot, RoomSeat } from "@uno/client-core";
+import ConnectionStatusText from "./ConnectionStatusText";
 import { copyText } from "./copyText";
 import { gameName } from "./config";
 import { navigateToHash } from "./hashNavigate";
 import { HOME_HASH } from "./router";
 import { buildJoinLink } from "./joinLink";
+import { addAiBlocker, MAX_SEATS, startMatchBlocker } from "./lobbyActions";
 import { canRemoveSeat } from "./seatActions";
 import { useRoomStore } from "./roomStore";
 import { roomClient } from "./unoClient";
+import MatchTable from "./MatchTable";
 import appStyles from "./App.module.css";
 import styles from "./Room.module.css";
 
-// 大厅房间页：房间码、加入链接与复制、座位列表（按加入顺序，空位补齐到 8）、
-// 当前房规（只读）、离开；房主可以移出其他座位。被拒的错误（如 not_host）在此显示，
-// 清除时机沿用现有机制（路由变化、重新提交）；被踢/过期/重连清理的提示与回首页在 App 与首页。
-
-const MAX_SEATS = 8;
+// 房间页：大厅和对局按 room.state 二选一。
+// 大厅：房间码、加入链接与复制、座位列表（按加入顺序，空位补齐到 8）、
+// 当前房规（只读）、房主的「添加 AI」「开始对局」、离开；连接状态一直可见。
+// 对局中：大厅信息收起，渲染牌桌（只看不动），连接状态和「离开」保留。
+// 被拒的错误（如 not_host、not_enough_players）在此显示，清除时机沿用现有机制
+// （路由变化、重新提交）；被踢/过期/重连清理的提示与回首页在 App 与首页。
 
 const HOUSE_RULE_LABELS = [
   { key: "stacking", label: "叠加" },
@@ -25,16 +29,25 @@ const HOUSE_RULE_LABELS = [
 
 type CopyState = "idle" | "copied" | "failed";
 
-function seatBadges(seat: RoomSeat, room: RoomSnapshot): string[] {
-  const badges: string[] = [];
+interface SeatBadge {
+  text: string;
+  /** 断线标记：用醒目的错误色显示 */
+  disconnected?: boolean;
+}
+
+function seatBadges(seat: RoomSeat, room: RoomSnapshot): SeatBadge[] {
+  const badges: SeatBadge[] = [];
   if (seat.playerId === room.hostPlayerId) {
-    badges.push("房主");
+    badges.push({ text: "房主" });
   }
   if (seat.playerId === room.you.playerId) {
-    badges.push("我");
+    badges.push({ text: "我" });
   }
   if (seat.isAi) {
-    badges.push("AI");
+    badges.push({ text: "AI" });
+  }
+  if (!seat.connected) {
+    badges.push({ text: "连接中断", disconnected: true });
   }
   return badges;
 }
@@ -43,6 +56,8 @@ export default function RoomPage() {
   const room = useRoomStore((state) => state.room);
   const error = useRoomStore((state) => state.error);
   const clearError = useRoomStore((state) => state.clearError);
+  const pendingSubmit = useRoomStore((state) => state.pendingSubmit);
+  const setPendingSubmit = useRoomStore((state) => state.setPendingSubmit);
   const [copyState, setCopyState] = useState<CopyState>("idle");
 
   useEffect(() => {
@@ -69,26 +84,73 @@ export default function RoomPage() {
     );
   }
 
-  const joinLink = buildJoinLink(
-    { origin: window.location.origin, pathname: window.location.pathname },
-    room.roomCode,
-  );
-
-  async function handleCopyLink() {
-    const succeeded = await copyText(joinLink);
-    setCopyState(succeeded ? "copied" : "failed");
-  }
-
   function handleLeave() {
     clearError();
     roomClient.leaveRoom();
     navigateToHash(HOME_HASH);
   }
 
+  // 对局中：大厅信息收起，只留连接状态、牌桌和离开。
+  // 结算（result）状态服务器现在还不发，等「再来一局」任务接入；这里只按对局中处理。
+  if (room.state === "match") {
+    return (
+      <section className={styles.matchView}>
+        <ConnectionStatusText />
+        {room.match !== undefined ? (
+          <MatchTable
+            match={room.match}
+            meId={room.you.playerId}
+            nicknames={room.seats}
+          />
+        ) : (
+          <p className={appStyles.note}>对局数据尚未到达，请稍候。</p>
+        )}
+        <button
+          type="button"
+          className={appStyles.button}
+          onClick={handleLeave}
+        >
+          离开
+        </button>
+        {error && (
+          <p className={appStyles.error} role="alert">
+            {error.message}
+          </p>
+        )}
+      </section>
+    );
+  }
+
+  const joinLink = buildJoinLink(
+    { origin: window.location.origin, pathname: window.location.pathname },
+    room.roomCode,
+  );
+  const isHost = room.you.playerId === room.hostPlayerId;
+  const aiBlocker = addAiBlocker(room);
+  const startBlocker = startMatchBlocker(room);
   const emptySeatCount = MAX_SEATS - room.seats.length;
+
+  async function handleCopyLink() {
+    const succeeded = await copyText(joinLink);
+    setCopyState(succeeded ? "copied" : "failed");
+  }
+
+  // 在途保护：发出后禁用，收到快照或错误、或连接断开时由 unoClient.ts 桥接处解除
+  function handleAddAi() {
+    clearError();
+    setPendingSubmit(true);
+    roomClient.addAi();
+  }
+
+  function handleStartMatch() {
+    clearError();
+    setPendingSubmit(true);
+    roomClient.startMatch();
+  }
 
   return (
     <section className={appStyles.panel}>
+      <ConnectionStatusText />
       <p className={styles.roomCodeLabel}>{gameName}房间码</p>
       <p className={styles.roomCode}>{room.roomCode}</p>
       <div className={styles.joinLinkRow}>
@@ -114,8 +176,15 @@ export default function RoomPage() {
           <li key={seat.playerId} className={styles.seat}>
             <span className={styles.seatName}>{seat.nickname}</span>
             {seatBadges(seat, room).map((badge) => (
-              <span key={badge} className={styles.badge}>
-                {badge}
+              <span
+                key={badge.text}
+                className={
+                  badge.disconnected
+                    ? `${styles.badge} ${styles.disconnectedBadge}`
+                    : styles.badge
+                }
+              >
+                {badge.text}
               </span>
             ))}
             {canRemoveSeat(room, seat) && (
@@ -124,7 +193,7 @@ export default function RoomPage() {
                 className={styles.removeSeatButton}
                 onClick={() => roomClient.removeSeat(seat.playerId)}
               >
-                移出
+                {seat.isAi ? "移除" : "移出"}
               </button>
             )}
           </li>
@@ -149,6 +218,36 @@ export default function RoomPage() {
           </li>
         ))}
       </ul>
+      {isHost && (
+        <>
+          <div className={styles.hostActions}>
+            <button
+              type="button"
+              className={appStyles.button}
+              disabled={aiBlocker === "room_full" || pendingSubmit}
+              onClick={handleAddAi}
+            >
+              添加 AI
+            </button>
+            <button
+              type="button"
+              className={appStyles.primaryButton}
+              disabled={startBlocker !== undefined || pendingSubmit}
+              onClick={handleStartMatch}
+            >
+              开始对局
+            </button>
+          </div>
+          {aiBlocker === "room_full" && (
+            <p className={appStyles.note}>
+              座位已满（最多 {MAX_SEATS} 个座位）
+            </p>
+          )}
+          {startBlocker === "not_enough_players" && (
+            <p className={appStyles.note}>至少需要 2 名玩家才能开始</p>
+          )}
+        </>
+      )}
       <button
         type="button"
         className={appStyles.primaryButton}
