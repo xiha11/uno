@@ -897,11 +897,10 @@ describe("整局回归（7/0 换牌开启）", () => {
       }
       events.push(...result.events);
       match = result.match;
-      views.push(playerIds.map((id) => getView(match, id)));
-      if (inWindow) {
-        // 窗口内的报 UNO 不占步数预算（与 match-actions.test.ts 的驱动一致）
-        views.pop();
-        events.length = events.length;
+      // 窗口内的报 UNO 不占步数预算（与 match-actions.test.ts 的驱动一致），
+      // 也不记作一步的视图
+      if (!inWindow) {
+        views.push(playerIds.map((id) => getView(match, id)));
       }
     }
     return null;
