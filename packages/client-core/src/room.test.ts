@@ -125,6 +125,16 @@ describe("对局动作", () => {
     ]);
   });
 
+  it("选颜色发出 choose_color，接受摸牌发出 accept_draw", () => {
+    const { transport, rooms } = setup();
+    rooms.chooseColor("green");
+    rooms.acceptDraw();
+    expect(transport.sent).toEqual([
+      '{"type":"choose_color","color":"green"}',
+      '{"type":"accept_draw"}',
+    ]);
+  });
+
   it("未连接时对局动作的消息被丢弃", () => {
     const clock = createFakeClock();
     const transport = new FakeTransport(clock);
