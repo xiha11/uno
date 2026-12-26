@@ -39,6 +39,7 @@ export {
   type KickedMessage,
   type LeaveRoomMessage,
   type RemoveSeatMessage,
+  type ReconnectMessage,
   type RoomJoinedMessage,
   type RoomSeat,
   type RoomSnapshot,

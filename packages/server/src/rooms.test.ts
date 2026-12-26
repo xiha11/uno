@@ -277,6 +277,7 @@ describe("建房", () => {
       nickname: expect.any(String),
       isAi: false,
       connected: true,
+      takeover: false,
     });
     expect(room.hostPlayerId).toBe(room.you.playerId);
     expect(room.hostPlayerId).toBe(room.seats[0]?.playerId);
@@ -726,7 +727,7 @@ describe("移除座位", () => {
     const guestPlayerId = snapshotOf(host.receive()).seats[1]?.playerId;
 
     host.send({ type: "remove_seat", playerId: guestPlayerId ?? "" });
-    expect(guest.receive()).toEqual([{ type: "kicked" }]);
+    expect(guest.receive()).toEqual([{ type: "kicked", reason: "removed" }]);
     const hostRoom = snapshotOf(host.receive());
     expect(hostRoom.seats.map(nicknameOf)).toEqual(["房主"]);
 
@@ -836,6 +837,7 @@ describe("添加 AI", () => {
       nickname: "房主",
       isAi: false,
       connected: true,
+      takeover: false,
     });
 
     host.send({ type: "add_ai" });
@@ -846,6 +848,7 @@ describe("添加 AI", () => {
       nickname: "AI1",
       isAi: true,
       connected: true,
+      takeover: false,
     });
 
     host.send({ type: "add_ai" });
@@ -855,6 +858,7 @@ describe("添加 AI", () => {
       nickname: "AI2",
       isAi: true,
       connected: true,
+      takeover: false,
     });
     server.close();
   });
@@ -4046,6 +4050,216 @@ describe("对局中断线", () => {
     expect(room.seats.map(nicknameOf)).toEqual(["房主", "AI1"]);
     expect(room.seats.map((seat) => seat.connected)).toEqual([true, true]);
     server.close();
+  });
+});
+
+describe("重连与挤下线", () => {
+  const ROOM_NOT_FOUND_ERROR = {
+    type: "error",
+    code: "room_not_found",
+    message: "房间码不存在，请检查后重试",
+  } as const;
+
+  /**
+   * 建「房主 + 小明 + AI」的对局房间，保留两边的凭据与座位 id。
+   * seed 1 开局轮到房主（seed 3 轮到小明），供断线与接管场景使用。
+   */
+  function createReconnectMatchRoom(seed: number) {
+    const clock = createFakeClock();
+    const server = createTestServer({
+      clock,
+      random: createFakeRandomSource(seed),
+    });
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    const guestCredential = credentialOf(guest.receive());
+    host.receive();
+    host.send({ type: "add_ai" });
+    const aiPlayerId = snapshotOf(host.receive()).seats[2]?.playerId ?? "";
+    guest.receive();
+    host.send({ type: "start_match" });
+    const hostRoom = snapshotOf(host.receive());
+    const guestRoom = snapshotOf(guest.receive());
+    const hostView = hostRoom.match;
+    const guestView = guestRoom.match;
+    if (hostView === undefined || guestView === undefined) {
+      throw new Error("开局后没有对局视图");
+    }
+    return {
+      server,
+      clock,
+      host,
+      guest,
+      guestCredential,
+      roomCode,
+      hostPlayerId: hostRoom.you.playerId,
+      guestPlayerId: guestRoom.you.playerId,
+      aiPlayerId,
+      hostView,
+      guestView,
+    };
+  }
+
+  it("对局中断线后凭据重连成功：依次收到原凭据和不带事件的完整快照，座位恢复在线（B1）", () => {
+    const room = createReconnectMatchRoom(1);
+    room.guest.close();
+    // 房主行动一次：对局事件积到断线的客人名下，重连的第一份快照不带旧事件
+    sendActionMessage(room.host, room.hostView.legalActions[0]);
+    snapshotOf(room.host.receive());
+
+    const reconnected = room.server.connect();
+    reconnected.send({ type: "reconnect", credential: room.guestCredential });
+    const messages = reconnected.receive();
+    expect(messages.map((message) => message.type)).toEqual([
+      "room_joined",
+      "room_snapshot",
+    ]);
+    expect(credentialOf(messages)).toBe(room.guestCredential);
+    const snapshotMessage = snapshotMessageOf(messages);
+    expect(snapshotMessage.events).toBeUndefined();
+    const roomAfter = snapshotMessage.room;
+    expect(roomAfter.state).toBe("match");
+    expect(roomAfter.you.playerId).toBe(room.guestPlayerId);
+    const guestSeat = roomAfter.seats.find(
+      (seat) => seat.playerId === room.guestPlayerId,
+    );
+    expect(guestSeat?.connected).toBe(true);
+    expect(guestSeat?.takeover).toBe(false);
+    // 手牌是自己的：开局 7 张，断线期间没人动他的牌
+    expect(roomAfter.match?.hand).toEqual(room.guestView.hand);
+
+    // 同房间的房主收到座位恢复在线的快照
+    const hostRoom = snapshotOf(room.host.receive());
+    expect(
+      hostRoom.seats.find((seat) => seat.playerId === room.guestPlayerId)
+        ?.connected,
+    ).toBe(true);
+    room.server.close();
+  });
+
+  it("凭据无效收到 room_not_found，房间状态不变（B2）", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    snapshotOf(host.receive());
+    const stranger = server.connect();
+    stranger.send({ type: "reconnect", credential: "no-such-credential" });
+    expect(stranger.receive()).toEqual([ROOM_NOT_FOUND_ERROR]);
+    // 没有广播：房间没有任何变化
+    expect(host.receive()).toEqual([]);
+    server.close();
+  });
+
+  it("房间删除后用旧凭据重连收到 room_not_found（B3）", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const credential = credentialOf(host.receive());
+    // 唯一真人在大厅断开等同离开：房间随之删除
+    host.close();
+    const joiner = server.connect();
+    joiner.send({ type: "reconnect", credential });
+    expect(joiner.receive()).toEqual([ROOM_NOT_FOUND_ERROR]);
+    server.close();
+  });
+
+  it("已在房间里的连接发 reconnect 收到 already_in_room，座位不变（B4）", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const joined = host.receive();
+    const credential = credentialOf(joined);
+    const before = snapshotOf(joined);
+    host.send({ type: "reconnect", credential });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "already_in_room",
+        message: "你已经在房间里了，请先离开当前房间",
+      },
+    ]);
+    // 没有广播，座位仍是原来那些
+    expect(host.receive()).toEqual([]);
+    const guest = server.connect();
+    guest.send({
+      type: "join_room",
+      roomCode: before.roomCode,
+      nickname: "小明",
+    });
+    guest.receive();
+    expect(snapshotOf(host.receive()).seats.map(nicknameOf)).toEqual([
+      "房主",
+      "小明",
+    ]);
+    server.close();
+  });
+
+  it("同一座位被新连接接管：旧连接收到 kicked(replaced) 被关闭，后续消息不再影响房间（B5）", () => {
+    const room = createReconnectMatchRoom(3);
+    const guestAction = room.guestView.legalActions[0];
+
+    const reconnected = room.server.connect();
+    reconnected.send({ type: "reconnect", credential: room.guestCredential });
+    // 旧连接收到 replaced 并被服务器关闭
+    expect(room.guest.receive()).toEqual([
+      { type: "kicked", reason: "replaced" },
+    ]);
+    expect(room.guest.isOpen).toBe(false);
+    expect(room.guest.closedByServer).toBe(true);
+    reconnected.receive();
+    // 重连本身触发的广播也消费掉，后面只看注入消息引起的变化
+    room.host.receive();
+
+    // 旧连接此后发来的消息按没加入房间处理：摸牌和离开都改变不了房间
+    room.guest.sendAfterServerClose({ type: "draw" });
+    room.guest.sendAfterServerClose({ type: "leave_room" });
+    expect(room.host.receive()).toEqual([]);
+    expect(reconnected.receive()).toEqual([]);
+
+    // 新连接此后能正常行动
+    sendActionMessage(reconnected, guestAction);
+    const hostRoom = snapshotOf(room.host.receive());
+    expect(hostRoom.state).toBe("match");
+    room.server.close();
+  });
+
+  it("主动离开后用旧凭据重连收到 room_not_found（B6）", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    const credential = credentialOf(guest.receive());
+    host.receive();
+    guest.send({ type: "leave_room" });
+    guest.receive();
+    host.receive();
+    const reconnected = server.connect();
+    reconnected.send({ type: "reconnect", credential });
+    expect(reconnected.receive()).toEqual([ROOM_NOT_FOUND_ERROR]);
+    server.close();
+  });
+
+  it("重连后收回控制权：座位的自动行动定时器被取消，不会被代打（B8）", () => {
+    const room = createReconnectMatchRoom(3);
+    room.guest.close();
+    // 开局轮到小明，断线后他的托管定时器已排上；房主收到断线快照
+    snapshotOf(room.host.receive());
+
+    const reconnected = room.server.connect();
+    reconnected.send({ type: "reconnect", credential: room.guestCredential });
+    reconnected.receive();
+    room.host.receive();
+
+    // 推过自动行动延迟：如果定时器没被取消，这里会替小明出牌或摸牌并广播
+    room.clock.advance(1500 + 500);
+    expect(room.host.receive()).toEqual([]);
+    expect(reconnected.receive()).toEqual([]);
+    room.server.close();
   });
 });
 

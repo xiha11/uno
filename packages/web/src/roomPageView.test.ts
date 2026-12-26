@@ -8,7 +8,15 @@ function room(overrides: Partial<RoomSnapshot>): RoomSnapshot {
     roomCode: "AB2D",
     state: "lobby",
     hostPlayerId: "p1",
-    seats: [{ playerId: "p1", nickname: "阿明", isAi: false, connected: true }],
+    seats: [
+      {
+        playerId: "p1",
+        nickname: "阿明",
+        isAi: false,
+        connected: true,
+        takeover: false,
+      },
+    ],
     houseRules: { stacking: false, sevenZero: false, jumpIn: false },
     you: { playerId: "p1" },
     ...overrides,

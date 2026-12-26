@@ -11,6 +11,7 @@ import {
   type MatchEvent,
   type MatchResult,
   type MatchView,
+  type ReconnectMessage,
   type RemoveSeatMessage,
   type RoomSeat,
   type RoomSnapshot,
@@ -119,10 +120,11 @@ interface Room {
   /** 空闲过期定时器的取消函数；每次状态变化重排 */
   cancelIdleTimer: () => void;
   /**
-   * 自动行动定时器的取消函数列表；同一时间可以有多个（响应窗口里每个
+   * 自动行动定时器的登记列表；同一时间可以有多个（响应窗口里每个
    * 需要自动行动的座位至多一个），每次状态变化先全部取消再重排。
+   * 登记连同座位的归属：重连收回控制权时按座位单独取消。
    */
-  autoActionTimerCancels: Array<() => void>;
+  autoActionTimers: Array<{ member: RoomMember; cancel: () => void }>;
   /** 回合期限定时器的取消函数；同一时间至多一个，先取消再重排 */
   cancelTurnDeadlineTimer: () => void;
   /** 响应窗口定时器的取消函数；同一时间至多一个，窗口开合时先取消再按需重排 */
@@ -266,6 +268,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         nickname: member.nickname,
         isAi: member.isAi,
         connected: member.isAi || member.session !== undefined,
+        // 托管标记由断线处理（第二段）维护；本段没有断线托管，恒为 false
+        takeover: false,
       })),
       houseRules: { ...room.houseRules },
       you: { playerId: viewer.playerId },
@@ -326,10 +330,26 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
 
   /** 取消这个房间里所有自动行动定时器（重排前、房间删除、成员变动时调用） */
   function cancelAutoActionTimers(room: Room): void {
-    for (const cancel of room.autoActionTimerCancels) {
-      cancel();
+    for (const timer of room.autoActionTimers) {
+      timer.cancel();
     }
-    room.autoActionTimerCancels = [];
+    room.autoActionTimers = [];
+  }
+
+  /**
+   * 取消一个座位名下的自动行动定时器（重连收回控制权时调用）：
+   * 座位回到真人自己手里后，不再替他自动行动；其他座位的定时器保留。
+   */
+  function cancelAutoActionTimersForSeat(room: Room, member: RoomMember): void {
+    const remaining: Array<{ member: RoomMember; cancel: () => void }> = [];
+    for (const timer of room.autoActionTimers) {
+      if (timer.member === member) {
+        timer.cancel();
+      } else {
+        remaining.push(timer);
+      }
+    }
+    room.autoActionTimers = remaining;
   }
 
   function deleteRoom(room: Room): void {
@@ -474,7 +494,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       removeMember(room, target);
       return;
     }
-    target.session?.send({ type: "kicked" });
+    target.session?.send({ type: "kicked", reason: "removed" });
     removeMember(room, target);
   }
 
@@ -594,7 +614,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       houseRules: { stacking: false, sevenZero: false, jumpIn: false },
       nextAiNumber: 0,
       cancelIdleTimer: () => {},
-      autoActionTimerCancels: [],
+      autoActionTimers: [],
       cancelTurnDeadlineTimer: () => {},
       cancelWindowTimer: () => {},
     };
@@ -647,6 +667,60 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     sessionRooms.set(session, room);
     touchRoom(room);
     session.send({ type: "room_joined", credential: member.credential });
+    broadcastSnapshot(room);
+  }
+
+  /**
+   * 重连：按凭据找回房间和座位，把这条连接绑定上去。
+   * 找不到（凭据无效、房间已删除、座位已被移出）一律回 room_not_found；
+   * 已在某个房间里的连接沿用 already_in_room 检查，房间状态不变。
+   * 座位还绑着旧连接时以新连接为准：旧连接收到 kicked(replaced) 并被关闭，
+   * 它此后发来的任何消息都由通路层按「没加入房间」兜住。
+   * 绑定成功后收回控制权：取消这个座位名下的自动行动定时器，让真人自己
+   * 行动（回合计时的期限不动）；随后下发原凭据和不带事件的完整快照。
+   */
+  function handleReconnect(message: ReconnectMessage, session: Session): void {
+    // 一条连接同一时间至多在一个房间：已绑定就拒绝，绝不覆盖旧绑定
+    if (sessionRooms.get(session) !== undefined) {
+      sendError(session, ERROR_CODES.ALREADY_IN_ROOM, ALREADY_IN_ROOM_TEXT);
+      return;
+    }
+    let foundRoom: Room | undefined;
+    let foundMember: RoomMember | undefined;
+    for (const room of rooms.values()) {
+      const member = room.members.find(
+        (current) => current.credential === message.credential,
+      );
+      if (member !== undefined) {
+        foundRoom = room;
+        foundMember = member;
+        break;
+      }
+    }
+    if (foundRoom === undefined || foundMember === undefined) {
+      sendError(session, ERROR_CODES.ROOM_NOT_FOUND, ROOM_NOT_FOUND_TEXT);
+      return;
+    }
+    const room = foundRoom;
+    const member = foundMember;
+    // 同一座位以新连接为准：先解绑再关闭旧连接，它关闭时的 handleClose
+    // 就碰不到这个房间了
+    const oldSession = member.session;
+    if (oldSession !== undefined) {
+      oldSession.send({ type: "kicked", reason: "replaced" });
+      unbind(room, oldSession);
+      oldSession.close();
+    }
+    member.session = session;
+    sessionRooms.set(session, room);
+    touchRoom(room);
+    // 收回控制权：座位回到真人手里，取消他在途的自动行动定时器；
+    // 回合计时的期限保持原样
+    cancelAutoActionTimersForSeat(room, member);
+    session.send({ type: "room_joined", credential: member.credential });
+    // 重连的第一份快照不带事件：断线期间积攒的旧事件随重连清掉，界面以
+    // 快照为准（其他人照常在这次广播里拿到各自的积压事件）
+    member.pendingEvents = [];
     broadcastSnapshot(room);
   }
 
@@ -820,8 +894,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     member: RoomMember,
     delayMs: number,
   ): void {
-    room.autoActionTimerCancels.push(
-      clock.setTimeout(() => {
+    room.autoActionTimers.push({
+      member,
+      cancel: clock.setTimeout(() => {
         // 自动行动的任何异常都不允许冒出定时器：吞掉，对局留在当前状态，
         // 等回合超时等其它兜底路径处理
         try {
@@ -830,7 +905,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
           // 异常已被拦截；这里没有日志设施，不额外处理
         }
       }, delayMs),
-    );
+    });
   }
 
   /**
@@ -1134,6 +1209,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
           return;
         case "join_room":
           handleJoinRoom(message, session);
+          return;
+        case "reconnect":
+          handleReconnect(message, session);
           return;
         case "leave_room":
           handleLeaveRoom(session);

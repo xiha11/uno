@@ -147,6 +147,12 @@ export interface StackMessage {
   cardId: string;
 }
 
+/** 重连：用建房或加入时下发的凭据找回自己的座位；凭据为空或不是字符串算结构不合法 */
+export interface ReconnectMessage {
+  type: "reconnect";
+  credential: string;
+}
+
 export type ClientMessage =
   | HeartbeatMessage
   | CreateRoomMessage
@@ -167,7 +173,8 @@ export type ClientMessage =
   | CallUnoMessage
   | CatchUnoMessage
   | ChooseSwapTargetMessage
-  | StackMessage;
+  | StackMessage
+  | ReconnectMessage;
 
 // 服务器到客户端 ---------------------------------------------------------------
 
@@ -204,6 +211,8 @@ export interface RoomSeat {
   isAi: boolean;
   /** 当前是否有活动连接；AI 恒为 true */
   connected: boolean;
+  /** 真人处于托管（服务器在替他行动）时为 true；AI 座位恒为 false */
+  takeover: boolean;
 }
 
 /** 发给每位真人的大厅快照：按本人过滤（you 指向自己），不含任何凭据 */
@@ -241,9 +250,13 @@ export interface RoomSnapshotMessage {
   events?: MatchEvent[];
 }
 
-/** 被房主移出房间；随后该连接与房间解绑，可以再次建房或加入 */
+/**
+ * 被要求离开房间；随后该连接与房间解绑，可以再次建房或加入。
+ * reason 区分原因：removed 是被房主移出，replaced 是同一座位被新连接接管。
+ */
 export interface KickedMessage {
   type: "kicked";
+  reason: "removed" | "replaced";
 }
 
 export type ServerMessage =
@@ -359,16 +372,17 @@ function seatParser(value: unknown): RoomSeat | undefined {
   if (!isRecord(value)) {
     return undefined;
   }
-  const { playerId, nickname, isAi, connected } = value;
+  const { playerId, nickname, isAi, connected, takeover } = value;
   if (
     typeof playerId !== "string" ||
     typeof nickname !== "string" ||
     typeof isAi !== "boolean" ||
-    typeof connected !== "boolean"
+    typeof connected !== "boolean" ||
+    typeof takeover !== "boolean"
   ) {
     return undefined;
   }
-  return { playerId, nickname, isAi, connected };
+  return { playerId, nickname, isAi, connected, takeover };
 }
 
 /**
@@ -585,8 +599,28 @@ function stackParser(value: Record<string, unknown>): StackMessage | undefined {
   return { type: "stack", cardId };
 }
 
-function kickedParser(): KickedMessage {
-  return { type: "kicked" };
+function reconnectParser(
+  value: Record<string, unknown>,
+): ReconnectMessage | undefined {
+  const { credential } = value;
+  // 凭据与非空校验和 room_joined 的 credential 同一套写法
+  if (typeof credential !== "string" || credential.length === 0) {
+    return undefined;
+  }
+  return { type: "reconnect", credential };
+}
+
+const KICKED_REASONS: readonly string[] = ["removed", "replaced"];
+
+function kickedParser(
+  value: Record<string, unknown>,
+): KickedMessage | undefined {
+  const { reason } = value;
+  if (typeof reason !== "string" || !KICKED_REASONS.includes(reason)) {
+    return undefined;
+  }
+  // reason 已在两种取值里校验过，收窄是协议契约层面的事
+  return { type: "kicked", reason: reason as KickedMessage["reason"] };
 }
 
 const CLIENT_PARSERS = new Map<string, Parser<ClientMessage>>([
@@ -610,6 +644,7 @@ const CLIENT_PARSERS = new Map<string, Parser<ClientMessage>>([
   ["catch_uno", catchUnoParser],
   ["choose_swap_target", chooseSwapTargetParser],
   ["stack", stackParser],
+  ["reconnect", reconnectParser],
 ]);
 
 const SERVER_PARSERS = new Map<string, Parser<ServerMessage>>([
