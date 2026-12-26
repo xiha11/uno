@@ -67,6 +67,10 @@ export function describeEvent(
       return `出牌方向反转，现在${directionText(event.direction)}`;
     case "color_chosen":
       return `${playerName(event.playerId, nicknames, meId)} 选择了 ${COLOR_NAMES[event.color]}`;
+    case "hands_swapped":
+      return `${playerName(event.playerId, nicknames, meId)} 和 ${playerName(event.targetPlayerId, nicknames, meId)} 交换了手牌`;
+    case "hands_rotated":
+      return `所有玩家按${directionText(event.direction)}轮换了手牌`;
     case "challenged":
       return `${playerName(event.challengerId, nicknames, meId)} 质疑了 ${playerName(event.accusedId, nicknames, meId)}，质疑${event.success ? "成功" : "失败"}`;
     case "wild_draw_four_returned":

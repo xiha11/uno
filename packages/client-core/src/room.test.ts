@@ -156,6 +156,18 @@ describe("对局动作", () => {
     ]);
   });
 
+  it("报 UNO、抓 UNO、选换牌对象分别发出对应的三个消息", () => {
+    const { transport, rooms } = setup();
+    rooms.callUno();
+    rooms.catchUno("p2");
+    rooms.chooseSwapTarget("p3");
+    expect(transport.sent).toEqual([
+      '{"type":"call_uno"}',
+      '{"type":"catch_uno","targetPlayerId":"p2"}',
+      '{"type":"choose_swap_target","targetPlayerId":"p3"}',
+    ]);
+  });
+
   it("未连接时对局动作的消息被丢弃", () => {
     const clock = createFakeClock();
     const transport = new FakeTransport(clock);
@@ -174,6 +186,9 @@ describe("对局动作", () => {
     rooms.draw();
     rooms.playDrawn("blue-7-2");
     rooms.keepDrawn();
+    rooms.callUno();
+    rooms.catchUno("p2");
+    rooms.chooseSwapTarget("p3");
     expect(transport.sent).toEqual([]);
   });
 });

@@ -315,6 +315,15 @@
   aspect-ratio: 1;
 }
 
+/* 换牌对象按钮（issue #15 7/0 换牌）：与选色按钮共用基类（.colorChoiceButton
+   的字号、圆角、内边距），只是没有四色底——底色用面板色、文字用正文色，
+   边框与本地输入框一致，与选色弹层同一套外框并排不突兀 */
+.swapChoiceButton {
+  color: var(--uno-color-text);
+  background-color: var(--uno-color-panel);
+  border: 1px solid currentColor;
+}
+
 /* 操作区容器（issue #19 布局整理）：位于中央牌桌与手牌之间，收拢选色弹层、
    阶段按钮和本地提示。固定最小高度、没有内容时保留占位——按钮按阶段出现/消失、
    选色弹层来去都不会把手牌和桌区顶得跳动 */

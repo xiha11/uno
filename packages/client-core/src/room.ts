@@ -59,6 +59,12 @@ export interface RoomClient {
   acceptDraw(): void;
   /** 质疑刚才的 +4；只在等待摸牌回应的第一个动作有效，被拒收到错误 */
   challenge(): void;
+  /** 报 UNO：自己打出倒数第二张牌后的响应窗口内宣告只剩一张；被拒收到错误 */
+  callUno(): void;
+  /** 抓 UNO：窗口出牌者没报 UNO 时举报他，使其罚摸两张；targetPlayerId 是窗口出牌者 */
+  catchUno(targetPlayerId: string): void;
+  /** 选换牌对象：打出 7（7/0 换牌房规）后的等待选择阶段，选出交换手牌的对象 */
+  chooseSwapTarget(targetPlayerId: string): void;
   /** 房主设置三条房规（完整带上三条的当前值）；仅大厅可改，被拒收到错误 */
   setHouseRules(houseRules: HouseRules): void;
   /** 已保存的对局事件，按发生顺序；离开或被移出后清空，新对局开始时只保留新对局的 */
@@ -318,6 +324,15 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     },
     challenge() {
       client.send({ type: "challenge" });
+    },
+    callUno() {
+      client.send({ type: "call_uno" });
+    },
+    catchUno(targetPlayerId) {
+      client.send({ type: "catch_uno", targetPlayerId });
+    },
+    chooseSwapTarget(targetPlayerId) {
+      client.send({ type: "choose_swap_target", targetPlayerId });
     },
     setHouseRules(houseRules) {
       client.send({ type: "set_house_rules", houseRules });

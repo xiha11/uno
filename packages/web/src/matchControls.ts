@@ -151,7 +151,8 @@ export function challengeControl(
  * 只在可跳的窗口（responseWindow.jumpIn 为 true）里显示——跳牌房规关闭时
  * 界面没有任何变化（UNO 窗口的等待与报/抓 UNO 按钮由之后的一段负责）。
  * 三种文案：我能跳（legalActions 里有 play 动作）；我不能跳、也不是这次
- * 窗口的出牌者；我是这次窗口的出牌者（还没报 UNO 时预告报 UNO 按钮）。
+ * 窗口的出牌者；我是这次窗口的出牌者（是 UNO 窗口且还没报时预告报 UNO 按钮——
+ * 7/0 换牌后的窗口 unoPending 为 false，报 UNO 永远不可用，不带后缀）。
  */
 export function responseWindowHint(
   match: MatchView,
@@ -165,10 +166,88 @@ export function responseWindowHint(
     return undefined;
   }
   if (window.playerId === meId) {
-    return window.unoCalled
-      ? "等待其他玩家回应…"
-      : "等待其他玩家回应…（报 UNO 的按钮随后可用）";
+    const unoAvailable = window.unoPending && !window.unoCalled;
+    return unoAvailable
+      ? "等待其他玩家回应…（报 UNO 的按钮随后可用）"
+      : "等待其他玩家回应…";
   }
   const canJump = match.legalActions.some((action) => action.type === "play");
   return canJump ? "可以跳牌！点高亮的牌抢先打出" : "其他玩家可以跳牌，稍等…";
+}
+
+/** 此刻「UNO!」按钮的信息；不该显示时是 none */
+export type CallUnoControl = { kind: "call_uno" } | { kind: "none" };
+
+/**
+ * 此刻该不该显示「UNO!」按钮（issue #13 报 UNO）：我是这次窗口的出牌者、
+ * 这是 UNO 窗口（unoPending，打出的是倒数第二张；7/0 换牌后的窗口不算）、
+ * 还没报过 UNO。三者都看 responseWindow，与窗口可不可跳无关；
+ * 报过之后按钮消失。发 callUno（动作被拒走错误通道，按钮按视图消失）。
+ */
+export function callUnoControl(match: MatchView, meId: string): CallUnoControl {
+  const window = match.responseWindow;
+  const allowed =
+    window !== undefined &&
+    window.playerId === meId &&
+    window.unoPending &&
+    !window.unoCalled;
+  return allowed ? { kind: "call_uno" } : { kind: "none" };
+}
+
+/** 此刻「抓 UNO」按钮的信息；不该显示时是 none */
+export type CatchUnoControl =
+  { kind: "catch_uno"; targetPlayerId: string } | { kind: "none" };
+
+/**
+ * 此刻该不该显示「抓 UNO」按钮（issue #13 抓 UNO）：窗口出牌者不是我、
+ * 这是 UNO 窗口（unoPending）、他还没报 UNO。targetPlayerId 是窗口出牌者，
+ * 点击发 catchUno；他报过之后按钮消失。与跳牌手牌高亮互不排斥：
+ * 可跳的 UNO 窗口里两样同时可用。
+ */
+export function catchUnoControl(
+  match: MatchView,
+  meId: string,
+): CatchUnoControl {
+  const window = match.responseWindow;
+  const allowed =
+    window !== undefined &&
+    window.playerId !== meId &&
+    window.unoPending &&
+    !window.unoCalled;
+  return allowed
+    ? { kind: "catch_uno", targetPlayerId: window.playerId }
+    : { kind: "none" };
+}
+
+/** 换牌对象弹层里的一个候选：其它玩家与其手牌张数 */
+export interface SwapTargetChoice {
+  playerId: string;
+  handCount: number;
+}
+
+/** 此刻换牌对象弹层的信息；不该显示时是 none */
+export type SwapTargetControl =
+  { kind: "swap_target"; choices: SwapTargetChoice[] } | { kind: "none" };
+
+/**
+ * 此刻该不该显示换牌对象弹层（issue #15 7/0 换牌）：轮到我、等待选择阶段、
+ * 且这次选的是换牌对象（pendingChoice.kind 为 swap_target）。候选是其它
+ * 每个玩家（排除自己），按座位顺序排，带手牌张数；点击发 chooseSwapTarget。
+ * 选颜色（kind 为 color）由 shouldChooseColor 走选色弹层，两者互斥。
+ */
+export function swapTargetControl(
+  match: MatchView,
+  meId: string,
+): SwapTargetControl {
+  const choosing =
+    match.currentPlayerId === meId &&
+    match.phase === "awaiting_choice" &&
+    match.pendingChoice?.kind === "swap_target";
+  if (!choosing) {
+    return { kind: "none" };
+  }
+  const choices = match.players
+    .filter((seat) => seat.playerId !== meId)
+    .map((seat) => ({ playerId: seat.playerId, handCount: seat.handCount }));
+  return { kind: "swap_target", choices };
 }
