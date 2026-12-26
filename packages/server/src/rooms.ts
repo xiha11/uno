@@ -47,6 +47,7 @@ const ROOM_FULL_TEXT = "房间已满（最多 8 个座位）";
 const NOT_HOST_TEXT = "只有房主可以这样做";
 const ROOM_EXPIRED_TEXT = "房间因长时间空闲已关闭";
 const NOT_IN_LOBBY_TEXT = "只有在大厅里才能这样做";
+const NOT_IN_RESULT_TEXT = "只有对局结束后才能再来一局";
 const NOT_ENOUGH_PLAYERS_TEXT = "至少需要 2 名玩家才能开始";
 const ROOM_IN_MATCH_TEXT = "该房间正在对局，暂时无法加入";
 const ALREADY_IN_ROOM_TEXT = "你已经在房间里了，请先离开当前房间";
@@ -609,6 +610,36 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
   }
 
+  /** 再来一局：仅房主、仅结算；房间带着座位和房规回到大厅，对局清掉 */
+  function handleRematch(session: Session): void {
+    const room = sessionRooms.get(session);
+    if (room === undefined) {
+      // 不在房间里就不是房主
+      sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
+      return;
+    }
+    const host = room.members.find(
+      (current) => current.playerId === room.hostPlayerId,
+    );
+    if (host === undefined || host.session !== session) {
+      sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
+      return;
+    }
+    if (room.state !== "result") {
+      // 只有对局结束后才能再来一局
+      sendError(session, ERROR_CODES.NOT_IN_RESULT, NOT_IN_RESULT_TEXT);
+      return;
+    }
+    room.state = "lobby";
+    room.match = undefined;
+    // 对局的事件队列随对局一起清掉，下一局从开局事件重新开始
+    for (const member of room.members) {
+      member.pendingEvents = [];
+    }
+    touchRoom(room);
+    broadcastSnapshot(room);
+  }
+
   /** 开始对局：仅房主、仅大厅、至少 2 名玩家；对局对象存在房间上 */
   function handleStartMatch(session: Session): void {
     const room = sessionRooms.get(session);
@@ -672,6 +703,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
           return;
         case "start_match":
           handleStartMatch(session);
+          return;
+        case "rematch":
+          handleRematch(session);
           return;
         case "play":
         case "draw":

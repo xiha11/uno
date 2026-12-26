@@ -1866,6 +1866,151 @@ describe("结算与再来一局", () => {
     },
   );
 });
+describe("结算与再来一局", () => {
+  /** 自动行动延迟：1.5 秒，见 rooms.ts 的 AUTO_ACTION_DELAY_MS */
+  const AUTO_ACTION_DELAY_MS = 1500;
+
+  interface ResultDrive {
+    server: TestServer;
+    clock: FakeClock;
+    host: FakeClient;
+    /** 房主视角的最终（结算）快照 */
+    finalRoom: RoomSnapshot;
+  }
+
+  /**
+   * 小明开局就断线（座位保留、由自动行动托管），房主每次发自己视图里的
+   * 第一个合法动作、其余推进时钟，直到对局结束。
+   */
+  function driveToResultWithGuestGone(seed: number): ResultDrive {
+    const room = createMatchRoom(seed, {
+      heartbeatTimeoutMs: WHOLE_MATCH_HEARTBEAT_NEVER_MS,
+    });
+    const { server, clock, host, guest, hostPlayerId } = room;
+    guest.close();
+    let latest = snapshotOf(host.receive());
+    let view = latest.match;
+    if (view === undefined) {
+      throw new Error("对局中快照没有对局视图");
+    }
+    let guard = 0;
+    while (view.phase !== "finished" && guard < 400) {
+      guard += 1;
+      if (view.currentPlayerId === hostPlayerId) {
+        const action = view.legalActions[0];
+        if (action === undefined) {
+          throw new Error("轮到房主但没有合法动作");
+        }
+        if (action.type === "play" || action.type === "play_drawn") {
+          host.send({ type: action.type, cardId: action.cardId });
+        } else if (action.type === "draw") {
+          host.send({ type: "draw" });
+        } else {
+          host.send({ type: "keep_drawn" });
+        }
+      } else {
+        clock.advance(AUTO_ACTION_DELAY_MS);
+      }
+      latest = snapshotOf(host.receive());
+      const next = latest.match;
+      if (next === undefined) {
+        throw new Error("对局中快照没有对局视图");
+      }
+      view = next;
+    }
+    if (view.phase !== "finished") {
+      throw new Error("对局没有在步数上限内走到已结束");
+    }
+    return { server, clock, host, finalRoom: latest };
+  }
+
+  it("结算里房主再来一局：回到大厅，座位（含断线座位）与房规不变，快照不再有 match，之后能加 AI 再开局", () => {
+    // 种子 2：房主 + 断线托管的小明 + AI 能打完一局（一次性枚举，见 notes/handoff.md）
+    const { server, host, finalRoom } = driveToResultWithGuestGone(2);
+    expect(finalRoom.state).toBe("result");
+    // 种子流程前提：小明在对局中断线，座位保留
+    const guestSeat = finalRoom.seats.find((seat) => seat.nickname === "小明");
+    expect(guestSeat?.connected).toBe(false);
+
+    host.send({ type: "rematch" });
+    const room = snapshotOf(host.receive());
+    expect(room.state).toBe("lobby");
+    expect("match" in room).toBe(false);
+    // 座位与房规不变：断线的小明和 AI 座位都还在，仍然标为断线
+    expect(
+      room.seats.map((seat) => [seat.nickname, seat.isAi, seat.connected]),
+    ).toEqual(
+      finalRoom.seats.map((seat) => [seat.nickname, seat.isAi, seat.connected]),
+    );
+    expect(room.houseRules).toEqual(finalRoom.houseRules);
+    expect(room.hostPlayerId).toBe(finalRoom.hostPlayerId);
+
+    // 回到大厅之后能添加 AI、开始下一局
+    host.send({ type: "add_ai" });
+    const withAi = snapshotOf(host.receive());
+    expect(withAi.state).toBe("lobby");
+    expect(withAi.seats).toHaveLength(finalRoom.seats.length + 1);
+    host.send({ type: "start_match" });
+    const nextMatch = snapshotOf(host.receive());
+    expect(nextMatch.state).toBe("match");
+    expect(nextMatch.match).toBeDefined();
+    server.close();
+  });
+
+  it("结算里非房主发 rematch 收到 not_host；再来一局回到大厅后再发收到 not_in_result", () => {
+    const drive = driveWholeMatch(9);
+    // 结算里非房主发 rematch：拒绝且不下发新快照
+    drive.guest.send({ type: "rematch" });
+    expect(drive.guest.receive()).toEqual([
+      { type: "error", code: "not_host", message: "只有房主可以这样做" },
+    ]);
+    expect(drive.host.receive()).toEqual([]);
+
+    // 房主再来一局回到大厅后，再发 rematch 收到 not_in_result
+    drive.host.send({ type: "rematch" });
+    expect(snapshotOf(drive.host.receive()).state).toBe("lobby");
+    drive.guest.receive();
+    drive.host.send({ type: "rematch" });
+    expect(drive.host.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_in_result",
+        message: "只有对局结束后才能再来一局",
+      },
+    ]);
+    drive.server.close();
+  });
+
+  it("大厅和对局中房主发 rematch 都收到 not_in_result", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    host.send({ type: "rematch" });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_in_result",
+        message: "只有对局结束后才能再来一局",
+      },
+    ]);
+    // 对局中同样拒绝
+    host.send({ type: "add_ai" });
+    host.receive();
+    host.send({ type: "start_match" });
+    host.receive();
+    host.send({ type: "rematch" });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_in_result",
+        message: "只有对局结束后才能再来一局",
+      },
+    ]);
+    server.close();
+  });
+});
+
 describe("断线", () => {
   it("非房主断线等同离开：其余人收到少一人的快照，新连接可凭码再加入", () => {
     const server = createServer(7);
