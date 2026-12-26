@@ -18,6 +18,7 @@ import {
   shouldChooseColor,
   stackBlockedHint,
   swapTargetControl,
+  turnBadge,
 } from "./matchControls";
 import { unoBadgeSeats } from "./unoBadge";
 import { turnTimer } from "./turnTimer";
@@ -45,9 +46,12 @@ import styles from "./MatchTable.module.css";
 // 有 UNO 要报的响应窗口（issue #13）在同一操作区给出「UNO!」「抓 UNO」按钮。
 // 动画只用 CSS：对局开始手牌飞入（match_started）、弃牌堆顶新牌滑入（played）、
 // 方向箭头翻转（direction_reversed），都由快照附带的事件触发；动画期间操作照常可用。
-// 未连接时所有对局操作不可用。回合计时（issue #9）：轮到的玩家座位牌上显示
-// 剩余秒数，client-core 每秒更新一次（经时钟同步），剩 10 秒以内换醒目样式；
-// 不计时（turnDeadline 为 null）时不显示。
+// 未连接时所有对局操作不可用：快照可能已过期（服务器可能已把回合交给托管 AI），
+// 手牌一律按不可出的样式显示（不高亮），「轮到你出牌」的回合标记、响应窗口
+// 提示与回合计时都不显示，让位给房间页顶部的连接状态提示（判定见 matchControls）。
+// 回合计时（issue #9）：轮到的玩家座位牌上显示剩余秒数，client-core 每秒更新
+// 一次（经时钟同步），剩 10 秒以内换醒目样式；不计时（turnDeadline 为 null）
+// 或未连接时（没有新快照，继续倒数会误导）不显示。
 
 interface MatchTableProps {
   /** 我的对局视图，即房间快照里的 room.match */
@@ -131,7 +135,7 @@ export default function MatchTable({
   const stacking = useRoomStore(
     (state) => state.room?.houseRules.stacking === true,
   );
-  const cardStates = handCardStates(match, meId, { stacking });
+  const cardStates = handCardStates(match, meId, { stacking, connected });
   const controls = matchControls(match, meId);
   // 轮到我选颜色：弹出选色弹层，期间手牌不可点（issue #10）
   const choosingColor = shouldChooseColor(match, meId);
@@ -148,8 +152,9 @@ export default function MatchTable({
   // 不是出牌者且他还没报 →「抓 UNO」按钮。两者按角色互斥，与跳牌高亮不互斥
   const callUno = callUnoControl(match, meId);
   const catchUno = catchUnoControl(match, meId);
-  // 响应窗口（issue #16 跳牌）：窗口期间的等待提示；只有可跳的窗口才有
-  const windowHint = responseWindowHint(match, meId);
+  // 响应窗口（issue #16 跳牌）：窗口期间的等待提示；只有可跳的窗口才有，
+  // 未连接时不显示（催促让位给连接状态提示）
+  const windowHint = responseWindowHint(match, meId, connected);
   // 只剩一张牌的玩家：座位牌上显示 UNO 标记（含我；对局结束后消失，issue #13）
   const unoBadges = unoBadgeSeats(match);
   // 回合计时（issue #9）：client-core 每秒更新的剩余毫秒数；null 表示不计时
@@ -352,6 +357,12 @@ export default function MatchTable({
             }
             const isMe = seat.playerId === meId;
             const isCurrent = seat.playerId === match.currentPlayerId;
+            // 当前玩家的回合标记：轮到我是「轮到你出牌」，别人是「出牌中」；
+            // 未连接时不显示（快照可能已过期，判定见 matchControls.turnBadge）
+            const seatBadge = turnBadge(match, seat.playerId, {
+              meId,
+              connected,
+            });
             const handCount = isMe ? match.hand.length : seat.handCount;
             const name = isMe
               ? "我"
@@ -384,14 +395,13 @@ export default function MatchTable({
                 {takeoverIds.has(seat.playerId) && (
                   <span className={styles.drawPendingBadge}>托管中</span>
                 )}
-                {isCurrent && (
-                  <span className={styles.turnBadge}>
-                    {isMe ? "轮到你出牌" : "出牌中"}
-                  </span>
+                {isCurrent && seatBadge !== undefined && (
+                  <span className={styles.turnBadge}>{seatBadge}</span>
                 )}
                 {/* 回合计时（issue #9）：轮到玩家的剩余秒数；醒目档文字加
-                    「仅剩」并加粗，不只靠颜色（不计时时不渲染） */}
-                {isCurrent && turnTimerView !== undefined && (
+                    「仅剩」并加粗，不只靠颜色（不计时或未连接时不渲染——
+                    断线期间没有新快照，继续倒数会误导） */}
+                {isCurrent && connected && turnTimerView !== undefined && (
                   <span
                     className={
                       turnTimerView.urgent

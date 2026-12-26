@@ -102,6 +102,13 @@ roomClient.onLinkStateChange((linkState) => {
   useRoomStore.getState().setLinkState(linkState);
 });
 
+// 网络恢复（浏览器的 online 事件）时跳过重连等待、立刻重试：浏览器全局只在
+// web 层接触（client-core 不感知平台），重连已在途或已连上时 reconnectNow
+// 什么都不做（见 client-core）
+window.addEventListener("online", () => {
+  unoClient.reconnectNow();
+});
+
 roomClient.onKicked((reason) => {
   // 房间终结类通知同样终止「单机」流程：残留步骤不得留给之后的快照
   const state = useRoomStore.getState();

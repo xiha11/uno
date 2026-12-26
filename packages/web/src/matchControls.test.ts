@@ -11,6 +11,7 @@ import {
   shouldChooseColor,
   stackBlockedHint,
   swapTargetControl,
+  turnBadge,
 } from "./matchControls";
 
 // 手牌样本：一张能出的数字牌、一张不能出的、一张万能牌（本任务万能牌不能出）。
@@ -1019,5 +1020,105 @@ describe("叠加接不上时的提示", () => {
       legalActions: [{ type: "draw" }],
     });
     expect(stackBlockedHint(view, "p1", true)).toBeUndefined();
+  });
+});
+
+// 断线期间（连接状态不是「已连接」）的显示：快照可能已过期——服务器可能已把
+// 回合交给托管 AI，界面不再催我出牌、手牌一律不高亮，提示让位给房间页顶部的
+// 连接状态提示（issue：浏览器测试发现断线时仍显示「轮到你出牌」）。
+describe("未连接时的手牌状态", () => {
+  it("轮到我、等待出牌：没有牌是可出的，可出的也按变暗显示", () => {
+    const view = matchView({
+      hand: [red5, blue7, wild],
+      legalActions: [{ type: "play", cardId: "red-5-1" }, { type: "draw" }],
+    });
+    const states = handCardStates(view, "p1", { connected: false });
+    for (const card of view.hand) {
+      expect(states.get(card.id)).not.toBe("playable");
+    }
+    expect(states.get("red-5-1")).toBe("dimmed");
+    expect(states.get("blue-7-1")).toBe("dimmed");
+  });
+
+  it("可跳的响应窗口：没有牌是可出的，全部按变暗显示", () => {
+    const view = windowView({
+      hand: [red5Jump, blue7, wild],
+      legalActions: [{ type: "play", cardId: "red-5-2" }, catchUnoAction],
+    });
+    const states = handCardStates(view, "p1", { connected: false });
+    for (const card of view.hand) {
+      expect(states.get(card.id)).not.toBe("playable");
+    }
+    expect(states.get("red-5-2")).toBe("dimmed");
+  });
+
+  it("等待出摸到的牌：刚摸到的那张也不高亮（全部正常显示）", () => {
+    const view = matchView({
+      phase: "awaiting_play_drawn",
+      hand: [blue7, greenSkip],
+      legalActions: [
+        { type: "play_drawn", cardId: "green-skip-1" },
+        { type: "keep_drawn" },
+      ],
+      drawnCard: greenSkip,
+    });
+    const states = handCardStates(view, "p1", { connected: false });
+    expect(states.get("green-skip-1")).toBe("normal");
+    expect(states.get("blue-7-1")).toBe("normal");
+  });
+
+  it("未连接时不显示响应窗口的等待提示（「可以跳牌！」也属于催促）", () => {
+    const view = windowView({
+      hand: [red5Jump, blue7],
+      legalActions: [{ type: "play", cardId: "red-5-2" }, catchUnoAction],
+    });
+    expect(responseWindowHint(view, "p1", false)).toBeUndefined();
+  });
+});
+
+describe("当前玩家座位牌上的回合标记", () => {
+  it("已连接、轮到我：显示「轮到你出牌」", () => {
+    expect(
+      turnBadge(matchView({ currentPlayerId: "p1" }), "p1", {
+        meId: "p1",
+        connected: true,
+      }),
+    ).toBe("轮到你出牌");
+  });
+
+  it("已连接、轮到别人：那个座位显示「出牌中」", () => {
+    expect(
+      turnBadge(matchView({ currentPlayerId: "p2" }), "p2", {
+        meId: "p1",
+        connected: true,
+      }),
+    ).toBe("出牌中");
+  });
+
+  it("已连接、座位不是当前玩家：不显示", () => {
+    expect(
+      turnBadge(matchView({ currentPlayerId: "p2" }), "p1", {
+        meId: "p1",
+        connected: true,
+      }),
+    ).toBeUndefined();
+  });
+
+  it("未连接、轮到我：不显示「轮到你出牌」，让位给连接状态提示", () => {
+    expect(
+      turnBadge(matchView({ currentPlayerId: "p1" }), "p1", {
+        meId: "p1",
+        connected: false,
+      }),
+    ).toBeUndefined();
+  });
+
+  it("未连接、轮到别人：也不显示「出牌中」（快照可能已过期）", () => {
+    expect(
+      turnBadge(matchView({ currentPlayerId: "p2" }), "p2", {
+        meId: "p1",
+        connected: false,
+      }),
+    ).toBeUndefined();
   });
 });

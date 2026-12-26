@@ -51,8 +51,8 @@ export interface UnoClientOptions {
 }
 
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 10_000;
-export const DEFAULT_BACKOFF_INITIAL_MS = 1_000;
-export const DEFAULT_BACKOFF_MAX_MS = 30_000;
+export const DEFAULT_BACKOFF_INITIAL_MS = 500;
+export const DEFAULT_BACKOFF_MAX_MS = 5_000;
 
 /** 无界面核心：连接管理与消息收发。协议消息的类型与编解码见 @uno/shared。 */
 export interface UnoClient {
@@ -67,6 +67,12 @@ export interface UnoClient {
   onReconnected(listener: () => void): () => void;
   /** 发送一条客户端消息；未连接时丢弃 */
   send(message: ClientMessage): void;
+  /**
+   * 立刻重连：断线正在等重连间隔时跳过剩余等待、马上发起连接（状态仍是
+   * 重连中，成功后照常通知重连成功）；已连接、连接中、连接已关或重连
+   * 已在途时什么都不做。给平台层接「网络恢复」事件用（如浏览器的 online）
+   */
+  reconnectNow(): void;
   /** 订阅服务器消息（未按 type 注册处理器的消息都送到这里），返回取消订阅函数 */
   onMessage(listener: (message: ServerMessage) => void): () => void;
   /** 按 type 注册处理器（扩展点），注册后该类型消息不再进 onMessage */
@@ -213,6 +219,16 @@ export function createUnoClient(options: UnoClientOptions): UnoClient {
         return;
       }
       transport.send(encodeClientMessage(message));
+    },
+    reconnectNow() {
+      // 只在「正等着重连间隔到期」时才有事做：等待中的定时器已取消、连接已在途
+      // 或连接没开着时 cancelReconnectDelay 都是 undefined，直接不做
+      if (cancelReconnectDelay === undefined) {
+        return;
+      }
+      cancelReconnectDelay();
+      cancelReconnectDelay = undefined;
+      transport.connect(handler);
     },
     onMessage(listener) {
       return subscribe(messageListeners, listener);
