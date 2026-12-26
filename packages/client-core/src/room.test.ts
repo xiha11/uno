@@ -73,6 +73,18 @@ describe("房间动作", () => {
     expect(transport.sent).toEqual(['{"type":"remove_seat","playerId":"p3"}']);
   });
 
+  it("添加 AI 发出 add_ai，开始对局发出 start_match", () => {
+    const { transport, rooms } = setup();
+    rooms.addAi();
+    expect(transport.sent).toEqual(['{"type":"add_ai"}']);
+
+    rooms.startMatch();
+    expect(transport.sent).toEqual([
+      '{"type":"add_ai"}',
+      '{"type":"start_match"}',
+    ]);
+  });
+
   it("未连接时建房和加入的消息被丢弃", () => {
     const clock = createFakeClock();
     const transport = new FakeTransport(clock);
