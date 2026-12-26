@@ -183,10 +183,10 @@ function shuffle(
 /**
  * 创建对局：洗整副 108 张、每人发 7 张、定起始玩家和出牌方向、翻首张。
  * 顺序固定：洗整副 → 逐张轮流发牌 → 抽起始玩家 → 抽出牌方向 → 翻首张。
- * 首张是万能牌或 +4 时放回摸牌堆、重洗、再翻，直到不是这两种为止；
+ * 首张是 +4 时放回摸牌堆、重洗、再翻；首张是万能牌时不重洗，对局直接进入
+ * 「等待选择」，由起始玩家选颜色（选完仍由起始玩家先出牌，见 chooseColor）。
  * 首张是功能牌时效果立即作用在起始玩家身上（跳过：失去回合；反转：调换方向，
  * 两人局等同跳过；+2：摸两张并失去回合），事件可用 getOpeningEvents 查询。
- * 首张是 +4 或万能牌时的重洗重翻仍沿用本段的做法，由后续 ticket 再改。
  * 座位数不在 2 到 8 之间、id 为空或重复时抛错。
  */
 export function createMatch(options: {
@@ -235,13 +235,14 @@ export function createMatch(options: {
   const direction: PlayDirection =
     directionDraw.value === 0 ? "forward" : "backward";
 
-  // 翻首张：万能牌和 +4 放回摸牌堆重洗再翻（此时还没有选颜色的动作）
+  // 翻首张：+4 放回摸牌堆重洗再翻；万能牌不重洗，等起始玩家选颜色（见下）
   const discardPile: Card[] = [];
   let currentColor: Color | null;
   let openingCard: Card;
+  let openingChoice: PendingChoice | null = null;
   for (;;) {
     const card = takeTop(drawPile);
-    if (card.kind === "wild" || card.kind === "wild_draw_four") {
+    if (card.kind === "wild_draw_four") {
       drawPile.push(card);
       const reshuffled = shuffle(drawPile, rng);
       rng = reshuffled.rng;
@@ -249,9 +250,19 @@ export function createMatch(options: {
       continue;
     }
     discardPile.push(card);
-    currentColor = card.color;
     openingCard = card;
     break;
+  }
+  if (openingCard.kind === "wild") {
+    // 首张是万能牌：直接进入等待选择，起始玩家选完颜色后仍由他先出牌
+    currentColor = null;
+    openingChoice = {
+      card: { ...openingCard },
+      actorIndex: startDraw.value,
+      advanceAfterChoice: false,
+    };
+  } else {
+    currentColor = openingCard.color;
   }
 
   // 开局事件：match_started 在前（带抽到的出牌方向），其后是首张效果产生的事件
@@ -284,7 +295,7 @@ export function createMatch(options: {
   }
 
   const state: MatchState = {
-    phase: "awaiting_play",
+    phase: openingChoice === null ? "awaiting_play" : "awaiting_choice",
     houseRules: { ...options.houseRules },
     rng,
     players,
@@ -295,7 +306,7 @@ export function createMatch(options: {
     direction: playDirection,
     currentColor,
     drawnCard: null,
-    pendingChoice: null,
+    pendingChoice: openingChoice,
     pendingDrawCount: 0,
     openingEvents,
     result: null,

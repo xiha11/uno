@@ -3,8 +3,10 @@ import { createDeck } from "./cards.js";
 import { sortHand } from "./hand.js";
 import {
   createMatch,
+  getLegalActions,
   getOpeningEvents,
   getView,
+  submitAction,
   type MatchView,
 } from "./match.js";
 
@@ -172,10 +174,9 @@ describe("发牌人数", () => {
 
 describe("首张翻牌", () => {
   // 种子是一次性脚本枚举出来的（已删）：种子 9、11、42 第一次翻出的牌都是 +4
-  // （11 重洗了两次才翻到普通牌），种子 51 第一次翻出的是万能牌，
-  // 种子 52 也是 +4 开头，重洗后翻到的是 +2（首张效果会让起始玩家摸两张）
-  it.each([9, 11, 42, 51])(
-    "种子 %i：首张不是万能牌/+4，放回重洗的牌数守恒，首张效果不影响牌数",
+  // （11 重洗了两次才翻到普通牌）；首张 +4 仍然放回重洗重翻。
+  it.each([9, 11, 42])(
+    "种子 %i：首张 +4 放回重洗后翻到普通牌，牌数守恒，首张效果不影响牌数",
     (seed) => {
       const match = createTwoPlayerMatchWithSeed(seed);
       const view = getView(match, "p1");
@@ -187,17 +188,84 @@ describe("首张翻牌", () => {
     },
   );
 
-  it("种子 52：重洗后翻到 +2，起始玩家摸两张，牌数守恒", () => {
-    // 首张 red-draw_two-2，起始玩家 p2，方向 forward
-    const match = createTwoPlayerMatchWithSeed(52);
+  // 种子 51 第一次翻出的牌是万能牌 wild-4（起始玩家 p1，方向 forward）：
+  // 首张万能牌不再重洗重翻，直接等待起始玩家选颜色。
+  it("首张是万能牌：等待起始玩家选颜色，当前颜色未定，开局事件只有 match_started", () => {
+    const match = createTwoPlayerMatchWithSeed(51);
+    const view = getView(match, "p1");
+    expect(view.discardTop).toEqual({ id: "wild-4", kind: "wild" });
+    expect(view.phase).toBe("awaiting_choice");
+    expect(view.currentPlayerId).toBe("p1");
+    expect(view.currentColor).toBe(null);
+    // 牌数守恒：没有重洗，摸牌堆是发牌后剩下的全部
+    expect(view.drawPileCount).toBe(108 - 14 - 1);
+    expect(view.legalActions).toEqual([
+      { type: "choose_color", color: "red" },
+      { type: "choose_color", color: "yellow" },
+      { type: "choose_color", color: "green" },
+      { type: "choose_color", color: "blue" },
+    ]);
+    expect(getOpeningEvents(match)).toEqual([
+      {
+        type: "match_started",
+        openingCard: { id: "wild-4", kind: "wild" },
+        direction: "forward",
+      },
+    ]);
+  });
+
+  it("首张万能牌选完颜色后，仍由起始玩家先出牌", () => {
+    const match = createTwoPlayerMatchWithSeed(51);
+    const chosen = submitAction(match, "p1", {
+      type: "choose_color",
+      color: "green",
+    });
+    if (!chosen.ok) {
+      throw new Error(`合法动作被拒：${chosen.reason}`);
+    }
+    expect(chosen.events).toEqual([
+      { type: "color_chosen", playerId: "p1", color: "green" },
+    ]);
+    const view = getView(chosen.match, "p1");
+    expect(view.phase).toBe("awaiting_play");
+    // 首张不是起始玩家打出的，不跳过他：选完颜色仍轮到他出牌
+    expect(view.currentPlayerId).toBe("p1");
+    expect(view.currentColor).toBe("green");
+    // 他现在可以出牌（手牌里有能出的牌），摸牌也总是合法
+    expect(getLegalActions(chosen.match, "p1")).toContainEqual({
+      type: "draw",
+    });
+    expect(getLegalActions(chosen.match, "p1").length).toBeGreaterThan(1);
+  });
+
+  it("种子 11：重洗后翻到反转，效果照常结算（两人局等同跳过）", () => {
+    // 首张 +4 重洗后翻到 yellow-reverse-1，起始玩家 p2，方向 backward；
+    // 两人局的反转等同跳过：p1 失去回合，方向不变
+    const match = createTwoPlayerMatchWithSeed(11);
+    expect(getOpeningEvents(match)).toEqual([
+      {
+        type: "match_started",
+        openingCard: {
+          id: "yellow-reverse-1",
+          kind: "reverse",
+          color: "yellow",
+        },
+        direction: "backward",
+      },
+      { type: "skipped", playerId: "p1" },
+    ]);
     const view = getView(match, "p1");
     expect(view.discardTop).toEqual({
-      id: "red-draw_two-2",
-      kind: "draw_two",
-      color: "red",
+      id: "yellow-reverse-1",
+      kind: "reverse",
+      color: "yellow",
     });
-    expect(view.players.map((seat) => seat.handCount)).toEqual([7, 9]);
-    expect(view.drawPileCount).toBe(108 - 14 - 1 - 2);
+    expect(view.currentColor).toBe("yellow");
+    // 起始玩家 p2 出牌，p1 被跳过
+    expect(view.currentPlayerId).toBe("p2");
+    expect(view.direction).toBe("backward");
+    expect(view.players.map((seat) => seat.handCount)).toEqual([7, 7]);
+    expect(view.drawPileCount).toBe(108 - 14 - 1);
   });
 });
 
