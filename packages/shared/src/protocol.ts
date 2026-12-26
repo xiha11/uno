@@ -270,7 +270,8 @@ function matchViewParser(value: unknown): MatchView | undefined {
   if (!isRecord(value) || Object.keys(value).length === 0) {
     return undefined;
   }
-  return value as MatchView;
+  // 放行未知字段，所以经 unknown 收窄：协议契约层面的事，同 state 的处理
+  return value as unknown as MatchView;
 }
 
 function roomSnapshotParser(

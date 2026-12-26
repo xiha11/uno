@@ -176,7 +176,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     room.cancelIdleTimer();
     rooms.delete(room.code);
     for (const member of room.members) {
-      sessionRooms.delete(member.session);
+      if (member.session !== undefined) {
+        sessionRooms.delete(member.session);
+      }
     }
   }
 
