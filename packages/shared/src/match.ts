@@ -375,6 +375,51 @@ function resolveSkip(
   };
 }
 
+/**
+ * 给某个座位摸 count 张：摸牌堆空时先把弃牌堆除顶牌外重洗成新的摸牌堆；
+ * 两堆都空时剩下的摸不到。传入的手牌、摸牌堆、弃牌堆数组归这里所有，
+ * 返回值连同摸到的张数一起给出（摸牌事件由调用方按张数组装）。
+ */
+function drawCards(
+  count: number,
+  hands: Card[][],
+  handIndex: number,
+  drawPile: Card[],
+  discardPile: Card[],
+  rng: RngState,
+): {
+  hands: Card[][];
+  drawPile: Card[];
+  discardPile: Card[];
+  rng: RngState;
+  drawn: number;
+} {
+  let state = rng;
+  let pile = drawPile;
+  let discard = discardPile;
+  let drawn = 0;
+  for (let i = 0; i < count; i += 1) {
+    if (pile.length === 0) {
+      // 弃牌堆只剩顶牌时无牌可重洗，两堆都空
+      if (discard.length <= 1) {
+        break;
+      }
+      const top = topOf(discard);
+      const reshuffled = shuffle(discard.slice(0, -1), state);
+      state = reshuffled.rng;
+      pile = reshuffled.cards;
+      discard = [top];
+    }
+    const card = pile.pop();
+    if (card === undefined) {
+      break;
+    }
+    (hands[handIndex] ?? []).push({ ...card });
+    drawn += 1;
+  }
+  return { hands, drawPile: pile, discardPile: discard, rng: state, drawn };
+}
+
 /** 组装一个新对局状态（所有数组都是新的，不与旧状态共享） */
 function nextState(
   state: MatchState,
@@ -447,19 +492,36 @@ function landCard(
       events,
     };
   }
-  // +2 的结算在下一个切片补齐：先沿原方向把回合交给下一位
+  // +2（没有开启叠加时）：下一位玩家摸两张并失去回合，轮到他的下一位；
+  // 摸牌重洗规则与摸牌动作相同，两堆都空时摸不到，但他仍然失去回合。
   if (card.kind === "draw_two") {
+    const count = state.players.length;
+    const victim = stepFrom(state.direction, count, state.currentPlayerIndex);
+    const outcome = drawCards(
+      2,
+      hands,
+      victim,
+      [...state.drawPile],
+      [...discardPile],
+      state.rng,
+    );
+    const victimId = state.players[victim]?.playerId ?? "";
+    const drawEvent: MatchEvent =
+      outcome.drawn > 0
+        ? { type: "drew", playerId: victimId, count: outcome.drawn }
+        : { type: "no_draw", playerId: victimId };
     return {
       ok: true,
       match: nextState(state, {
         phase: "awaiting_play",
-        hands,
-        drawPile: [...state.drawPile],
-        discardPile,
-        currentPlayerIndex: advanceTurn(state),
+        hands: outcome.hands,
+        drawPile: outcome.drawPile,
+        discardPile: outcome.discardPile,
+        rng: outcome.rng,
+        currentPlayerIndex: stepFrom(state.direction, count, victim),
         currentColor: card.color,
       }),
-      events,
+      events: [...events, drawEvent],
     };
   }
   // 跳过、反转的结算。两人局的反转等同跳过（方向不变，下一位失去回合）。
