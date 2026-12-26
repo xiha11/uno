@@ -31,8 +31,8 @@ function lobbySnapshot(): RoomSnapshot {
   };
 }
 
-function setup() {
-  const clock = createFakeClock();
+function setup(startAt = 0) {
+  const clock = createFakeClock(startAt);
   const transport = new FakeTransport(clock);
   const client = createUnoClient({
     transport,
@@ -40,10 +40,25 @@ function setup() {
     backoff: { random: () => 1 },
   });
   const credentialStorage = createMemoryCredentialStorage();
-  const rooms = createRoomClient({ client, credentialStorage });
+  const rooms = createRoomClient({ client, credentialStorage, clock });
   client.start();
   transport.fireOpen();
-  return { transport, client, rooms, credentialStorage };
+  return { clock, transport, client, rooms, credentialStorage };
+}
+
+/** 带时间字段的快照消息：serverTime/turnDeadline 在消息上、不在 room 里 */
+function timeSnapshotText(time: {
+  serverTime?: number;
+  turnDeadline?: number | null;
+}): string {
+  let text = `{"type":"room_snapshot","room":${JSON.stringify(lobbySnapshot())}`;
+  if (time.serverTime !== undefined) {
+    text += `,"serverTime":${JSON.stringify(time.serverTime)}`;
+  }
+  if (time.turnDeadline !== undefined) {
+    text += `,"turnDeadline":${JSON.stringify(time.turnDeadline)}`;
+  }
+  return `${text}}`;
 }
 
 describe("房间动作", () => {
@@ -412,5 +427,128 @@ describe("房间过期", () => {
     expect(rooms.getRoom()).toBeUndefined();
     expect(updates).toEqual([undefined]);
     expect(expirations).toHaveLength(1);
+  });
+});
+
+describe("回合计时", () => {
+  it("收到带 serverTime 和 turnDeadline 的快照后，截止时间被保存并通知订阅者", () => {
+    const { transport, rooms } = setup();
+    const seen: Array<number | null> = [];
+    rooms.onTurnTick((remainingMs) => seen.push(remainingMs));
+
+    // 本地时钟从 0 开始，serverTime 200_000 → 偏移估计 200_000，
+    // 剩余 = 230_000 − 200_000 = 30_000（serverTime 经时钟同步保存，从这里可观察）
+    transport.fireText(
+      timeSnapshotText({ serverTime: 200_000, turnDeadline: 230_000 }),
+    );
+    expect(rooms.getTurnDeadline()).toBe(230_000);
+    expect(seen).toEqual([30_000]);
+    expect(rooms.remainingMs()).toBe(30_000);
+  });
+
+  it("客户端时钟偏快或偏慢 5 秒时，剩余毫秒数仍然正确", () => {
+    // 偏快 5 秒：本地 105_000 时服务器说 100_000
+    const fast = setup(105_000);
+    fast.transport.fireText(
+      timeSnapshotText({ serverTime: 100_000, turnDeadline: 130_000 }),
+    );
+    expect(fast.rooms.remainingMs()).toBe(30_000);
+
+    // 偏慢 5 秒：本地 95_000 时服务器说 100_000
+    const slow = setup(95_000);
+    slow.transport.fireText(
+      timeSnapshotText({ serverTime: 100_000, turnDeadline: 130_000 }),
+    );
+    expect(slow.rooms.remainingMs()).toBe(30_000);
+  });
+
+  it("计时中假时钟每推进 1 秒订阅者被通知一次、读数少 1000 毫秒", () => {
+    const { clock, transport, rooms } = setup();
+    const seen: Array<number | null> = [];
+    rooms.onTurnTick((remainingMs) => seen.push(remainingMs));
+    transport.fireText(
+      timeSnapshotText({ serverTime: 0, turnDeadline: 30_000 }),
+    );
+    seen.length = 0; // 快照到达的通知不计入，这里只数每秒的
+
+    clock.advance(1000);
+    expect(seen).toEqual([29_000]);
+    clock.advance(1000);
+    expect(seen).toEqual([29_000, 28_000]);
+
+    // 一次推进跨过两个整秒：通知两次，两次之间读数随本地时钟连续可读
+    clock.advance(2500);
+    expect(seen).toEqual([29_000, 28_000, 27_000, 26_000]);
+    expect(rooms.remainingMs()).toBe(25_500);
+  });
+
+  it("turnDeadline 为 null 时不启动每秒通知，剩余时间是 null", () => {
+    const { clock, transport, rooms } = setup();
+    const seen: Array<number | null> = [];
+    rooms.onTurnTick((remainingMs) => seen.push(remainingMs));
+
+    transport.fireText(timeSnapshotText({ serverTime: 0, turnDeadline: null }));
+    expect(seen).toEqual([null]); // 快照到达即清空通知
+    seen.length = 0;
+    clock.advance(5000);
+    expect(seen).toEqual([]);
+    expect(rooms.remainingMs()).toBeNull();
+    expect(rooms.getTurnDeadline()).toBeNull();
+  });
+
+  it("快照把截止时间清成 null 后（轮到 AI）每秒通知停止", () => {
+    const { clock, transport, rooms } = setup();
+    const seen: Array<number | null> = [];
+    rooms.onTurnTick((remainingMs) => seen.push(remainingMs));
+    transport.fireText(
+      timeSnapshotText({ serverTime: 0, turnDeadline: 30_000 }),
+    );
+    transport.fireText(timeSnapshotText({ serverTime: 0, turnDeadline: null }));
+    seen.length = 0;
+    clock.advance(5000);
+    expect(seen).toEqual([]);
+    expect(rooms.remainingMs()).toBeNull();
+  });
+
+  it("离开房间后每秒通知停止、截止时间清空", () => {
+    const { clock, transport, rooms } = setup();
+    const seen: Array<number | null> = [];
+    rooms.onTurnTick((remainingMs) => seen.push(remainingMs));
+    transport.fireText(
+      timeSnapshotText({ serverTime: 0, turnDeadline: 30_000 }),
+    );
+    rooms.leaveRoom();
+    seen.length = 0;
+    clock.advance(5000);
+    expect(seen).toEqual([]);
+    expect(rooms.getTurnDeadline()).toBeNull();
+    expect(rooms.remainingMs()).toBeNull();
+  });
+});
+
+describe("房规开关", () => {
+  it("setHouseRules 发出 set_house_rules，带上三条的当前值", () => {
+    const { transport, rooms } = setup();
+    rooms.setHouseRules({ stacking: true, sevenZero: false, jumpIn: true });
+    expect(transport.sent).toEqual([
+      '{"type":"set_house_rules","houseRules":{"stacking":true,"sevenZero":false,"jumpIn":true}}',
+    ]);
+  });
+
+  it("未连接时设置房规的消息被丢弃", () => {
+    const clock = createFakeClock();
+    const transport = new FakeTransport(clock);
+    const client = createUnoClient({
+      transport,
+      clock,
+      backoff: { random: () => 1 },
+    });
+    const rooms = createRoomClient({
+      client,
+      credentialStorage: createMemoryCredentialStorage(),
+    });
+    client.start();
+    rooms.setHouseRules({ stacking: true, sevenZero: true, jumpIn: true });
+    expect(transport.sent).toEqual([]);
   });
 });

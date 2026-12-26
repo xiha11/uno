@@ -2,20 +2,28 @@ import {
   ERROR_CODES,
   type Color,
   type ErrorMessage,
+  type HouseRules,
   type MatchEvent,
   type RoomSnapshot,
 } from "@uno/shared";
-import type { UnoClient } from "./client.js";
+import { realClock, type Clock, type UnoClient } from "./client.js";
+import { createClockSync } from "./clockSync.js";
 import type { CredentialStorage } from "./storage.js";
 
-// 房间状态与动作：建房、加入、离开、移出座位，凭据保存与大厅快照订阅。
+// 房间状态与动作：建房、加入、离开、移出座位，凭据保存与大厅快照订阅；
+// 以及回合计时（快照的 serverTime/turnDeadline → 时钟同步 → 剩余时间的每秒更新）。
 // 建立在 UnoClient 的收发之上；本模块不感知平台，测试用假传输和假存储（见 testing.ts）。
+
+/** 回合剩余时间的通知间隔 */
+const TURN_TICK_MS = 1000;
 
 export interface RoomClientOptions {
   /** 底层连接客户端；发送沿用其语义（未连接时丢弃） */
   client: UnoClient;
   /** 平台凭据存储；收到 room_joined 时写入，离开时清除 */
   credentialStorage: CredentialStorage;
+  /** 时钟同步与每秒更新用的时钟；默认真实时钟 */
+  clock?: Clock;
 }
 
 export interface RoomClient {
@@ -47,6 +55,8 @@ export interface RoomClient {
   acceptDraw(): void;
   /** 质疑刚才的 +4；只在等待摸牌回应的第一个动作有效，被拒收到错误 */
   challenge(): void;
+  /** 房主设置三条房规（完整带上三条的当前值）；仅大厅可改，被拒收到错误 */
+  setHouseRules(houseRules: HouseRules): void;
   /** 已保存的对局事件，按发生顺序；离开或被移出后清空，新对局开始时只保留新对局的 */
   getMatchEvents(): MatchEvent[];
   /**
@@ -56,6 +66,22 @@ export interface RoomClient {
   onMatchEvents(listener: (events: MatchEvent[]) => void): () => void;
   /** 当前房间快照；不在任何房间里时是 undefined */
   getRoom(): RoomSnapshot | undefined;
+  /**
+   * 最近一份快照的回合截止时间戳（服务器时间，毫秒）；
+   * 不计时（大厅、单人加 AI、轮到 AI、响应窗口）或不在房间里时是 null
+   */
+  getTurnDeadline(): number | null;
+  /**
+   * 当前回合剩余毫秒数，按时钟同步后的服务器时间换算；
+   * 不计时为 null，已到截止时间为 0
+   */
+  remainingMs(): number | null;
+  /**
+   * 订阅回合剩余时间的每秒更新：计时时每秒通知一次（通知值是此刻剩余毫秒数，
+   * 每次少 1000 左右），快照带的截止时间变化或被清空时也通知一次；
+   * 不计时不启动每秒定时器。返回取消订阅函数
+   */
+  onTurnTick(listener: (remainingMs: number | null) => void): () => void;
   /** 订阅房间状态变化（含离开或被移出时变为 undefined），返回取消订阅函数 */
   onRoomChange(listener: (room: RoomSnapshot | undefined) => void): () => void;
   /** 订阅被房主移出（kicked）；与主动离开区分开，界面据此提示并回首页 */
@@ -73,18 +99,65 @@ export interface RoomClient {
 
 export function createRoomClient(options: RoomClientOptions): RoomClient {
   const { client, credentialStorage } = options;
+  const clock = options.clock ?? realClock;
+  // 时钟同步：快照消息的 serverTime 喂给它，剩余时间用它换算（超时判定在服务器）
+  const clockSync = createClockSync({ clock });
   let room: RoomSnapshot | undefined;
   let matchEvents: MatchEvent[] = [];
+  let turnDeadline: number | null = null;
+  let cancelTurnTick: (() => void) | undefined;
   const roomListeners = new Set<(next: RoomSnapshot | undefined) => void>();
   const matchEventListeners = new Set<(events: MatchEvent[]) => void>();
   const errorListeners = new Set<(error: ErrorMessage) => void>();
   const kickedListeners = new Set<() => void>();
   const expiredListeners = new Set<() => void>();
   const roomLostListeners = new Set<() => void>();
+  const turnListeners = new Set<(remainingMs: number | null) => void>();
 
   function notifyRoom(next: RoomSnapshot | undefined): void {
     for (const listener of roomListeners) {
       listener(next);
+    }
+  }
+
+  function remainingTurnMs(): number | null {
+    return clockSync.remainingMs(turnDeadline);
+  }
+
+  function notifyTurn(): void {
+    const remaining = remainingTurnMs();
+    for (const listener of turnListeners) {
+      listener(remaining);
+    }
+  }
+
+  function stopTurnTimer(): void {
+    cancelTurnTick?.();
+    cancelTurnTick = undefined;
+  }
+
+  // 计时中的每秒更新：到点通知订阅者再排下一个 1 秒；清空后不再排
+  function startTurnTimerIfNeeded(): void {
+    if (turnDeadline === null || cancelTurnTick !== undefined) {
+      return;
+    }
+    cancelTurnTick = clock.setTimeout(() => {
+      cancelTurnTick = undefined;
+      if (turnDeadline === null) {
+        return;
+      }
+      notifyTurn();
+      startTurnTimerIfNeeded();
+    }, TURN_TICK_MS);
+  }
+
+  // 清掉回合期限并停止每秒更新（离开、被移出、快照改为不计时）；原本在计时才通知
+  function clearTurn(): void {
+    const hadDeadline = turnDeadline !== null;
+    turnDeadline = null;
+    stopTurnTimer();
+    if (hadDeadline) {
+      notifyTurn();
     }
   }
 
@@ -93,6 +166,7 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   function forgetRoom(): void {
     credentialStorage.clear();
     matchEvents = [];
+    clearTurn();
     if (room !== undefined) {
       room = undefined;
       notifyRoom(undefined);
@@ -105,6 +179,18 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   });
 
   client.onMessageType("room_snapshot", (message) => {
+    // 时间字段在消息上、不在 room 里：serverTime 校准时钟，turnDeadline 存起来
+    // 供剩余时间换算；计时中起每秒更新，清空（轮到 AI、大厅、对局结束）即停
+    if (message.serverTime !== undefined) {
+      clockSync.onServerTime(message.serverTime);
+    }
+    turnDeadline = message.turnDeadline ?? null;
+    if (turnDeadline === null) {
+      stopTurnTimer();
+    } else {
+      startTurnTimerIfNeeded();
+    }
+    notifyTurn();
     room = message.room;
     notifyRoom(room);
     // 快照附带的对局事件存下来（每次只有自上次快照以来的新事件，这里累积成完整列表）；
@@ -175,6 +261,7 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
       client.send({ type: "leave_room" });
       credentialStorage.clear();
       matchEvents = [];
+      clearTurn();
       // 未连接时 send 已丢弃消息，但本地状态照清：离开是玩家的明确意图
       if (room !== undefined) {
         room = undefined;
@@ -214,6 +301,9 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     challenge() {
       client.send({ type: "challenge" });
     },
+    setHouseRules(houseRules) {
+      client.send({ type: "set_house_rules", houseRules });
+    },
     getMatchEvents: () => [...matchEvents],
     onMatchEvents(listener) {
       matchEventListeners.add(listener);
@@ -222,6 +312,14 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
       };
     },
     getRoom: () => room,
+    getTurnDeadline: () => turnDeadline,
+    remainingMs: remainingTurnMs,
+    onTurnTick(listener) {
+      turnListeners.add(listener);
+      return () => {
+        turnListeners.delete(listener);
+      };
+    },
     onRoomChange(listener) {
       roomListeners.add(listener);
       return () => {

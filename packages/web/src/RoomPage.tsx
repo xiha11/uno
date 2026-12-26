@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { RoomSnapshot, RoomSeat } from "@uno/client-core";
+import type { HouseRules, RoomSnapshot, RoomSeat } from "@uno/client-core";
 import ConnectionStatusText from "./ConnectionStatusText";
 import { copyText } from "./copyText";
 import { gameName } from "./config";
@@ -7,6 +7,7 @@ import { navigateToHash } from "./hashNavigate";
 import { HOME_HASH } from "./router";
 import { buildJoinLink } from "./joinLink";
 import { addAiBlocker, MAX_SEATS, startMatchBlocker } from "./lobbyActions";
+import { houseRuleSwitches } from "./houseRuleSwitches";
 import MatchResult from "./MatchResult";
 import { canRemoveSeat } from "./seatActions";
 import { roomPageView } from "./roomPageView";
@@ -19,18 +20,13 @@ import styles from "./Room.module.css";
 
 // 房间页：大厅、对局中、结算三态按 roomPageView 二层判断（room.state 加结算数据）。
 // 大厅：房间码、加入链接与复制、座位列表（按加入顺序，空位补齐到 8）、
-// 当前房规（只读）、房主的「添加 AI」「开始对局」、离开；连接状态一直可见。
+// 三条房规的开关（各带一句话说明；只有房主能改，非房主禁用，对局中不显示）、
+// 房主的「添加 AI」「开始对局」、离开；连接状态一直可见。
 // 对局中：大厅信息收起，渲染牌桌（出牌、摸牌等操作在牌桌内），连接状态和「离开」保留。
 // 结算：渲染结算页（获胜者与名次）；房主点「再来一局」回到大厅（在途保护与
 // 连接判定沿用现有机制），非房主显示等待提示；两种身份都能离开。
 // 被拒的错误（如 not_host、not_enough_players、not_in_result）在此显示，清除时机
 // 沿用现有机制（路由变化、重新提交）；被踢/过期/重连清理的提示与回首页在 App 与首页。
-
-const HOUSE_RULE_LABELS = [
-  { key: "stacking", label: "叠加" },
-  { key: "sevenZero", label: "7/0 换牌" },
-  { key: "jumpIn", label: "跳牌" },
-] as const;
 
 type CopyState = "idle" | "copied" | "failed";
 
@@ -171,6 +167,10 @@ export default function RoomPage() {
   const aiBlocker = addAiBlocker(room);
   const startBlocker = startMatchBlocker(room);
   const emptySeatCount = MAX_SEATS - room.seats.length;
+  // 三条房规的开关：文案固定、勾选以快照为准；非房主或提交在途时禁用
+  const houseRuleSwitchList = houseRuleSwitches(room, {
+    pending: pendingSubmit,
+  });
 
   async function handleCopyLink() {
     const succeeded = await copyText(joinLink);
@@ -188,6 +188,21 @@ export default function RoomPage() {
     clearError();
     setPendingSubmit(true);
     roomClient.startMatch();
+  }
+
+  // 在途保护：发出后禁用，收到新快照或错误、或连接断开时由 unoClient.ts 桥接处解除；
+  // set_house_rules 必须完整带上三条的当前值，这里只翻转切换的那一条。
+  // 开关只在大厅形态渲染，函数内的 undefined 守卫只为类型收窄
+  function handleHouseRuleChange(key: keyof HouseRules) {
+    if (room === undefined) {
+      return;
+    }
+    clearError();
+    setPendingSubmit(true);
+    roomClient.setHouseRules({
+      ...room.houseRules,
+      [key]: !room.houseRules[key],
+    });
   }
 
   // 大厅用紧凑面板（座位两列、房规一行，见 Room.module.css 的 .lobby），
@@ -253,12 +268,20 @@ export default function RoomPage() {
       </ul>
       <h2 className={styles.sectionTitle}>房规</h2>
       <ul className={styles.rules}>
-        {HOUSE_RULE_LABELS.map(({ key, label }) => (
-          <li key={key} className={styles.ruleRow}>
-            <span>{label}</span>
-            <span className={styles.ruleValue}>
-              {room.houseRules[key] ? "开" : "关"}
-            </span>
+        {houseRuleSwitchList.map((rule) => (
+          <li key={rule.key} className={styles.ruleRow}>
+            {/* 原生 checkbox：勾选状态本身可辨（不只靠颜色）；非房主、不在途
+                之外的时刻禁用由 houseRuleSwitches 判断 */}
+            <label className={styles.ruleToggle}>
+              <input
+                type="checkbox"
+                checked={rule.checked}
+                disabled={rule.disabled}
+                onChange={() => handleHouseRuleChange(rule.key)}
+              />
+              {rule.label}
+            </label>
+            <span className={styles.ruleDescription}>{rule.description}</span>
           </li>
         ))}
       </ul>

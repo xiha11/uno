@@ -77,6 +77,18 @@
   border-radius: 0.25rem;
 }
 
+/* 回合计时（issue #9）：轮到玩家的座位牌上的剩余秒数；醒目档加粗换警示色，
+    且文案本身带「仅剩」二字（见 turnCountdown.ts），不只靠颜色区分 */
+.turnCountdown {
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.turnCountdownUrgent {
+  color: var(--uno-color-error);
+  font-weight: 700;
+}
+
 /* 被迫摸牌徽章（+2/+4 结算中，显示在被指到的玩家座位牌上）：醒目的警示色 */
 .drawPendingBadge {
   padding: 0.1em 0.5em;

@@ -14,7 +14,9 @@ import {
   shouldChooseColor,
 } from "./matchControls";
 import { unoBadgeSeats } from "./unoBadge";
+import { turnCountdown } from "./turnCountdown";
 import { useConnectionStore } from "./connectionStore";
+import { useRoomStore } from "./roomStore";
 import { roomClient } from "./unoClient";
 import appStyles from "./App.module.css";
 import styles from "./MatchTable.module.css";
@@ -31,7 +33,9 @@ import styles from "./MatchTable.module.css";
 // 短暂显示，服务器拒绝（illegal_action）走房间页的错误区块。
 // 动画只用 CSS：对局开始手牌飞入（match_started）、弃牌堆顶新牌滑入（played）、
 // 方向箭头翻转（direction_reversed），都由快照附带的事件触发；动画期间操作照常可用。
-// 未连接时所有对局操作不可用；回合计时留给之后的任务。
+// 未连接时所有对局操作不可用。回合计时（issue #9）：轮到的玩家座位牌上显示
+// 剩余秒数，client-core 每秒更新一次（经时钟同步），剩 10 秒以内换醒目样式；
+// 不计时（turnDeadline 为 null）时不显示。
 
 interface MatchTableProps {
   /** 我的对局视图，即房间快照里的 room.match */
@@ -169,6 +173,9 @@ export default function MatchTable({
   const challenge = challengeControl(match, meId);
   // 只剩一张牌的玩家：座位牌上显示 UNO 标记（含我；对局结束后消失，issue #13）
   const unoBadges = unoBadgeSeats(match);
+  // 回合计时（issue #9）：client-core 每秒更新的剩余毫秒数；null 表示不计时
+  const turnRemainingMs = useRoomStore((state) => state.turnRemainingMs);
+  const countdown = turnCountdown(turnRemainingMs);
   // 本地操作提示：点不能出的牌、没轮到等，短暂显示后自动消失
   const [hint, setHint] = useState<string | undefined>(undefined);
   // ===== 动画（issue #19）：都由快照附带的对局事件触发，本身只用 CSS（样式见
@@ -377,6 +384,19 @@ export default function MatchTable({
                 {isCurrent && (
                   <span className={styles.turnBadge}>
                     {isMe ? "轮到你出牌" : "出牌中"}
+                  </span>
+                )}
+                {/* 回合计时（issue #9）：轮到玩家的剩余秒数；醒目档文字加
+                    「仅剩」并加粗，不只靠颜色（不计时时不渲染） */}
+                {isCurrent && countdown !== undefined && (
+                  <span
+                    className={
+                      countdown.urgent
+                        ? `${styles.turnCountdown} ${styles.turnCountdownUrgent}`
+                        : styles.turnCountdown
+                    }
+                  >
+                    {countdown.label}
                   </span>
                 )}
                 {/* +2/+4 的被迫摸牌：被指到的就是当前玩家，所有人可见（本段只展示，接受按钮是之后的任务） */}

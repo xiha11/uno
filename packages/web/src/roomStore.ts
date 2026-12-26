@@ -10,6 +10,8 @@ interface RoomStoreState {
   room: RoomSnapshot | undefined;
   /** 已收到的对局事件（累积、按发生顺序），传给牌桌的最近动作提示 */
   matchEvents: MatchEvent[];
+  /** 回合剩余毫秒数（client-core 每秒更新）；null 表示不计时，界面不显示倒计时 */
+  turnRemainingMs: number | null;
   /** 最近一次被拒绝的错误；展示后由界面清除 */
   error: ErrorMessage | undefined;
   /** 刚被房主移出房间；首页据此显示提示并停留在首页 */
@@ -24,6 +26,7 @@ interface RoomStoreState {
   soloRequested: boolean;
   setRoom: (room: RoomSnapshot | undefined) => void;
   setMatchEvents: (events: MatchEvent[]) => void;
+  setTurnRemainingMs: (remainingMs: number | null) => void;
   setError: (error: ErrorMessage) => void;
   clearError: () => void;
   setKicked: (kicked: boolean) => void;
@@ -36,6 +39,7 @@ interface RoomStoreState {
 export const useRoomStore = create<RoomStoreState>((set) => ({
   room: undefined,
   matchEvents: [],
+  turnRemainingMs: null,
   error: undefined,
   kicked: false,
   roomExpired: false,
@@ -44,6 +48,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   soloRequested: false,
   setRoom: (room) => set({ room }),
   setMatchEvents: (matchEvents) => set({ matchEvents }),
+  setTurnRemainingMs: (turnRemainingMs) => set({ turnRemainingMs }),
   setError: (error) => set({ error }),
   clearError: () => set({ error: undefined }),
   setKicked: (kicked) => set({ kicked }),
