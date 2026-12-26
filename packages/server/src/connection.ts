@@ -2,8 +2,11 @@ import {
   ERROR_CODES,
   decodeClientMessage,
   encodeServerMessage,
+  type ClientMessage,
   type ServerMessage,
 } from "@uno/shared";
+import { createRoomRegistry } from "./rooms.js";
+import { realRandomSource, type RandomSource } from "./random.js";
 
 // 服务器协议的核心：与传输方式无关。
 // ws 适配器（ws.ts）把真实连接转成 Connection 交给它；测试里的假客户端
@@ -19,6 +22,11 @@ export interface Connection {
 export interface ConnectionHandler {
   onMessage(text: string): void;
   onClose(): void;
+}
+
+/** 一条连接对应的会话：房间等业务模块通过它给客户端发消息 */
+export interface Session {
+  send(message: ServerMessage): void;
 }
 
 /** 时间来源：now 读当前时刻，setTimeout 排一个可取消的定时器 */
@@ -48,6 +56,8 @@ export interface ProtocolServerOptions {
   /** 入站消息令牌桶 */
   rateLimit?: RateLimitOptions;
   clock?: Clock;
+  /** 随机源：生成房间码、凭据、随机昵称；注入方式和 clock 一样 */
+  random?: RandomSource;
 }
 
 export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 30_000;
@@ -66,6 +76,11 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
     options.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
   const rateLimit = options.rateLimit ?? DEFAULT_RATE_LIMIT;
   const clock = options.clock ?? realClock;
+  const random = options.random ?? realRandomSource;
+
+  // 房间等业务模块只依赖会话接口。通路层负责心跳、限速和解码，
+  // 解码成功的消息在 dispatchMessage 里按 type 分发出去。
+  const rooms = createRoomRegistry({ random });
 
   return {
     accept(connection: Connection): ConnectionHandler {
@@ -96,6 +111,18 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
         connection.send(encodeServerMessage(message));
       }
 
+      // 每条连接对应一个会话对象：业务模块拿着它发消息、记座位绑定
+      const session: Session = { send };
+
+      function dispatchMessage(message: ClientMessage): void {
+        // heartbeat 属于通路层；其余消息交给业务模块按 type 分发
+        if (message.type === "heartbeat") {
+          send({ type: "heartbeat_ack" });
+          return;
+        }
+        rooms.handleMessage(message, session);
+      }
+
       return {
         onMessage(text) {
           // 超时按「最后一条消息」计，无论内容是否合法
@@ -123,12 +150,11 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
             });
             return;
           }
-          if (result.message.type === "heartbeat") {
-            send({ type: "heartbeat_ack" });
-          }
+          dispatchMessage(result.message);
         },
         onClose() {
           cancelHeartbeatTimeout();
+          // 连接关闭时的业务处理（座位保留、挤位、房间删除）留给后半
         },
       };
     },
