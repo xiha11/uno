@@ -150,6 +150,12 @@ describe("编码", () => {
     ).toBe('{"type":"choose_swap_target","targetPlayerId":"p3"}');
   });
 
+  it("叠加消息编码为 JSON 文本", () => {
+    expect(encodeClientMessage({ type: "stack", cardId: "red-2-1" })).toBe(
+      '{"type":"stack","cardId":"red-2-1"}',
+    );
+  });
+
   it("带对局事件的快照编码为 JSON 文本", () => {
     const room: RoomSnapshot = {
       roomCode: "AB2D",
@@ -453,6 +459,22 @@ describe("解码客户端消息", () => {
       '{"type":"choose_swap_target","targetPlayerId":42}',
     ],
   ])("非法输入（%s）返回失败", (_name, text) => {
+    expect(decodeClientMessage(text)).toEqual({ ok: false });
+  });
+
+  it("叠加消息解码成功，多余字段忽略", () => {
+    expect(decodeClientMessage('{"type":"stack","cardId":"red-2-1","extra":1}'))
+      .toEqual({
+        ok: true,
+        message: { type: "stack", cardId: "red-2-1" },
+      });
+  });
+
+  it.each([
+    ["叠加缺 cardId", '{"type":"stack"}'],
+    ["叠加 cardId 是数字", '{"type":"stack","cardId":42}'],
+    ["叠加 cardId 是 null", '{"type":"stack","cardId":null}'],
+  ])("叠加非法输入（%s）返回失败", (_name, text) => {
     expect(decodeClientMessage(text)).toEqual({ ok: false });
   });
 
