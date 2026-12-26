@@ -594,3 +594,67 @@
     animation: none;
   }
 }
+
+/* ===== 手机竖屏适配（issue #20）。断点取 max-width 480px（375–430 宽的竖屏
+   手机），1280×720 桌面与横屏手机不命中，桌面像素不动。竖屏优先保证手牌和
+   操作按钮完整可见、可点：桌区高度按视口高度收（clamp），放不下时允许整页
+   纵向滚动，任何情况都不许横向滚动 */
+@media (max-width: 480px) {
+  /* 桌区最小高度随视口收（任务书：地板按视口高度缩小）：667 高时约 15.4rem，
+     932 高时到达上限 16.5rem；更矮的窗口落到 12rem 下限，再矮交整页滚动 */
+  .table {
+    min-height: clamp(12rem, calc(100vh - 25rem), 16.5rem);
+  }
+
+  /* 中央三列间距收窄（桌面 3rem）：配合 :root 里弃牌堆收到 5.5rem（App.module.css
+     末尾），375px 宽下「弃牌堆 + 摸牌堆 + 当前颜色」一排放得下、不互相挤折 */
+  .center {
+    gap: 1rem;
+  }
+
+  /* 当前颜色色块与方向箭头略小：中央信息列在「我」的座位牌（正下方）正上方，
+     桌区变矮后太高会压到座位牌上缘 */
+  .currentColor,
+  .directionArrow {
+    width: 2.75rem;
+  }
+
+  /* 中央信息不折行（第二轮浏览器测试第 4 条）：三列收窄后整行宽度在 375px 内
+     （弃牌堆 88px + 摸牌堆 48px + 信息约 128px + 间距 32px），nowrap 不外溢 */
+  .infoText {
+    white-space: nowrap;
+  }
+
+  /* 座位牌收窄（7rem→5.5rem）：375px 宽下沿椭圆摆开的座位牌互不压住 */
+  .seat {
+    min-width: 5.5rem;
+  }
+
+  /* 手牌（第二轮浏览器测试第 1 条：8 张起左右溢出）：牌面略小（5.5rem→4.5rem）、
+     缝隙减半；露出下限不再固定 2.25rem——375px 宽下 8 张 × 2.25rem + 完整牌
+     就放不下。改为不设下限（min-width: 0）：弹性收缩自动把每张压到
+     「剩余宽度 ÷ (张数-1)」，8 张时每张约露 2.2rem（角标清晰），张数越多露得
+     越窄，但整行永远收在视口内（任务书：张数很多时整体不得超出视口宽度），
+     每张露出的部分都可点（卡面向右溢出、按 DOM 顺序左到右盖在上面，与桌面
+     同一套重叠机制），最后一张照旧 flex-shrink: 0 保持完整 */
+  .handRow {
+    --uno-card-width-hand: 4.5rem;
+    --uno-hand-gap: 0.125rem;
+  }
+
+  .handCardButton {
+    min-width: 0;
+  }
+
+  /* 操作行允许折成两行（第二轮浏览器测试第 5 条）；按钮 44px 可点高度由
+     App.module.css 末尾的 .button/.primaryButton 规则给 */
+  .actionRow {
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
+  }
+
+  /* 选色按钮不在 .button 类里，同样保证 44px 可点高度 */
+  .colorChoiceButton {
+    min-height: 2.75rem;
+  }
+}

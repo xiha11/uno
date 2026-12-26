@@ -149,3 +149,34 @@ body {
   font-size: 1rem;
   color: var(--uno-color-error);
 }
+
+/* ===== 手机竖屏适配（issue #20）。断点取 max-width 480px：375–430 宽的竖屏
+   手机都命中，1280×720 桌面与横屏手机不命中；竖屏平板（768 宽）空间够，
+   沿用桌面布局。全部规则只写在这个断点里，桌面像素不动 */
+@media (max-width: 480px) {
+  /* 竖屏牌面略小：弃牌堆从 8.5rem 收到 5.5rem（卡高按 宽×1.5 估算，原 204px 高
+     纵向压住正下方的「我」座位牌、横向挤折中央信息；见 MatchTable.module.css） */
+  :root {
+    --uno-card-width-discard: 5.5rem;
+  }
+
+  /* 面板宽度含内边距（第二轮浏览器测试第 2 条）：原 width: min(24rem, 100%) 是
+     内容盒，加上自身左右 padding 每侧溢出 8px——首页、加入页、大厅是同一元素 */
+  .panel {
+    box-sizing: border-box;
+  }
+
+  /* 房间页内容高于视口时改为从顶部排起（第二轮浏览器测试第 6 条）：沿用桌面
+     的垂直居中，超高内容上下两头顶各被裁掉约 6px，标题正好在裁掉的那一头。
+     桌面内容不超高，保持居中不变 */
+  .appInRoom {
+    justify-content: flex-start;
+  }
+
+  /* 触屏可点区域至少 44×44（操作区阶段按钮、大厅与结算的按钮同用这两个类；
+     文字随 min-height 撑高，不截断） */
+  .button,
+  .primaryButton {
+    min-height: 2.75rem;
+  }
+}
