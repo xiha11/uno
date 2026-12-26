@@ -347,6 +347,16 @@
   color: var(--uno-color-error);
 }
 
+/* 响应窗口的等待提示（issue #16 跳牌）：只在可跳的窗口期间出现，加粗强调；
+   配色用正文色而非本地提示的警示红——它是状态说明，不是错误 */
+.windowHint {
+  margin: 0;
+  min-height: 1.5rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--uno-color-text);
+}
+
 /* 我的手牌（issue #19 布局整理）：一行排开、居中，不出横向滚动条。
    牌多时自动重叠：每张手牌按钮是可收缩的弹性项（flex-basis = 卡宽、
    min-width = 露出的那一截），空间不够时除最后一张外均匀收缩，
@@ -375,6 +385,11 @@
   background: none;
   border: none;
   cursor: pointer;
+}
+
+/* 选色弹层出现期间或未连接时整行禁用：不再显示手型光标 */
+.handCardButton:disabled {
+  cursor: default;
 }
 
 .handRow > button:last-child {

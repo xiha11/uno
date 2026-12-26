@@ -32,7 +32,11 @@ export function handCardStates(
     for (const card of match.hand) {
       states.set(
         card.id,
-        canJump && playable.has(card.id) ? "playable" : canJump ? "dimmed" : "normal",
+        canJump && playable.has(card.id)
+          ? "playable"
+          : canJump
+            ? "dimmed"
+            : "normal",
       );
     }
     return states;

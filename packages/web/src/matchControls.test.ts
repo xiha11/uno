@@ -383,8 +383,18 @@ describe("该不该显示「质疑」按钮", () => {
 // 响应窗口（issue #16 跳牌）：窗口是出牌者的（currentPlayerId 是窗口出牌者），
 // 我的 legalActions 里只有能跳的牌的 play（和 catch_uno）。样本里弃牌堆顶是
 // red5，手里另一张同色同数字的牌能跳。
-const red5Jump: Card = { id: "red-5-2", kind: "number", color: "red", value: 5 };
-const red5Third: Card = { id: "red-5-3", kind: "number", color: "red", value: 5 };
+const red5Jump: Card = {
+  id: "red-5-2",
+  kind: "number",
+  color: "red",
+  value: 5,
+};
+const red5Third: Card = {
+  id: "red-5-3",
+  kind: "number",
+  color: "red",
+  value: 5,
+};
 const catchUnoAction: MatchAction = { type: "catch_uno", targetPlayerId: "p2" };
 
 // 窗口视图样本：跳牌窗口开着，出牌者是 p2；默认我不能跳（只有抓 UNO 动作）。
@@ -403,10 +413,7 @@ describe("响应窗口期间的手牌状态", () => {
   it("窗口可跳、我的 legalActions 里有 play：能跳的牌 playable，其余 dimmed", () => {
     const view = windowView({
       hand: [red5Jump, blue7, wild],
-      legalActions: [
-        { type: "play", cardId: "red-5-2" },
-        catchUnoAction,
-      ],
+      legalActions: [{ type: "play", cardId: "red-5-2" }, catchUnoAction],
     });
     const states = handCardStates(view, "p1");
     expect(states.get("red-5-2")).toBe("playable");
@@ -475,9 +482,7 @@ describe("响应窗口期间的等待提示", () => {
     const view = windowView({
       legalActions: [{ type: "play", cardId: "red-5-2" }, catchUnoAction],
     });
-    expect(responseWindowHint(view, "p1")).toBe(
-      "可以跳牌！点高亮的牌抢先打出",
-    );
+    expect(responseWindowHint(view, "p1")).toBe("可以跳牌！点高亮的牌抢先打出");
   });
 
   it("我不能跳、也不是这次窗口的出牌者：提示等其他玩家跳牌", () => {

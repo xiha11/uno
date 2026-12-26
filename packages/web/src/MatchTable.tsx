@@ -11,6 +11,7 @@ import {
   challengeControl,
   handCardStates,
   matchControls,
+  responseWindowHint,
   shouldChooseColor,
 } from "./matchControls";
 import { unoBadgeSeats } from "./unoBadge";
@@ -31,6 +32,8 @@ import styles from "./MatchTable.module.css";
 // （牌多时自动重叠，不出横向滚动条）。
 // 能出的牌高亮、不能出的变暗；点手牌出牌；本地提示（还没轮到你、这张牌不能出）
 // 短暂显示，服务器拒绝（illegal_action）走房间页的错误区块。
+// 响应窗口（issue #16 跳牌）：窗口里能跳的牌同样高亮可点（跳牌就是普通
+// play 消息），操作区显示窗口等待提示（能跳 / 等别人跳 / 等别人回应）。
 // 动画只用 CSS：对局开始手牌飞入（match_started）、弃牌堆顶新牌滑入（played）、
 // 方向箭头翻转（direction_reversed），都由快照附带的事件触发；动画期间操作照常可用。
 // 未连接时所有对局操作不可用。回合计时（issue #9）：轮到的玩家座位牌上显示
@@ -171,6 +174,8 @@ export default function MatchTable({
   const drawControl = acceptDrawControl(match, meId);
   // 轮到我且这次摸牌可质疑：操作区在「摸 N 张」旁显示「质疑」（issue #11）
   const challenge = challengeControl(match, meId);
+  // 响应窗口（issue #16 跳牌）：窗口期间的等待提示；只有可跳的窗口才有
+  const windowHint = responseWindowHint(match, meId);
   // 只剩一张牌的玩家：座位牌上显示 UNO 标记（含我；对局结束后消失，issue #13）
   const unoBadges = unoBadgeSeats(match);
   // 回合计时（issue #9）：client-core 每秒更新的剩余毫秒数；null 表示不计时
@@ -307,26 +312,27 @@ export default function MatchTable({
   }
 
   // 点手牌：点可出的牌出牌（等待出摸到的牌阶段点摸到的那张走 play_drawn）；
+  // 响应窗口里点能跳的牌也走普通出牌路径（issue #16，服务器按窗口校验）；
   // 点不能出的牌不发消息只提示；选色弹层出现期间手牌已禁用，这里再挡一层；
-  // 未连接时点击不可用
+  // 未连接时手牌不可点（不跳牌、不发消息）
   function handleCardClick(cardId: string): void {
     if (!connected || choosingColor) {
+      return;
+    }
+    if (cardStates.get(cardId) === "playable") {
+      clearHint();
+      if (match.phase === "awaiting_play_drawn") {
+        roomClient.playDrawn(cardId);
+      } else {
+        roomClient.play(cardId);
+      }
       return;
     }
     if (match.currentPlayerId !== meId) {
       showHint("还没轮到你");
       return;
     }
-    if (cardStates.get(cardId) !== "playable") {
-      showHint("这张牌现在不能出");
-      return;
-    }
-    clearHint();
-    if (match.phase === "awaiting_play_drawn") {
-      roomClient.playDrawn(cardId);
-    } else {
-      roomClient.play(cardId);
-    }
+    showHint("这张牌现在不能出");
   }
 
   const nicknameById = new Map(
@@ -588,14 +594,22 @@ export default function MatchTable({
             )}
           </div>
         )}
+        {/* 响应窗口的等待提示（issue #16 跳牌）：只在可跳的窗口期间出现，
+            不挡手牌；报 UNO / 抓 UNO 的按钮由之后的一段加在同一操作区 */}
+        {windowHint !== undefined && (
+          <p className={styles.windowHint} aria-live="polite">
+            {windowHint}
+          </p>
+        )}
         {/* 本地操作提示的固定占位：内容变化时读屏播报（aria-live="polite"） */}
         <p className={styles.actionHint} aria-live="polite">
           {hint ?? ""}
         </p>
       </div>
       {/* 我的手牌：按 match.hand 的顺序（服务器已排好）一行排开；
-          能出的 playable、不能出的 dimmed，点牌出牌（见 handleCardClick）；
-          选色弹层出现期间整行禁用（先选颜色才能继续出牌）。
+          能出的 playable、不能出的 dimmed，点牌出牌（见 handleCardClick；
+          响应窗口里能跳的牌也高亮可点）；选色弹层出现期间整行禁用
+          （先选颜色才能继续出牌），未连接时也整行禁用（不能跳牌）。
           dealing 时每张牌带发牌飞入动画（按行内位置错开延迟，见样式 handRowDealing）；
           我出的牌按原位置留一个淡出占位（leavingCard，pointer-events 已关，点不到） */}
       <div
@@ -613,7 +627,7 @@ export default function MatchTable({
             <button
               type="button"
               className={styles.handCardButton}
-              disabled={choosingColor}
+              disabled={choosingColor || !connected}
               onClick={() => handleCardClick(card.id)}
             >
               <CardFace
