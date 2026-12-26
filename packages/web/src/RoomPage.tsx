@@ -12,9 +12,9 @@ import { linkHint } from "./linkHint";
 import MatchResult from "./MatchResult";
 import { canRemoveSeat } from "./seatActions";
 import { seatBadges } from "./seatBadges";
-import { roomPageView } from "./roomPageView";
+import { emptyRoomView, roomPageView } from "./roomPageView";
 import { useRoomStore } from "./roomStore";
-import { roomClient } from "./unoClient";
+import { credentialStorage, roomClient, roomStorage } from "./unoClient";
 import MatchTable from "./MatchTable";
 import appStyles from "./App.module.css";
 import styles from "./Room.module.css";
@@ -55,9 +55,16 @@ export default function RoomPage() {
   }, [copyState]);
 
   if (room === undefined) {
-    // 刷新后正在找回座位：显示等待提示（快照到达后本页自动有数据；
-    // 找不回会经「房间丢失」回首页）
-    if (linkState === "resuming") {
+    // 刷新后、凭据重连有结果之前：持久化里还有房间和凭据时按「正在回到座位」
+    // 显示，不误报「你还没有进入任何房间」（快照到达后本页自动有数据；
+    // 找不回会经「房间丢失/过期」回首页提示）
+    if (
+      emptyRoomView({
+        persistedRoom: roomStorage.read(),
+        credential: credentialStorage.read(),
+        linkState,
+      }) === "resuming_seat"
+    ) {
       return (
         <section className={appStyles.panel}>
           <p className={appStyles.note}>正在回到座位…</p>

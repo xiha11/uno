@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { MatchOutcome, MatchView, RoomSnapshot } from "@uno/client-core";
-import { roomPageView } from "./roomPageView";
+import type {
+  MatchOutcome,
+  MatchView,
+  RoomLinkState,
+  RoomSnapshot,
+} from "@uno/client-core";
+import { emptyRoomView, roomPageView } from "./roomPageView";
 
 // 房间快照样本：字段值来自「服务器实际下发什么」的协议测试（rooms.test.ts）。
 function room(overrides: Partial<RoomSnapshot>): RoomSnapshot {
@@ -77,5 +82,57 @@ describe("房间页渲染哪一态", () => {
       match: matchView({ phase: "finished" }),
     });
     expect(roomPageView(withoutOutcome)).toBe("match");
+  });
+});
+
+describe("房间页没有房间快照时显示什么", () => {
+  it("有持久化房间和凭据、连接还没建立：正在回到座位（等凭据重连的结果）", () => {
+    expect(
+      emptyRoomView({
+        persistedRoom: room({}),
+        credential: "cred-1",
+        linkState: "offline",
+      }),
+    ).toBe("resuming_seat");
+  });
+
+  it("无持久化房间、连接还没建立：未进入房间", () => {
+    expect(
+      emptyRoomView({
+        persistedRoom: undefined,
+        credential: "cred-1",
+        linkState: "offline",
+      }),
+    ).toBe("no_room");
+  });
+
+  it("有房间无凭据（被移出或过期后凭据已清）：未进入房间", () => {
+    expect(
+      emptyRoomView({
+        persistedRoom: room({}),
+        credential: undefined,
+        linkState: "offline",
+      }),
+    ).toBe("no_room");
+  });
+
+  it("已连接时不算回到座位（重连已有结果）：未进入房间", () => {
+    expect(
+      emptyRoomView({
+        persistedRoom: room({}),
+        credential: "cred-1",
+        linkState: "connected",
+      }),
+    ).toBe("no_room");
+  });
+
+  it("重连中、等快照中同样按回到座位显示", () => {
+    const input = {
+      persistedRoom: room({}),
+      credential: "cred-1",
+    };
+    for (const linkState of ["reconnecting", "resuming"] as RoomLinkState[]) {
+      expect(emptyRoomView({ ...input, linkState })).toBe("resuming_seat");
+    }
   });
 });
