@@ -4325,3 +4325,232 @@ describe("心跳超时与空闲过期同批", () => {
     server.close();
   });
 });
+
+describe("AI 贪心策略（整局与托管）", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  /** 自动行动延迟：1.5 秒，见 rooms.ts 的 AUTO_ACTION_DELAY_MS */
+  const AUTO_ACTION_DELAY_MS = 1500;
+  /** 两名只观战真人加两个 AI 能在 3000 次推进内打完的种子（一次性扫描，脚本已删；
+   *  种子 7、11、27 打不完，是慢局不是死局） */
+  const SPECTATOR_SEEDS = [1, 2, 3, 5, 6];
+  /** 能构造「客人轮到出牌、手里有 +4、也有当前颜色的牌」的种子（一次性扫描，脚本已删） */
+  const TAKEOVER_SEEDS = [10, 22];
+
+  /**
+   * 建一个「房主 + 客人 + aiCount 个 AI」的房间并开始对局。只观战的真人靠
+   * 回合计时的超时代作推进（房里只有一名真人时没有期限，他的回合会永远
+   * 停住，所以观察局放两名真人）；onAutoActionRejected 用来断言策略动作
+   * 从不被拒。
+   */
+  function createSpectatorMatchRoom(
+    seed: number,
+    aiCount: number,
+    options: {
+      turnTimeoutMs: number;
+      onAutoActionRejected?: (
+        playerId: string,
+        action: { type: string },
+        reason: string,
+      ) => void;
+    },
+  ): {
+    server: TestServer;
+    clock: FakeClock;
+    host: FakeClient;
+    guest: FakeClient;
+    hostPlayerId: string;
+    guestPlayerId: string;
+    hostView: MatchView;
+    guestView: MatchView;
+  } {
+    const clock = createFakeClock();
+    const server = createTestServer({
+      clock,
+      random: createFakeRandomSource(seed),
+      heartbeatTimeoutMs: DAY,
+      turnTimeoutMs: options.turnTimeoutMs,
+      onAutoActionRejected: options.onAutoActionRejected,
+    });
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "客人" });
+    const guestPlayerId = snapshotOf(guest.receive()).you.playerId;
+    host.receive();
+    for (let i = 0; i < aiCount; i += 1) {
+      host.send({ type: "add_ai" });
+      host.receive();
+      guest.receive();
+    }
+    host.send({ type: "start_match" });
+    const hostView = snapshotOf(host.receive()).match;
+    const guestView = snapshotOf(guest.receive()).match;
+    if (hostView === undefined || guestView === undefined) {
+      throw new Error("开局后没有对局视图");
+    }
+    return {
+      server,
+      clock,
+      host,
+      guest,
+      // 座位按加入顺序排列：第一个非 AI 座位就是房主
+      hostPlayerId: hostView.players.find((seat) => !seat.isAi)?.playerId ?? "",
+      guestPlayerId,
+      hostView,
+      guestView,
+    };
+  }
+
+  it("AI 对 AI：两名真人只观战零输入，整局自动打到结算，策略动作从不被拒", () => {
+    for (const seed of SPECTATOR_SEEDS) {
+      const rejected: string[] = [];
+      const { server, clock, host, guest } = createSpectatorMatchRoom(seed, 2, {
+        turnTimeoutMs: 1000,
+        onAutoActionRejected: (playerId, action, reason) => {
+          rejected.push(`${seed}:${playerId}:${action.type}:${reason}`);
+        },
+      });
+      let finished = false;
+      let guard = 0;
+      while (!finished && guard < 3000) {
+        guard += 1;
+        clock.advance(AUTO_ACTION_DELAY_MS);
+        for (const message of [...host.receive(), ...guest.receive()]) {
+          // 整局不允许出现任何错误消息
+          expect(message.type).not.toBe("error");
+          if (
+            message.type === "room_snapshot" &&
+            message.room.state === "result"
+          ) {
+            finished = true;
+          }
+        }
+      }
+      if (!finished) {
+        throw new Error(`种子 ${seed}：对局没有在 3000 次推进内打到结算`);
+      }
+      expect(rejected).toEqual([]);
+      server.close();
+    }
+  });
+
+  it("托管断线真人用同一套策略：手里有当前颜色的牌时不出 +4", () => {
+    for (const seed of TAKEOVER_SEEDS) {
+      const rejected: string[] = [];
+      const {
+        server,
+        clock,
+        host,
+        guest,
+        hostPlayerId,
+        guestPlayerId,
+        hostView: openingHostView,
+        guestView: openingGuestView,
+      } = createSpectatorMatchRoom(seed, 2, {
+        turnTimeoutMs: DAY,
+        onAutoActionRejected: (playerId, action, reason) => {
+          rejected.push(`${seed}:${playerId}:${action.type}:${reason}`);
+        },
+      });
+      // 需要在驱动里追踪客人的最新视图（他的手牌只有他自己看得到）
+      let guestView: MatchView | undefined = openingGuestView;
+      let hostView: MatchView | undefined = openingHostView;
+      // 两名真人都按超时默认动作推进（摸牌/保留/选第一个颜色/接受摸牌），
+      // 绝不出牌，直到「客人轮到出牌、手里有 +4、也有当前颜色的牌」出现
+      let sceneFound = false;
+      let guard = 0;
+      while (!sceneFound && guard < 400) {
+        guard += 1;
+        const current = guestView;
+        if (current === undefined) {
+          throw new Error(`种子 ${seed}：客人的对局视图丢失`);
+        }
+        if (current.phase === "finished") {
+          throw new Error(`种子 ${seed}：对局在场景出现前就结束了`);
+        }
+        const isGuestTurn = current.currentPlayerId === guestPlayerId;
+        const isHostTurn = current.currentPlayerId === hostPlayerId;
+        if (!isGuestTurn && !isHostTurn) {
+          // AI 的回合：推进时钟让它行动，真人保持零输入
+          clock.advance(AUTO_ACTION_DELAY_MS);
+          const aiHost = snapshotOf(host.receive()).match;
+          const aiGuest = snapshotOf(guest.receive()).match;
+          if (aiHost !== undefined) {
+            hostView = aiHost;
+          }
+          if (aiGuest !== undefined) {
+            guestView = aiGuest;
+          }
+          continue;
+        }
+        const view = isGuestTurn ? current : (hostView ?? current);
+        const hasFour = current.hand.some(
+          (card) => card.kind === "wild_draw_four",
+        );
+        const hasCurrentColor =
+          current.currentColor !== null &&
+          current.hand.some(
+            (card) =>
+              card.kind !== "wild" &&
+              card.kind !== "wild_draw_four" &&
+              card.color === current.currentColor,
+          );
+        if (
+          isGuestTurn &&
+          (current.phase === "awaiting_play" ||
+            current.phase === "awaiting_play_drawn") &&
+          hasFour &&
+          hasCurrentColor
+        ) {
+          sceneFound = true;
+          break;
+        }
+        if (view.phase === "awaiting_play") {
+          (isGuestTurn ? guest : host).send({ type: "draw" });
+        } else if (view.phase === "awaiting_play_drawn") {
+          (isGuestTurn ? guest : host).send({ type: "keep_drawn" });
+        } else if (view.phase === "awaiting_draw_response") {
+          (isGuestTurn ? guest : host).send({ type: "accept_draw" });
+        } else {
+          // 响应窗口：出牌者不会是只摸牌的真人，推进时钟让窗口的 AI 出牌者行动
+          clock.advance(AUTO_ACTION_DELAY_MS);
+        }
+        const nextHost = snapshotOf(host.receive()).match;
+        const nextGuest = snapshotOf(guest.receive()).match;
+        if (nextHost !== undefined) {
+          hostView = nextHost;
+        }
+        if (nextGuest !== undefined) {
+          guestView = nextGuest;
+        }
+      }
+      if (!sceneFound) {
+        throw new Error(`种子 ${seed}：没有在步数上限内出现托管 +4 场景`);
+      }
+      // 场景成立：客人断线，座位保留，托管接手替他决定
+      guest.close();
+      clock.advance(AUTO_ACTION_DELAY_MS);
+      const events = eventsOf(host.receive()) ?? [];
+      // 客人的托管座位行动了（出牌或摸牌）
+      expect(
+        events.some(
+          (event) => "playerId" in event && event.playerId === guestPlayerId,
+        ),
+        `种子 ${seed}：托管没有替断线客人行动`,
+      ).toBe(true);
+      // 同一套策略的 +4 门槛：手里还有当前颜色的牌时绝不出 +4
+      expect(
+        events.some(
+          (event) =>
+            event.type === "played" &&
+            event.playerId === guestPlayerId &&
+            event.card.kind === "wild_draw_four",
+        ),
+        `种子 ${seed}：托管替手里有当前颜色牌的客人打出了 +4`,
+      ).toBe(false);
+      expect(rejected).toEqual([]);
+      server.close();
+    }
+  });
+});

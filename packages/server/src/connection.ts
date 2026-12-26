@@ -3,6 +3,8 @@ import {
   decodeClientMessage,
   encodeServerMessage,
   type ClientMessage,
+  type IllegalActionReason,
+  type MatchAction,
   type ServerMessage,
 } from "@uno/shared";
 import { createRoomRegistry } from "./rooms.js";
@@ -66,6 +68,12 @@ export interface ProtocolServerOptions {
   unoWindowTimeoutMs?: number;
   /** 跳牌窗口（没有 UNO 要报）的时长；不传用 rooms.ts 的 JUMP_IN_WINDOW_TIMEOUT_MS */
   jumpInWindowTimeoutMs?: number;
+  /** 自动行动的策略动作被规则引擎拒绝时的回调；不传什么都不做（见 rooms.ts） */
+  onAutoActionRejected?: (
+    playerId: string,
+    action: MatchAction,
+    reason: IllegalActionReason,
+  ) => void;
 }
 
 export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 30_000;
@@ -96,6 +104,7 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
     turnTimeoutMs: options.turnTimeoutMs,
     unoWindowTimeoutMs: options.unoWindowTimeoutMs,
     jumpInWindowTimeoutMs: options.jumpInWindowTimeoutMs,
+    onAutoActionRejected: options.onAutoActionRejected,
   });
 
   return {
