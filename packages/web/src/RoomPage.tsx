@@ -7,19 +7,24 @@ import { navigateToHash } from "./hashNavigate";
 import { HOME_HASH } from "./router";
 import { buildJoinLink } from "./joinLink";
 import { addAiBlocker, MAX_SEATS, startMatchBlocker } from "./lobbyActions";
+import MatchResult from "./MatchResult";
 import { canRemoveSeat } from "./seatActions";
+import { roomPageView } from "./roomPageView";
 import { useRoomStore } from "./roomStore";
+import { useConnectionStore } from "./connectionStore";
 import { roomClient } from "./unoClient";
 import MatchTable from "./MatchTable";
 import appStyles from "./App.module.css";
 import styles from "./Room.module.css";
 
-// 房间页：大厅和对局按 room.state 二选一。
+// 房间页：大厅、对局中、结算三态按 roomPageView 二层判断（room.state 加结算数据）。
 // 大厅：房间码、加入链接与复制、座位列表（按加入顺序，空位补齐到 8）、
 // 当前房规（只读）、房主的「添加 AI」「开始对局」、离开；连接状态一直可见。
 // 对局中：大厅信息收起，渲染牌桌（出牌、摸牌等操作在牌桌内），连接状态和「离开」保留。
-// 被拒的错误（如 not_host、not_enough_players）在此显示，清除时机沿用现有机制
-// （路由变化、重新提交）；被踢/过期/重连清理的提示与回首页在 App 与首页。
+// 结算：渲染结算页（获胜者与名次）；房主点「再来一局」回到大厅（在途保护与
+// 连接判定沿用现有机制），非房主显示等待提示；两种身份都能离开。
+// 被拒的错误（如 not_host、not_enough_players、not_in_result）在此显示，清除时机
+// 沿用现有机制（路由变化、重新提交）；被踢/过期/重连清理的提示与回首页在 App 与首页。
 
 const HOUSE_RULE_LABELS = [
   { key: "stacking", label: "叠加" },
@@ -59,6 +64,8 @@ export default function RoomPage() {
   const clearError = useRoomStore((state) => state.clearError);
   const pendingSubmit = useRoomStore((state) => state.pendingSubmit);
   const setPendingSubmit = useRoomStore((state) => state.setPendingSubmit);
+  const connected =
+    useConnectionStore((state) => state.status) === "connected";
   const [copyState, setCopyState] = useState<CopyState>("idle");
 
   useEffect(() => {
@@ -91,9 +98,18 @@ export default function RoomPage() {
     navigateToHash(HOME_HASH);
   }
 
+  // 在途保护：发出后禁用，收到快照或错误、或连接断开时由 unoClient.ts 桥接处解除
+  function handleRematch() {
+    clearError();
+    setPendingSubmit(true);
+    roomClient.rematch();
+  }
+
+  const view = roomPageView(room);
+
   // 对局中：大厅信息收起，只留连接状态、牌桌和离开。
-  // 结算（result）状态服务器现在还不发，等「再来一局」任务接入；这里只按对局中处理。
-  if (room.state === "match") {
+  // 结算状态但结算数据还没到（roomPageView 兜底成对局中）时，同样显示等待提示。
+  if (view === "match") {
     return (
       <section className={styles.matchView}>
         <ConnectionStatusText />
@@ -114,6 +130,31 @@ export default function RoomPage() {
         >
           离开
         </button>
+        {error && (
+          <p className={appStyles.error} role="alert">
+            {error.message}
+          </p>
+        )}
+      </section>
+    );
+  }
+
+  // 结算：获胜者与名次；房主点「再来一局」（未连接或提交在途时不可用），
+  // 非房主显示等待提示；「离开」两种身份都有，走大厅离开的同一条路
+  // （leave_room 在结算里等同离开，座位立即释放）。
+  if (view === "result" && room.match?.result !== undefined) {
+    return (
+      <section className={styles.matchView}>
+        <ConnectionStatusText />
+        <MatchResult
+          result={room.match.result}
+          nicknames={room.seats}
+          meId={room.you.playerId}
+          isHost={room.you.playerId === room.hostPlayerId}
+          rematchDisabled={!connected || pendingSubmit}
+          onRematch={handleRematch}
+          onLeave={handleLeave}
+        />
         {error && (
           <p className={appStyles.error} role="alert">
             {error.message}
