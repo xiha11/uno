@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { RoomSeat, RoomSnapshot, ServerMessage } from "@uno/shared";
+import type {
+  MatchEvent,
+  MatchView,
+  RoomSeat,
+  RoomSnapshot,
+  ServerMessage,
+} from "@uno/shared";
 import {
   createFakeClock,
   createFakeRandomSource,
@@ -985,6 +991,291 @@ describe("开始对局", () => {
         type: "error",
         code: "not_in_lobby",
         message: "只有在大厅里才能这样做",
+      },
+    ]);
+    server.close();
+  });
+});
+
+describe("对局动作", () => {
+  /** 种子 1：房主先手，第一张能出的牌是数字牌，手里还有不能出的牌 */
+  const HOST_FIRST_SEED = 1;
+  /** 种子 18：房主先手，摸一张摸到的牌正好能出 */
+  const HOST_DRAW_PLAYABLE_SEED = 18;
+
+  interface MatchRoom {
+    server: TestServer;
+    host: FakeClient;
+    guest: FakeClient;
+    hostPlayerId: string;
+    guestPlayerId: string;
+    aiPlayerId: string;
+    hostView: MatchView;
+    guestView: MatchView;
+  }
+
+  /** 建一个「房主 + 小明 + AI」的房间并开始对局，返回开局后的对局视图 */
+  function createMatchRoom(seed: number): MatchRoom {
+    const server = createServer(seed);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+    host.send({ type: "add_ai" });
+    const aiPlayerId = snapshotOf(host.receive()).seats[2]?.playerId ?? "";
+    guest.receive();
+    host.send({ type: "start_match" });
+    const hostRoom = snapshotOf(host.receive());
+    const guestRoom = snapshotOf(guest.receive());
+    const hostView = hostRoom.match;
+    const guestView = guestRoom.match;
+    if (hostView === undefined || guestView === undefined) {
+      throw new Error("开局后没有对局视图");
+    }
+    return {
+      server,
+      host,
+      guest,
+      hostPlayerId: hostRoom.you.playerId,
+      guestPlayerId: guestRoom.you.playerId,
+      aiPlayerId,
+      hostView,
+      guestView,
+    };
+  }
+
+  /** 取消息组里第一份带 events 的快照附带的对局事件；没有就返回 undefined */
+  function eventsOf(messages: ServerMessage[]): MatchEvent[] | undefined {
+    const found = messages.find(
+      (message) =>
+        message.type === "room_snapshot" && message.events !== undefined,
+    );
+    if (found?.type !== "room_snapshot") {
+      return undefined;
+    }
+    return found.events;
+  }
+
+  it("轮到的真人出牌成功：两位真人都收到带事件的新快照，他的手牌少了那张", () => {
+    const { server, host, guest, hostPlayerId, hostView } =
+      createMatchRoom(HOST_FIRST_SEED);
+    // 种子前提：轮到房主，且有数字牌可出
+    expect(hostView.currentPlayerId).toBe(hostPlayerId);
+    const play = hostView.legalActions.find((action) => action.type === "play");
+    if (play?.type !== "play") {
+      throw new Error("种子前提不成立：房主没有可出的数字牌");
+    }
+    const playedCard = hostView.hand.find((card) => card.id === play.cardId);
+    if (playedCard === undefined) {
+      throw new Error("种子前提不成立：可出的牌不在手牌里");
+    }
+
+    host.send({ type: "play", cardId: play.cardId });
+    const hostMessages = host.receive();
+    const hostRoom = snapshotOf(hostMessages);
+    expect(hostRoom.match?.hand.map((card) => card.id)).toEqual(
+      hostView.hand.map((card) => card.id).filter((id) => id !== play.cardId),
+    );
+    // 事件随快照下发：只有一张 played，牌就是打出的那张
+    expect(eventsOf(hostMessages)).toEqual([
+      { type: "played", playerId: hostPlayerId, card: playedCard },
+    ]);
+
+    const guestMessages = guest.receive();
+    const guestRoom = snapshotOf(guestMessages);
+    expect(eventsOf(guestMessages)).toEqual([
+      { type: "played", playerId: hostPlayerId, card: playedCard },
+    ]);
+    const hostSeat = guestRoom.match?.players.find(
+      (seat) => seat.playerId === hostPlayerId,
+    );
+    expect(hostSeat?.handCount).toBe(hostView.hand.length - 1);
+    server.close();
+  });
+
+  it("轮到的真人摸牌成功：进入等待出摸到的牌，drawnCard 只有他自己看得到", () => {
+    const { server, host, guest, hostPlayerId, hostView } = createMatchRoom(
+      HOST_DRAW_PLAYABLE_SEED,
+    );
+    expect(hostView.currentPlayerId).toBe(hostPlayerId);
+
+    host.send({ type: "draw" });
+    const hostMessages = host.receive();
+    const hostRoom = snapshotOf(hostMessages);
+    const ownView = hostRoom.match;
+    expect(ownView?.phase).toBe("awaiting_play_drawn");
+    expect(ownView?.hand).toHaveLength(hostView.hand.length + 1);
+    // 摸到的那张在 legalActions 里，事件只带张数
+    expect(eventsOf(hostMessages)).toEqual([
+      { type: "drew", playerId: hostPlayerId, count: 1 },
+    ]);
+    const drawnAction = ownView?.legalActions[0];
+    expect(drawnAction?.type).toBe("play_drawn");
+    if (drawnAction?.type !== "play_drawn") {
+      throw new Error("种子前提不成立：摸到的牌不能出");
+    }
+    expect(ownView?.drawnCard).toEqual(
+      ownView?.hand.find((card) => card.id === drawnAction.cardId),
+    );
+
+    const guestMessages = guest.receive();
+    const guestView = snapshotOf(guestMessages).match;
+    expect(guestView?.phase).toBe("awaiting_play_drawn");
+    expect(guestView?.currentPlayerId).toBe(hostPlayerId);
+    // 别人的视图里没有 drawnCard 这个字段
+    expect(guestView === undefined || !("drawnCard" in guestView)).toBe(true);
+    expect(eventsOf(guestMessages)).toEqual([
+      { type: "drew", playerId: hostPlayerId, count: 1 },
+    ]);
+    server.close();
+  });
+
+  it("出刚摸到的那张牌：弃牌堆顶换新，事件带这张牌", () => {
+    const { server, host, hostPlayerId, hostView } = createMatchRoom(
+      HOST_DRAW_PLAYABLE_SEED,
+    );
+    host.send({ type: "draw" });
+    const drawnView = snapshotOf(host.receive()).match;
+    const drawnAction = drawnView?.legalActions[0];
+    if (drawnAction?.type !== "play_drawn") {
+      throw new Error("种子前提不成立：摸到的牌不能出");
+    }
+    const drawnCard = drawnView?.hand.find(
+      (card) => card.id === drawnAction.cardId,
+    );
+
+    host.send({ type: "play_drawn", cardId: drawnAction.cardId });
+    const hostMessages = host.receive();
+    const ownView = snapshotOf(hostMessages).match;
+    expect(ownView?.phase).toBe("awaiting_play");
+    expect(ownView?.discardTop).toEqual(drawnCard);
+    expect(ownView?.hand).toHaveLength(hostView.hand.length);
+    expect(eventsOf(hostMessages)).toEqual([
+      { type: "played", playerId: hostPlayerId, card: drawnCard },
+    ]);
+    server.close();
+  });
+
+  it("放弃出刚摸到的那张牌：手牌保留，这次变化没有事件", () => {
+    const { server, host, hostPlayerId, hostView } = createMatchRoom(
+      HOST_DRAW_PLAYABLE_SEED,
+    );
+    host.send({ type: "draw" });
+    host.receive();
+
+    host.send({ type: "keep_drawn" });
+    const hostMessages = host.receive();
+    expect(hostMessages).toHaveLength(1);
+    const snapshotMessage = hostMessages[0];
+    if (snapshotMessage?.type !== "room_snapshot") {
+      throw new Error("没有收到房间快照");
+    }
+    // 没有新事件时不带 events 字段
+    expect("events" in snapshotMessage).toBe(false);
+    const ownView = snapshotMessage.room.match;
+    expect(ownView?.phase).toBe("awaiting_play");
+    expect(ownView?.currentPlayerId).not.toBe(hostPlayerId);
+    expect(
+      ownView?.players.find((seat) => seat.playerId === hostPlayerId)
+        ?.handCount,
+    ).toBe(hostView.hand.length + 1);
+    server.close();
+  });
+
+  it("没轮到的人出牌收到还没轮到你，对局状态不变，其他人收不到新快照", () => {
+    const { server, host, guest, guestView } = createMatchRoom(HOST_FIRST_SEED);
+    // 种子前提：房主先手，轮不到小明
+    expect(guestView.currentPlayerId).not.toBe(guestView.players[1]?.playerId);
+    const cardId = guestView.hand[0]?.id ?? "red-9-9";
+
+    guest.send({ type: "play", cardId });
+    expect(guest.receive()).toEqual([
+      {
+        type: "error",
+        code: "illegal_action",
+        message: "还没轮到你",
+      },
+    ]);
+    expect(host.receive()).toEqual([]);
+    server.close();
+  });
+
+  it("出不能出的牌收到这张牌现在不能出，之后合法动作照常可用", () => {
+    const { server, host, hostView } = createMatchRoom(HOST_FIRST_SEED);
+    const playable = new Set(
+      hostView.legalActions
+        .filter((action) => action.type === "play")
+        .map((action) => (action.type === "play" ? action.cardId : "")),
+    );
+    const blocked = hostView.hand.find((card) => !playable.has(card.id));
+    if (blocked === undefined) {
+      throw new Error("种子前提不成立：手里全是能出的牌");
+    }
+
+    host.send({ type: "play", cardId: blocked.id });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "illegal_action",
+        message: "这张牌现在不能出",
+      },
+    ]);
+
+    // 被拒后状态不变：合法动作照常成功，手牌少一张
+    const play = hostView.legalActions.find((action) => action.type === "play");
+    if (play?.type !== "play") {
+      throw new Error("种子前提不成立：房主没有可出的数字牌");
+    }
+    host.send({ type: "play", cardId: play.cardId });
+    const room = snapshotOf(host.receive());
+    expect(room.match?.hand).toHaveLength(hostView.hand.length - 1);
+    server.close();
+  });
+
+  it("出不存在或不属于他的牌收到没有这张牌", () => {
+    const { server, host } = createMatchRoom(HOST_FIRST_SEED);
+    host.send({ type: "play", cardId: "no-such-card" });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "illegal_action",
+        message: "没有这张牌",
+      },
+    ]);
+    server.close();
+  });
+
+  it("房间不在对局中时发动作收到现在不能这样操作", () => {
+    const server = createServer(HOST_FIRST_SEED);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    host.receive();
+    host.send({ type: "add_ai" });
+    host.receive();
+
+    host.send({ type: "draw" });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "illegal_action",
+        message: "现在不能这样操作",
+      },
+    ]);
+    server.close();
+  });
+
+  it("不在任何房间里发动作收到现在不能这样操作", () => {
+    const server = createServer(HOST_FIRST_SEED);
+    const client = server.connect();
+    client.send({ type: "draw" });
+    expect(client.receive()).toEqual([
+      {
+        type: "error",
+        code: "illegal_action",
+        message: "现在不能这样操作",
       },
     ]);
     server.close();
