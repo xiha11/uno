@@ -126,7 +126,7 @@ export interface CallUnoMessage {
   type: "call_uno";
 }
 
-/** 抓 UNO：响应窗口内、出牌者以外的玩家举报没报 UNO 的出牌者 */
+/** 抓 UNO：响应窗口内、出牌者以外的玩家指出没报 UNO 的出牌者 */
 export interface CatchUnoMessage {
   type: "catch_uno";
   /** 被抓的窗口出牌者 */
@@ -194,7 +194,7 @@ export interface ErrorMessage {
 /** 房间状态：大厅、对局中、结算 */
 export type RoomState = "lobby" | "match" | "result";
 
-/** 房规；哪些开关存在由规格定，本段只有占位的全关状态 */
+/** 房规；哪些开关存在由规格定 */
 export interface HouseRules {
   /** 叠加 */
   stacking: boolean;
@@ -392,7 +392,7 @@ function seatParser(value: unknown): RoomSeat | undefined {
 
 /**
  * 对局视图的宽松校验：只要求非空对象且不是数组，不逐字段校验，
- * 内容原样放行。规则线之后还会给 MatchView 加字段，协议层不跟着改。
+ * 内容原样放行。MatchView 将来加字段时协议层不用跟着改。
  */
 function matchViewParser(value: unknown): MatchView | undefined {
   if (!isRecord(value) || Object.keys(value).length === 0) {
@@ -480,7 +480,7 @@ function roomSnapshotParser(
     }
     message.windowDeadline = value.windowDeadline;
   }
-  // 事件列表宽松校验：是数组即放行，不逐项校验（规则线之后还会增加事件类型）
+  // 事件列表宽松校验：是数组即放行，不逐项校验（事件类型将来可能增加）
   if (value.events !== undefined) {
     if (!Array.isArray(value.events)) {
       return undefined;

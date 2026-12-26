@@ -1,4 +1,4 @@
-// 房规「7/0 换牌」的规则引擎测试：打出 7 选对象换手牌、打出 0 沿出牌方向轮换手牌。
+// 房规「7/0 换牌」的规则引擎测试：打出 7 选对象交换手牌、打出 0 沿出牌方向轮换手牌。
 // 种子是一次性脚本枚举出来的（已删），每个用例的局面写在注释里。
 
 import { describe, expect, it } from "vitest";
@@ -193,9 +193,9 @@ describe("打出 7：等待选择换牌对象", () => {
     expect(getLegalActions(afterPlay, "p2")).toEqual([]);
   });
 
-  // 种子 52（三人局）：首张 yellow-7-2（方向 forward，p1 先手），p1 手里有
+  // 种子 52（三人对局）：首张 yellow-7-2（方向 forward，p1 先手），p1 手里有
   // green-7-2（与首张同数字，可出）。
-  it("三人局：换牌对象按座位顺序列出其他每个人", () => {
+  it("三人对局：换牌对象按座位顺序列出其他每个人", () => {
     const match = makeMatch(52, SEVEN_ZERO_ON, 3);
     const { match: afterPlay } = submit(match, "p1", {
       type: "play",
@@ -255,8 +255,8 @@ describe("选定换牌对象后：交换整手牌", () => {
     });
   });
 
-  // 种子 12（三人局，方向 backward）：首张 blue-1-2，p1 先手，手里有 blue-7-2。
-  it("三人局 backward：换牌照常，之后轮到打出者沿出牌方向的下一位", () => {
+  // 种子 12（三人对局，方向 backward）：首张 blue-1-2，p1 先手，手里有 blue-7-2。
+  it("三人对局 backward：换牌照常，之后轮到打出者沿出牌方向的下一位", () => {
     const match = makeMatch(12, SEVEN_ZERO_ON, 3);
     const before = handsSnapshot(match, 3);
     const { match: afterPlay } = submit(match, "p1", {
@@ -393,7 +393,7 @@ describe("选换牌对象的拒绝路径", () => {
 
 describe("打出 0：按出牌方向轮换手牌", () => {
   // 种子 9：首张 blue-3-2（方向 forward，p1 先手），p1 手里有 blue-0-1（同色，可出）。
-  it("两人局 forward：两人的手牌互换，事件 hands_rotated，轮到下一位", () => {
+  it("两人对局 forward：两人的手牌互换，事件 hands_rotated，轮到下一位", () => {
     const match = makeMatch(9);
     const before = handsSnapshot(match, 2);
     const { match: after, events } = submit(match, "p1", {
@@ -410,7 +410,7 @@ describe("打出 0：按出牌方向轮换手牌", () => {
     ]);
     const p1 = getView(after, "p1");
     const p2 = getView(after, "p2");
-    // 沿出牌方向，每个人的手牌传给他的下一位：两人局就是互换。
+    // 沿出牌方向，每个人的手牌传给他的下一位：两人对局就是互换。
     // p2 拿到的是 p1 打出 0 之后剩下的 6 张；p1 拿到 p2 的整手牌
     expect(p1.hand).toEqual(before[1]);
     expect(p2.hand).toEqual(
@@ -431,7 +431,7 @@ describe("打出 0：按出牌方向轮换手牌", () => {
   });
 
   // 种子 55：首张 green-5-2（方向 backward，p1 先手），p1 手里有 green-0-1（同色，可出）。
-  it("两人局 backward：手牌同样互换，之后轮到打出者沿 backward 的下一位", () => {
+  it("两人对局 backward：手牌同样互换，之后轮到打出者沿 backward 的下一位", () => {
     const match = makeMatch(55);
     const before = handsSnapshot(match, 2);
     const { match: after, events } = submit(match, "p1", {
@@ -456,10 +456,10 @@ describe("打出 0：按出牌方向轮换手牌", () => {
     expect(view.currentColor).toBe("green");
   });
 
-  // 种子 181（三人局，方向 forward）：首张 red-8-2（数字牌，无开局效果），
+  // 种子 181（三人对局，方向 forward）：首张 red-8-2（数字牌，无开局效果），
   // p1 先手，手里有 red-0-1（同色，可出）。
   //（旧种子 26 首张是 +2，「首张 +2 跳起始玩家」修复后 p1 不再先手，换种子重扫。）
-  it("三人局 forward：每个人的手牌传给沿方向的下一位（p2 拿 p1 的，p3 拿 p2 的，p1 拿 p3 的）", () => {
+  it("三人对局 forward：每个人的手牌传给沿方向的下一位（p2 拿 p1 的，p3 拿 p2 的，p1 拿 p3 的）", () => {
     const match = makeMatch(181, SEVEN_ZERO_ON, 3);
     const before = handsSnapshot(match, 3);
     const beforeCounts = getView(match, "p1").players.map(
@@ -488,9 +488,9 @@ describe("打出 0：按出牌方向轮换手牌", () => {
     expect(p1.currentColor).toBe("red");
   });
 
-  // 种子 75（三人局，方向 backward）：首张 blue-reverse-1（方向翻转成 backward），
+  // 种子 75（三人对局，方向 backward）：首张 blue-reverse-1（方向翻转成 backward），
   // p1 先手，手里有 blue-0-1（同色，可出）。
-  it("三人局 backward：手牌沿反方向传递（p3 拿 p1 的，p1 拿 p2 的，p2 拿 p3 的）", () => {
+  it("三人对局 backward：手牌沿反方向传递（p3 拿 p1 的，p1 拿 p2 的，p2 拿 p3 的）", () => {
     const match = makeMatch(75, SEVEN_ZERO_ON, 3);
     const before = handsSnapshot(match, 3);
     const { match: after } = submit(match, "p1", {
@@ -692,16 +692,16 @@ describe("打出的 7 或 0 是最后一张牌", () => {
   });
 });
 
-describe("换牌那次出牌与 UNO 窗口", () => {
+describe("换牌那次出牌与「有 UNO 要报」的窗口", () => {
   // 种子 16：p1 轮到出牌、手牌 2 张，可出的是 yellow-7-2（方向 backward）。
-  it("打出倒数第二张 7（跳牌关闭）：选完对象后没有 UNO 窗口，直接轮到下一位", () => {
+  it("打出倒数第二张 7（跳牌关闭）：选完对象后不开「有 UNO 要报」的窗口，直接轮到下一位", () => {
     const { match, cardId } = driveToPenultimateSeven(16);
     const before = handsSnapshot(match, 2);
     const { match: afterPlay } = submit(match, "p1", {
       type: "play",
       cardId,
     });
-    // 打出倒数第二张本该开 UNO 窗口，7/0 换牌下先进等待选择
+    // 打出倒数第二张本该开「有 UNO 要报」的窗口，7/0 换牌下先进等待选择
     expect(getView(afterPlay, "p1").phase).toBe("awaiting_choice");
     expect("responseWindow" in getView(afterPlay, "p1")).toBe(false);
     const { match: afterSwap, events } = submit(afterPlay, "p1", {
@@ -724,7 +724,7 @@ describe("换牌那次出牌与 UNO 窗口", () => {
 
   // 种子 39：p1 手牌 [blue-6-1, blue-7-1]（方向 backward）。打出 blue-7-1 选 p2
   // 交换后，p2 只剩 blue-6-1（与 7 同色，可直接出）。
-  it("换到只剩一张牌的玩家不需要报 UNO：直接出完最后一张获胜，全程没有 UNO 窗口", () => {
+  it("换到只剩一张牌的玩家不需要报 UNO：直接出完最后一张获胜，全程不开「有 UNO 要报」的窗口", () => {
     const { match, cardId } = driveToPenultimateSeven(39);
     const { match: afterPlay } = submit(match, "p1", {
       type: "play",
@@ -771,7 +771,7 @@ describe("换牌那次出牌与 UNO 窗口", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
-      // 换牌那次出牌的窗口不是 UNO 窗口（打出者不需要报也不会被抓）
+      // 换牌那次出牌的窗口里没有 UNO 要报（打出者不需要报也不会被抓）
       unoPending: false,
     });
     // 打出者不需要报 UNO：没有动作；抓 UNO 也被拒
@@ -804,7 +804,7 @@ describe("换牌那次出牌与 UNO 窗口", () => {
 });
 
 describe("自动选换牌对象", () => {
-  // 种子 52（三人局）：所有玩家 7 张，平局按座位顺序取先者。
+  // 种子 52（三人对局）：所有玩家 7 张，平局按座位顺序取先者。
   it("平局时按座位顺序取先的其他玩家，且不选自己", () => {
     const match = makeMatch(52, SEVEN_ZERO_ON, 3);
     expect(getView(match, "p1").players.map((seat) => seat.handCount)).toEqual([
@@ -815,9 +815,9 @@ describe("自动选换牌对象", () => {
     expect(pickAutoSwapTarget(match, "p3")).toBe("p1");
   });
 
-  // 种子 26（三人局）：首张 red-draw_two-1，p2 摸了两张（7、9、7 张）——
+  // 种子 26（三人对局）：首张 red-draw_two-1，p2 摸了两张（7、9、7 张）——
   // 首张 +2 作用于起始玩家（开局修复后摸牌的人从 p3 变成起始玩家 p2）；
-  // 种子 39（两人局）：驱动到 p1 手牌 2 张（p2 手牌 4 张）。
+  // 种子 39（两人对局）：驱动到 p1 手牌 2 张（p2 手牌 4 张）。
   it("选手牌最少的其他玩家（哪怕自己最少也不选自己），只读对局状态", () => {
     const threePlayers = makeMatch(26, SEVEN_ZERO_ON, 3);
     expect(
@@ -911,9 +911,9 @@ describe("整局回归（7/0 换牌开启）", () => {
     return null;
   }
 
-  // 种子是一次性扫描出来的（已删）：种子 5-14 在两种策略、两人和四人局下
+  // 种子是一次性扫描出来的（已删）：种子 5-14 在两种策略、两人和四人对局下
   // 全部在 3000 次动作内打完（窗口内的报 UNO 不占步数）。
-  it("10 个连续种子 × 「永远挑第一个」和「随机挑合法动作」× 两人/四人局都在 3000 次动作内结束", () => {
+  it("10 个连续种子 × 「永远挑第一个」和「随机挑合法动作」× 两人/四人对局都在 3000 次动作内结束", () => {
     let sawSwap = false;
     let sawRotate = false;
     for (const playerCount of [2, 4]) {

@@ -316,7 +316,7 @@ describe("报 UNO", () => {
   });
 
   // 种子 20：p1 轮到出牌、手牌 2 张，可出的是 +2。
-  // （旧种子 15 首张是反转，「两人局反转跳起始玩家」修复后轨迹变了。）
+  // （旧种子 15 首张是反转，「两人对局反转跳起始玩家」修复后轨迹变了。）
   it("报 UNO（+2）：uno_called、窗口立即关闭、下一位摸两张并失去回合", () => {
     const { match, cardId, card } = driveToPenultimatePlay(20, "draw_two");
     expect(card.kind).toBe("draw_two");
@@ -544,7 +544,7 @@ describe("抓 UNO", () => {
     ]);
   });
 
-  // 种子 25：p1 打出倒数第二张的 green-7-2 开出 UNO 窗口（跳牌房规开启），
+  // 种子 25：p1 打出倒数第二张的 green-7-2 开出有 UNO 要报的响应窗口（跳牌房规开启），
   // p2 手里有完全相同的 green-7-1。抓 UNO 成功后窗口里还有 p2 的跳牌动作：
   // 窗口不关（UNO 已决、不能再抓），留到窗口到期才结算这张数字牌。
   it("抓 UNO 成功（跳牌开启、顶牌可跳）：窗口不关、不能再抓，别人跳入后到期才结算", () => {
@@ -625,10 +625,10 @@ describe("抓 UNO", () => {
       playerId: "p2",
       unoCalled: false,
       jumpIn: true,
-      // p2 跳入后还剩 5 张：新窗口不是 UNO 窗口
+      // p2 跳入后还剩 5 张：新窗口里没有 UNO 要报
       unoPending: false,
     });
-    // 新窗口到期：数字牌结算，两人局里 p2 的下一位是 p1
+    // 新窗口到期：数字牌结算，两人对局里 p2 的下一位是 p1
     const expired = expireResponseWindow(jumped.match);
     if (!expired.ok) {
       throw new Error(`到期被拒：${expired.reason}`);
@@ -870,10 +870,10 @@ describe("响应窗口到期", () => {
   });
 });
 
-describe("UNO 窗口的条件", () => {
+describe("「有 UNO 要报」的窗口的条件", () => {
   // 种子 226（跳牌开启）：p1 先手、手牌 7 张，green-8-2 与顶牌 blue-8-1 同数字可出
   // ——打出的不是倒数第二张，只开跳牌窗口，没有 UNO 要报。
-  it("不是 UNO 窗口（跳牌窗口）：打出者没有动作，别人只能跳牌，报/抓 UNO 都被拒", () => {
+  it("窗口里没有 UNO 要报（跳牌窗口）：打出者没有动作，别人只能跳牌，报/抓 UNO 都被拒", () => {
     const opened = submitAction(twoPlayerMatch(226, JUMP_IN_ON), "p1", {
       type: "play",
       cardId: "green-8-2",
@@ -883,7 +883,7 @@ describe("UNO 窗口的条件", () => {
     }
     const view = getView(opened.match, "p1");
     expect(view.phase).toBe("response_window");
-    // 窗口不是 UNO 窗口：打出者手里还有 6 张
+    // 窗口里没有 UNO 要报：打出者手里还有 6 张
     expect(view.responseWindow).toEqual({
       playerId: "p1",
       unoCalled: false,
@@ -915,7 +915,7 @@ describe("UNO 窗口的条件", () => {
     expect(getView(opened.match, "p1")).toEqual(before);
   });
 
-  it("是 UNO 窗口（打出倒数第二张）时行为不变：打出者可报、别人可抓，unoPending 是 true", () => {
+  it("是「有 UNO 要报」的窗口（打出倒数第二张）时行为不变：打出者可报、别人可抓，unoPending 是 true", () => {
     const { match, cardId } = driveToPenultimatePlay(7, "number", JUMP_IN_ON);
     const played = submitAction(match, "p1", { type: "play", cardId });
     if (!played.ok) {
