@@ -445,3 +445,83 @@ describe("两堆都空", () => {
     );
   });
 });
+
+describe("获胜与结算", () => {
+  /** 结束事件的公共断言：获胜者打出最后一张牌，名次与最终视图一致且升序 */
+  function expectFinishedEvent(
+    playerCount: number,
+    events: MatchEvent[],
+    match: Match,
+  ): { winnerId: string } {
+    const finished = events.at(-1);
+    if (finished?.type !== "finished") {
+      throw new Error(`最后一个事件不是对局结束：${JSON.stringify(finished)}`);
+    }
+    const played = events.at(-2);
+    if (played?.type !== "played") {
+      throw new Error("结束前的事件不是出牌");
+    }
+    // 最后出牌的人就是获胜者，他已没有手牌
+    expect(played.playerId).toBe(finished.winnerId);
+    const view = getView(match, "p1");
+    expect(view.phase).toBe("finished");
+    expect(
+      view.players.find((seat) => seat.playerId === finished.winnerId)
+        ?.handCount,
+    ).toBe(0);
+    // 名次按剩余张数从少到多，与最终视图一致；张数相同时按座位顺序
+    const expected = view.players
+      .map((seat) => ({ playerId: seat.playerId, handCount: seat.handCount }))
+      .sort((left, right) => left.handCount - right.handCount);
+    expect(finished.rankings).toEqual(expected);
+    expect(finished.rankings).toHaveLength(playerCount);
+    expect(finished.rankings[0]).toEqual({
+      playerId: finished.winnerId,
+      handCount: 0,
+    });
+    return { winnerId: finished.winnerId };
+  }
+
+  // 本段功能牌和万能牌不能出、被摸进手牌就永远留在手里，
+  // 所以只有获胜者从未收到过非数字牌的对局才能打完；
+  // 种子是一次性脚本枚举出来的（已删）：两人局种子 13、五人局种子 2 能打完。
+  it("两人局：有人出完手牌进入已结束，结束事件带获胜者和名次", () => {
+    const { match, events } = driveUntil(
+      13,
+      2,
+      (view) => view.phase === "finished",
+    );
+    expectFinishedEvent(2, events, match);
+  });
+
+  it("五人局：同样能打完一局并结算", () => {
+    const { match, events } = driveUntil(
+      2,
+      5,
+      (view) => view.phase === "finished",
+    );
+    expectFinishedEvent(5, events, match);
+    // 事件里应有出牌也有摸牌
+    expect(events.some((event) => event.type === "played")).toBe(true);
+    expect(events.some((event) => event.type === "drew")).toBe(true);
+  });
+
+  it("已结束之后任何玩家的任何动作都被拒为 wrong_phase，合法动作为空", () => {
+    const { match } = driveUntil(13, 2, (view) => view.phase === "finished");
+    for (const playerId of ["p1", "p2"]) {
+      expect(getLegalActions(match, playerId)).toEqual([]);
+      const actions: MatchAction[] = [
+        { type: "play", cardId: "red-5-1" },
+        { type: "draw" },
+        { type: "play_drawn", cardId: "red-5-1" },
+        { type: "keep_drawn" },
+      ];
+      for (const action of actions) {
+        expect(submitAction(match, playerId, action)).toEqual({
+          ok: false,
+          reason: "wrong_phase",
+        });
+      }
+    }
+  });
+});
