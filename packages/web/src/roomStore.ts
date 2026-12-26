@@ -6,6 +6,7 @@ import type {
 } from "@uno/client-core";
 import { create } from "zustand";
 import type { KickedReason } from "./kickMessage";
+import type { SoloStep } from "./soloFlow";
 
 // 房间、错误、被移出、提交在途、对局事件与房间链路连接状态的界面状态：
 // 由 unoClient.ts 把 client-core 的 roomClient 桥接进来。错误提示在离开页面或
@@ -31,8 +32,8 @@ interface RoomStoreState {
   roomLost: boolean;
   /** 建房、加入已提交但还没有结果；提交按钮据此禁用，防重复提交 */
   pendingSubmit: boolean;
-  /** 「单机」已提交建房、等待第一份快照后自动添加 1 个 AI；由 unoClient.ts 消费 */
-  soloRequested: boolean;
+  /** 「单机」流程进行到哪一步（建房 → 加 AI → 开始对局）；由 unoClient.ts 消费 */
+  soloStep: SoloStep;
   setRoom: (room: RoomSnapshot | undefined) => void;
   setMatchEvents: (events: MatchEvent[]) => void;
   setTurnRemainingMs: (remainingMs: number | null) => void;
@@ -43,7 +44,7 @@ interface RoomStoreState {
   setRoomExpired: (roomExpired: boolean) => void;
   setRoomLost: (roomLost: boolean) => void;
   setPendingSubmit: (pendingSubmit: boolean) => void;
-  setSoloRequested: (soloRequested: boolean) => void;
+  setSoloStep: (soloStep: SoloStep) => void;
 }
 
 export const useRoomStore = create<RoomStoreState>((set) => ({
@@ -56,7 +57,7 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   roomExpired: false,
   roomLost: false,
   pendingSubmit: false,
-  soloRequested: false,
+  soloStep: "idle",
   setRoom: (room) => set({ room }),
   setMatchEvents: (matchEvents) => set({ matchEvents }),
   setTurnRemainingMs: (turnRemainingMs) => set({ turnRemainingMs }),
@@ -67,5 +68,5 @@ export const useRoomStore = create<RoomStoreState>((set) => ({
   setRoomExpired: (roomExpired) => set({ roomExpired }),
   setRoomLost: (roomLost) => set({ roomLost }),
   setPendingSubmit: (pendingSubmit) => set({ pendingSubmit }),
-  setSoloRequested: (soloRequested) => set({ soloRequested }),
+  setSoloStep: (soloStep) => set({ soloStep }),
 }));

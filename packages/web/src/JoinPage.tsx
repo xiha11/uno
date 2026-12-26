@@ -21,7 +21,7 @@ export default function JoinPage({ roomCode }: { roomCode: string }) {
   const clearError = useRoomStore((state) => state.clearError);
   const pendingSubmit = useRoomStore((state) => state.pendingSubmit);
   const setPendingSubmit = useRoomStore((state) => state.setPendingSubmit);
-  const setSoloRequested = useRoomStore((state) => state.setSoloRequested);
+  const setSoloStep = useRoomStore((state) => state.setSoloStep);
   // 初始值来自链接里的房间码；码变化时由 App 用 key 重挂载本页，自动填进输入框
   const [code, setCode] = useState(() => normalizeRoomCode(roomCode));
 
@@ -33,8 +33,8 @@ export default function JoinPage({ roomCode }: { roomCode: string }) {
       return;
     }
     clearError();
-    // 走加入，取消可能残留的「单机」标记，避免第一份快照到达时误加 AI
-    setSoloRequested(false);
+    // 走加入，取消可能残留的「单机」流程，避免快照到达时误加 AI 或误开局
+    setSoloStep("idle");
     // 在途保护：提交后禁用，收到房间快照或错误、或连接断开时由桥接处解除
     setPendingSubmit(true);
     const trimmed = nickname.trim();

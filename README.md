@@ -87,6 +87,7 @@ pnpm start
 | --- | --- | --- |
 | `PORT` | 服务端监听端口 | `1357` |
 | `VITE_GAME_NAME` | 网页端显示的游戏名，构建期读取（构建前设置，或参照 `packages/web/.env.example`） | `UNO` |
+| `VITE_SERVER_URL` | 服务器地址；`ws://`、`wss://` 开头原样使用，`http://`、`https://` 开头加上 `/ws` 路径，不配置时连接页面同源的 `/ws`，其它开头不合法（告警并退回同源）。构建期读取（见 `packages/web/.env.example`） | 页面同源 |
 
 ## Docker
 
@@ -113,7 +114,7 @@ curl http://localhost:1357/
 ## 代码导读
 
 - `packages/shared/src/`：牌与规则引擎（`match.ts`）、协议消息（`protocol.ts`）、确定性随机数（`random.ts`）。
-- `packages/client-core/src/`：连接与重连（`connection.ts`）、房间与对局状态（`room.ts`）。
+- `packages/client-core/src/`：连接与重连（`client.ts`）、房间与对局状态（`room.ts`）。
 - `packages/server/src/`：入口（`index.ts`）、HTTP 路由（`app.ts`）、WebSocket（`ws.ts`）、房间与连接管理（`rooms.ts`、`connection.ts`）、AI 策略（`ai.ts`）。
 - `packages/web/src/`：页面组件（`HomePage.tsx`、`RoomPage.tsx` 等）与界面状态。
 

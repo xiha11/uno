@@ -1,15 +1,18 @@
 import { createRoomClient, createUnoClient } from "@uno/client-core";
 import { useConnectionStore } from "./connectionStore";
+import { serverWebSocketUrl } from "./config";
 import {
   createSessionCredentialStorage,
   createSessionRoomStorage,
 } from "./credentialStorage";
 import { settlesPendingSubmit } from "./pendingSubmit";
 import { useRoomStore } from "./roomStore";
+import { advanceSoloFlow } from "./soloFlow";
 import { createWebSocketTransport } from "./webSocketTransport";
 import { resolveWebSocketUrl } from "./wsUrl";
 
-// 页面级的无界面核心实例：传输地址与页面同源，凭据与房间状态只保存在当前标签页。
+// 页面级的无界面核心实例：传输地址默认与页面同源，配置了 VITE_SERVER_URL
+// 时连配置的服务器（见 config.ts）；凭据与房间状态只保存在当前标签页。
 // 房间状态、错误、被移出、房间过期、房间链路连接状态与提交在途在这里桥接进
 // zustand，界面只订阅 store。
 
@@ -17,7 +20,9 @@ export const credentialStorage = createSessionCredentialStorage(sessionStorage);
 export const roomStorage = createSessionRoomStorage(sessionStorage);
 
 export const unoClient = createUnoClient({
-  transport: createWebSocketTransport(resolveWebSocketUrl(window.location)),
+  transport: createWebSocketTransport(
+    serverWebSocketUrl ?? resolveWebSocketUrl(window.location),
+  ),
 });
 
 export const roomClient = createRoomClient({
@@ -30,7 +35,14 @@ unoClient.onStatusChange((status) => {
   useConnectionStore.getState().setStatus(status);
   // 连接断开时提交不会再有结果，解除在途让按钮恢复可用（判定见 pendingSubmit.ts）
   if (settlesPendingSubmit({ kind: "connection_status", status })) {
-    useRoomStore.getState().setPendingSubmit(false);
+    const state = useRoomStore.getState();
+    // 「单机」流程一并停下（advanceSoloFlow 对断线的回答是回 idle、不发消息）
+    const { step } = advanceSoloFlow(state.soloStep, {
+      kind: "connection_status",
+      status,
+    });
+    state.setSoloStep(step);
+    state.setPendingSubmit(false);
   }
 });
 
@@ -40,11 +52,19 @@ roomClient.onRoomChange((room) => {
   if (room === undefined) {
     return;
   }
-  // 「单机」：建房成功（第一份快照）后自动添加 1 个 AI；期间保持在途，
-  // 等 AI 加上后的下一份快照再解除
-  if (state.soloRequested) {
-    state.setSoloRequested(false);
+  // 「单机」（规格第 19 行）：快照驱动下一步——建房成功加 1 个 AI、
+  // AI 加上后开始对局，玩家直接进对局。每一步等上一步的快照再发下一条；
+  // 流程未走完时保持在途，走完（回 idle）才解除
+  const { step, action } = advanceSoloFlow(state.soloStep, {
+    kind: "room_snapshot",
+  });
+  state.setSoloStep(step);
+  if (action === "add_ai") {
     roomClient.addAi();
+    return;
+  }
+  if (action === "start_match") {
+    roomClient.startMatch();
     return;
   }
   // 收到新的房间快照即提交有了结果，解除在途
@@ -66,6 +86,10 @@ roomClient.onTurnTick((remainingMs) => {
 roomClient.onError((error) => {
   const state = useRoomStore.getState();
   state.setError(error);
+  // 「单机」流程被拒就停下（提示走这条错误通道，显示在当前页面），
+  // 残留的步骤不能留给之后的快照去触发加 AI 或开局
+  const { step } = advanceSoloFlow(state.soloStep, { kind: "error" });
+  state.setSoloStep(step);
   // 被拒绝也算有结果，解除在途让玩家能立刻重试
   if (settlesPendingSubmit({ kind: "error" })) {
     state.setPendingSubmit(false);
@@ -79,13 +103,20 @@ roomClient.onLinkStateChange((linkState) => {
 });
 
 roomClient.onKicked((reason) => {
-  useRoomStore.getState().setKicked(reason);
+  // 房间终结类通知同样终止「单机」流程：残留步骤不得留给之后的快照
+  const state = useRoomStore.getState();
+  state.setKicked(reason);
+  state.setSoloStep("idle");
 });
 
 roomClient.onRoomExpired(() => {
-  useRoomStore.getState().setRoomExpired(true);
+  const state = useRoomStore.getState();
+  state.setRoomExpired(true);
+  state.setSoloStep("idle");
 });
 
 roomClient.onRoomLost(() => {
-  useRoomStore.getState().setRoomLost(true);
+  const state = useRoomStore.getState();
+  state.setRoomLost(true);
+  state.setSoloStep("idle");
 });
