@@ -247,8 +247,8 @@ function sendActionMessage(client: FakeClient, action: MatchAction): void {
       client.send({ type: "call_uno" });
       return;
     case "stack":
-      // 本文件的驱动对局都不开叠加房规，不会轮到这个动作
-      throw new Error("驱动器没有接 stack 动作的协议消息");
+      client.send({ type: "stack", cardId: action.cardId });
+      return;
   }
 }
 
@@ -4552,5 +4552,342 @@ describe("AI 贪心策略（整局与托管）", () => {
       expect(rejected).toEqual([]);
       server.close();
     }
+  });
+});
+
+describe("叠加", () => {
+  /**
+   * 种子 414：两真人房（叠加开）房主先手，第一张能出的牌是 +2，
+   * 小明手里有 +2 能接上。
+   */
+  const STACK_DRAW_TWO_SEED = 414;
+  /** 种子 11：两真人房（叠加开）房主先手出 +2，小明手里只有 +4 没有 +2 */
+  const PLUS4_VS_DRAW_TWO_SEED = 11;
+  /** 种子 27：两真人房（叠加开）房主先手能出 +4，小明手里也有 +4 */
+  const STACK_PLUS_FOUR_SEED = 27;
+  // 心跳超时放大到 24 小时：推进时钟时不被默认 30 秒心跳超时打断
+  const HEARTBEAT_NEVER_MS = 24 * 60 * 60 * 1000;
+
+  /**
+   * 建一个「房主 + 小明」两真人房间、开启叠加房规并开始对局。
+   * 与「响应窗口」组的 createWindowRoom 同一构造（限流放大、心跳放大），
+   * 本组只驱动真人、不推进时钟，随时钟的行为由 AI 时机那组覆盖。
+   */
+  function createStackingRoom(seed: number): {
+    server: TestServer;
+    clock: FakeClock;
+    host: FakeClient;
+    guest: FakeClient;
+    hostPlayerId: string;
+    guestPlayerId: string;
+    hostView: MatchView;
+    guestView: MatchView;
+  } {
+    const clock = createFakeClock();
+    const server = createTestServer({
+      clock,
+      random: createFakeRandomSource(seed),
+      heartbeatTimeoutMs: HEARTBEAT_NEVER_MS,
+      rateLimit: { capacity: 1000, refillPerSecond: 1000 },
+    });
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+    host.send({
+      type: "set_house_rules",
+      houseRules: { stacking: true, sevenZero: false, jumpIn: false },
+    });
+    host.receive();
+    guest.receive();
+    host.send({ type: "start_match" });
+    const hostRoom = snapshotOf(host.receive());
+    const guestRoom = snapshotOf(guest.receive());
+    const hostView = hostRoom.match;
+    const guestView = guestRoom.match;
+    if (hostView === undefined || guestView === undefined) {
+      throw new Error("开局后没有对局视图");
+    }
+    return {
+      server,
+      clock,
+      host,
+      guest,
+      hostPlayerId: hostRoom.you.playerId,
+      guestPlayerId: guestRoom.you.playerId,
+      hostView,
+      guestView,
+    };
+  }
+
+  it("被 +2 指到的真人用 stack 接上一张 +2：累计变 4、轮到他的下一位，接受时一次摸掉 4 张", () => {
+    const room = createStackingRoom(STACK_DRAW_TWO_SEED);
+    const { server, host, guest, hostPlayerId, guestPlayerId, hostView } = room;
+    // 种子前提：房主先手，第一张能出的牌是 +2
+    expect(hostView.phase).toBe("awaiting_play");
+    expect(hostView.currentPlayerId).toBe(hostPlayerId);
+    const play = hostView.legalActions.find((action) => {
+      if (action.type !== "play") {
+        return false;
+      }
+      const card = hostView.hand.find((entry) => entry.id === action.cardId);
+      return card?.kind === "draw_two";
+    });
+    if (play?.type !== "play") {
+      throw new Error("种子前提不成立：房主出不了 +2");
+    }
+    const plusTwo = hostView.hand.find((card) => card.id === play.cardId);
+    if (plusTwo === undefined) {
+      throw new Error("种子前提不成立：要出的牌不在手牌里");
+    }
+
+    host.send({ type: "play", cardId: play.cardId });
+    // 叠加开启时 +2 不再让下一位直接摸牌：小明进入等待摸牌回应，累计 2
+    const guestRoom = snapshotOf(guest.receive());
+    const guestView = guestRoom.match;
+    if (guestView === undefined) {
+      throw new Error("对局中快照没有对局视图");
+    }
+    expect(guestView.phase).toBe("awaiting_draw_response");
+    expect(guestView.currentPlayerId).toBe(guestPlayerId);
+    expect(guestView.pendingDraw).toEqual({ count: 2, canChallenge: false });
+    const stack = guestView.legalActions.find(
+      (action) => action.type === "stack",
+    );
+    if (stack?.type !== "stack") {
+      throw new Error("种子前提不成立：小明没有能接上的 +2");
+    }
+    const stackedCard = guestView.hand.find((card) => card.id === stack.cardId);
+    if (stackedCard === undefined) {
+      throw new Error("种子前提不成立：要叠的牌不在手牌里");
+    }
+    expect(snapshotOf(host.receive()).match?.pendingDraw).toEqual({
+      count: 2,
+      canChallenge: false,
+    });
+
+    guest.send({ type: "stack", cardId: stack.cardId });
+    const guestMessages = guest.receive();
+    const afterStack = snapshotOf(guestMessages);
+    // 事件只有 played：+2 落地换色，没有立即摸牌
+    expect(eventsOf(guestMessages)).toEqual([
+      { type: "played", playerId: guestPlayerId, card: stackedCard },
+    ]);
+    // 累计 2 + 2 = 4，轮到小明的下一位（房主），仍在等待摸牌回应
+    expect(afterStack.match?.phase).toBe("awaiting_draw_response");
+    expect(afterStack.match?.currentPlayerId).toBe(hostPlayerId);
+    expect(afterStack.match?.pendingDraw).toEqual({ count: 4, canChallenge: false });
+    expect(afterStack.match?.discardTop).toEqual(stackedCard);
+    expect(stackedCard.kind).toBe("draw_two");
+    if (stackedCard.kind === "draw_two") {
+      expect(afterStack.match?.currentColor).toBe(stackedCard.color);
+    }
+    expect(
+      afterStack.match?.players.find((seat) => seat.playerId === guestPlayerId)
+        ?.handCount,
+    ).toBe(guestView.hand.length - 1);
+    const hostMessages = host.receive();
+    expect(eventsOf(hostMessages)).toEqual([
+      { type: "played", playerId: guestPlayerId, card: stackedCard },
+    ]);
+    expect(snapshotOf(hostMessages).match?.pendingDraw).toEqual({
+      count: 4,
+      canChallenge: false,
+    });
+
+    // 房主接受：一次摸掉累计的 4 张并失去回合
+    host.send({ type: "accept_draw" });
+    const afterAccept = snapshotOf(host.receive());
+    expect(afterAccept.match?.phase).toBe("awaiting_play");
+    expect(afterAccept.match?.currentPlayerId).toBe(guestPlayerId);
+    expect(afterAccept.match?.pendingDraw).toBeUndefined();
+    expect(
+      afterAccept.match?.players.find((seat) => seat.playerId === hostPlayerId)
+        ?.handCount,
+    ).toBe(hostView.hand.length - 1 + 4);
+    server.close();
+  });
+
+  it("用 +4 去接 +2 被拒（illegal_action）：状态不变，之后照常接受摸 2 张", () => {
+    const room = createStackingRoom(PLUS4_VS_DRAW_TWO_SEED);
+    const { server, host, guest, hostPlayerId, guestPlayerId, hostView } = room;
+    // 种子前提：房主先手，第一张能出的牌是 +2
+    const play = hostView.legalActions.find((action) => {
+      if (action.type !== "play") {
+        return false;
+      }
+      const card = hostView.hand.find((entry) => entry.id === action.cardId);
+      return card?.kind === "draw_two";
+    });
+    if (play?.type !== "play") {
+      throw new Error("种子前提不成立：房主出不了 +2");
+    }
+    host.send({ type: "play", cardId: play.cardId });
+    host.receive();
+    const guestView = snapshotOf(guest.receive()).match;
+    if (guestView === undefined) {
+      throw new Error("对局中快照没有对局视图");
+    }
+    expect(guestView.phase).toBe("awaiting_draw_response");
+    // 种子前提：小明手里有 +4 没有 +2——没有能叠加的牌
+    expect(
+      guestView.hand.some((card) => card.kind === "wild_draw_four"),
+    ).toBe(true);
+    expect(guestView.hand.some((card) => card.kind === "draw_two")).toBe(false);
+    const plusFour = guestView.hand.find(
+      (card) => card.kind === "wild_draw_four",
+    );
+    if (plusFour === undefined) {
+      throw new Error("种子前提不成立：小明手里没有 +4");
+    }
+
+    guest.send({ type: "stack", cardId: plusFour.id });
+    expect(guest.receive()).toEqual([
+      {
+        type: "error",
+        code: "illegal_action",
+        message: "这张牌现在不能出",
+      },
+    ]);
+    // 状态不变：房主没有收到新快照，小明仍处在等待摸牌回应且能接受
+    expect(host.receive()).toEqual([]);
+    guest.send({ type: "accept_draw" });
+    const guestMessages = guest.receive();
+    expect(eventsOf(guestMessages)).toEqual([
+      { type: "drew", playerId: guestPlayerId, count: 2 },
+    ]);
+    const afterAccept = snapshotOf(guestMessages);
+    expect(afterAccept.match?.phase).toBe("awaiting_play");
+    expect(afterAccept.match?.currentPlayerId).toBe(hostPlayerId);
+    expect(
+      afterAccept.match?.players.find((seat) => seat.playerId === guestPlayerId)
+        ?.handCount,
+    ).toBe(guestView.hand.length + 2);
+    server.close();
+  });
+
+  it("叠加一张 +4 之后进入选颜色：选完累计 8 张，+4 可被质疑", () => {
+    const room = createStackingRoom(STACK_PLUS_FOUR_SEED);
+    const { server, host, guest, hostPlayerId, guestPlayerId, hostView } = room;
+    // 种子前提：房主先手，第一张能出的牌是 +4
+    expect(hostView.phase).toBe("awaiting_play");
+    expect(hostView.currentPlayerId).toBe(hostPlayerId);
+    const play = hostView.legalActions.find((action) => {
+      if (action.type !== "play") {
+        return false;
+      }
+      const card = hostView.hand.find((entry) => entry.id === action.cardId);
+      return card?.kind === "wild_draw_four";
+    });
+    if (play?.type !== "play") {
+      throw new Error("种子前提不成立：房主出不了 +4");
+    }
+
+    host.send({ type: "play", cardId: play.cardId });
+    const choiceView = snapshotOf(host.receive()).match;
+    expect(choiceView?.phase).toBe("awaiting_choice");
+    guest.receive();
+    const hostColor = choiceView?.legalActions.find(
+      (action) => action.type === "choose_color",
+    );
+    if (hostColor?.type !== "choose_color") {
+      throw new Error("种子前提不成立：房主没有选色动作");
+    }
+    host.send({ type: "choose_color", color: hostColor.color });
+    host.receive();
+    const guestView = snapshotOf(guest.receive()).match;
+    if (guestView === undefined) {
+      throw new Error("对局中快照没有对局视图");
+    }
+    // 这张 +4 可以被质疑（房主手里没有打出去之前的颜色）
+    expect(guestView.phase).toBe("awaiting_draw_response");
+    expect(guestView.pendingDraw).toEqual({ count: 4, canChallenge: true });
+    const stack = guestView.legalActions.find(
+      (action) => action.type === "stack",
+    );
+    if (stack?.type !== "stack") {
+      throw new Error("种子前提不成立：小明没有能接上的 +4");
+    }
+    const stackedFour = guestView.hand.find((card) => card.id === stack.cardId);
+    if (stackedFour?.kind !== "wild_draw_four") {
+      throw new Error("种子前提不成立：小明拿来叠的不是 +4");
+    }
+
+    guest.send({ type: "stack", cardId: stack.cardId });
+    const guestMessages = guest.receive();
+    // 叠加 +4 不直接累计：先进入选颜色
+    expect(eventsOf(guestMessages)).toEqual([
+      { type: "played", playerId: guestPlayerId, card: stackedFour },
+    ]);
+    const choice = snapshotOf(guestMessages);
+    expect(choice.match?.phase).toBe("awaiting_choice");
+    expect(choice.match?.pendingChoice).toEqual({ kind: "color" });
+    expect(choice.match?.currentColor).toBe(null);
+    expect(snapshotOf(host.receive()).match?.phase).toBe("awaiting_choice");
+
+    // 小明选颜色：选完累计 4 + 4 = 8，轮到房主回应，且这张 +4 可质疑
+    guest.send({ type: "choose_color", color: "blue" });
+    const afterChoice = snapshotOf(guest.receive());
+    expect(afterChoice.match?.phase).toBe("awaiting_draw_response");
+    expect(afterChoice.match?.currentPlayerId).toBe(hostPlayerId);
+    expect(afterChoice.match?.currentColor).toBe("blue");
+    expect(afterChoice.match?.pendingDraw).toEqual({
+      count: 8,
+      canChallenge: false,
+    });
+    const hostAfterChoice = snapshotOf(host.receive());
+    expect(hostAfterChoice.match?.pendingDraw).toEqual({
+      count: 8,
+      canChallenge: true,
+    });
+    server.close();
+  });
+
+  it("不轮到的人发 stack 被拒；等待出牌阶段发 stack 同样被拒，状态不变", () => {
+    const room = createStackingRoom(STACK_DRAW_TWO_SEED);
+    const { server, host, guest, hostPlayerId, hostView } = room;
+    // 房主的等待出牌阶段：轮到房主，轮不到小明
+    expect(hostView.phase).toBe("awaiting_play");
+    expect(hostView.currentPlayerId).toBe(hostPlayerId);
+    const hostPlay = hostView.legalActions.find((action) => {
+      if (action.type !== "play") {
+        return false;
+      }
+      const card = hostView.hand.find((entry) => entry.id === action.cardId);
+      return card?.kind === "draw_two";
+    });
+    if (hostPlay?.type !== "play") {
+      throw new Error("种子前提不成立：房主出不了 +2");
+    }
+    const anyCardId = hostView.hand[0]?.id ?? "red-2-1";
+
+    // 轮不到的小明发 stack：还没轮到你
+    guest.send({ type: "stack", cardId: anyCardId });
+    expect(guest.receive()).toEqual([
+      {
+        type: "error",
+        code: "illegal_action",
+        message: "还没轮到你",
+      },
+    ]);
+    // 轮到的房主在等待出牌阶段发 stack：现在不能这样操作
+    host.send({ type: "stack", cardId: anyCardId });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "illegal_action",
+        message: "现在不能这样操作",
+      },
+    ]);
+    // 状态不变：房主照常打出种子前提里那张 +2，小明收到等待摸牌回应
+    expect(guest.receive()).toEqual([]);
+    host.send({ type: "play", cardId: hostPlay.cardId });
+    const afterPlay = snapshotOf(host.receive());
+    expect(afterPlay.match?.phase).toBe("awaiting_draw_response");
+    expect(snapshotOf(guest.receive()).match?.pendingDraw).toBeDefined();
+    server.close();
   });
 });

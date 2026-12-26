@@ -1039,6 +1039,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         case "call_uno":
         case "catch_uno":
         case "choose_swap_target":
+        case "stack":
           handleMatchAction(session, message);
           return;
       }
