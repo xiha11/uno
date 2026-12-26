@@ -173,3 +173,13 @@
   font-size: 0.6875rem;
   opacity: 0.8;
 }
+
+/* ===== 手机竖屏适配（issue #20）。断点与桌面豁免见 App.module.css 末尾；
+   各文件的断点内规则都追加在自己文件末尾 ===== */
+@media (max-width: 480px) {
+  /* 对局/结算容器宽度含内边距（第二轮浏览器测试第 2 条）：原 width: 100%
+     是内容盒，加左右 0.75rem padding 后每侧溢出 8px */
+  .matchView {
+    box-sizing: border-box;
+  }
+}
