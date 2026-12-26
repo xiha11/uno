@@ -7,6 +7,17 @@
   --uno-space-sm: 0.5rem;
   --uno-space-md: 1.5rem;
   --uno-space-lg: 3rem;
+
+  /* 卡面（issue #18）：四种颜色各配一个固定形状标记；
+     色值按「白符号在色底上」对比足够挑选（黄色用深琥珀）。 */
+  --uno-card-red: #d32f2f;
+  --uno-card-yellow: #b8860b;
+  --uno-card-green: #2e7d32;
+  --uno-card-blue: #1565c0;
+  --uno-card-wild-bg: #10121f;
+  --uno-card-width-hand: 6.5rem;
+  --uno-card-width-discard: 8.5rem;
+  --uno-card-width-mini: 3rem;
 }
 
 body {
