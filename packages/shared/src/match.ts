@@ -88,6 +88,8 @@ export interface MatchView {
   legalActions: MatchAction[];
   /** 处在「等待出摸到的牌」阶段且轮到他时，是他刚摸到的那张牌；其它情况下这个字段不存在 */
   drawnCard?: Card;
+  /** 对局的结算数据；阶段为「已结束」时存在，内容和 finished 事件一致 */
+  result?: MatchOutcome;
 }
 
 /** 对局的内部状态；只通过本模块的公共函数访问 */
@@ -296,7 +298,8 @@ function topOf(pile: ReadonlyArray<Card>): Card {
 /**
  * 按玩家过滤的只读视图：hand 和 players 都是新建的数组，牌也是副本，
  * 调用方改视图不会影响对局状态；playerId 不在座位列表里时抛错。
- * drawnCard 只在「等待出摸到的牌」阶段且轮到收视图的玩家本人时存在。
+ * drawnCard 只在「等待出摸到的牌」阶段且轮到收视图的玩家本人时存在；
+ * result 只在「已结束」阶段存在。
  */
 export function getView(match: Match, playerId: string): MatchView {
   const state = match[stateKey];
@@ -327,6 +330,12 @@ export function getView(match: Match, playerId: string): MatchView {
     state.drawnCard !== null
   ) {
     view.drawnCard = { ...state.drawnCard };
+  }
+  if (state.phase === "finished" && state.result !== null) {
+    view.result = {
+      winnerId: state.result.winnerId,
+      rankings: state.result.rankings.map((ranking) => ({ ...ranking })),
+    };
   }
   return view;
 }
@@ -597,6 +606,10 @@ function landCard(
         hands,
         drawPile: [...state.drawPile],
         discardPile,
+        result: {
+          winnerId: playerId,
+          rankings: rankingsOf(state, hands),
+        },
       }),
       events: [
         ...events,

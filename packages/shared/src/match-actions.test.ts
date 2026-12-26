@@ -808,6 +808,31 @@ describe("获胜与结算", () => {
     expect(events.some((event) => event.type === "drew")).toBe(true);
   });
 
+  it("已结束的视图带 result：内容和 finished 事件一致，不含手牌内容", () => {
+    const { match, events } = driveUntil(
+      13,
+      2,
+      (view) => view.phase === "finished",
+    );
+    const finished = events.at(-1);
+    if (finished?.type !== "finished") {
+      throw new Error("最后一个事件不是对局结束");
+    }
+    const view = getView(match, "p1");
+    expect(view.result).toEqual({
+      winnerId: finished.winnerId,
+      rankings: finished.rankings,
+    });
+    // 结算数据只有获胜者和名次，没有任何牌的内容
+    expect(Object.keys(view.result ?? {}).sort()).toEqual([
+      "rankings",
+      "winnerId",
+    ]);
+    expect(JSON.stringify(view.result)).not.toContain('"id"');
+    // 未结束的对局没有 result 字段
+    expect("result" in getView(twoPlayerMatch(21), "p1")).toBe(false);
+  });
+
   it("已结束之后任何玩家的任何动作都被拒为 wrong_phase，合法动作为空", () => {
     const { match } = driveUntil(13, 2, (view) => view.phase === "finished");
     for (const playerId of ["p1", "p2"]) {
