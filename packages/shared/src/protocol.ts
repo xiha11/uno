@@ -140,6 +140,13 @@ export interface ChooseSwapTargetMessage {
   targetPlayerId: string;
 }
 
+/** 叠加：等待摸牌回应阶段，轮到的玩家出自己的 +2/+4 把累计张数转给下一位 */
+export interface StackMessage {
+  type: "stack";
+  /** 要叠上去的那张手牌（+2 或 +4） */
+  cardId: string;
+}
+
 export type ClientMessage =
   | HeartbeatMessage
   | CreateRoomMessage
@@ -159,7 +166,8 @@ export type ClientMessage =
   | ChallengeMessage
   | CallUnoMessage
   | CatchUnoMessage
-  | ChooseSwapTargetMessage;
+  | ChooseSwapTargetMessage
+  | StackMessage;
 
 // 服务器到客户端 ---------------------------------------------------------------
 
@@ -569,6 +577,14 @@ function chooseSwapTargetParser(
   return { type: "choose_swap_target", targetPlayerId };
 }
 
+function stackParser(value: Record<string, unknown>): StackMessage | undefined {
+  const { cardId } = value;
+  if (typeof cardId !== "string") {
+    return undefined;
+  }
+  return { type: "stack", cardId };
+}
+
 function kickedParser(): KickedMessage {
   return { type: "kicked" };
 }
@@ -593,6 +609,7 @@ const CLIENT_PARSERS = new Map<string, Parser<ClientMessage>>([
   ["call_uno", callUnoParser],
   ["catch_uno", catchUnoParser],
   ["choose_swap_target", chooseSwapTargetParser],
+  ["stack", stackParser],
 ]);
 
 const SERVER_PARSERS = new Map<string, Parser<ServerMessage>>([

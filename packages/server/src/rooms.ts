@@ -38,6 +38,18 @@ export const ROOM_IDLE_EXPIRE_MS = 2 * 60 * 60 * 1000;
 /** AI 和托管断线真人从轮到自己到提交动作的延迟 */
 export const AUTO_ACTION_DELAY_MS = 1500;
 
+/** AI 和托管断线真人报 UNO 的延迟：立刻提交 */
+export const AI_CALL_UNO_DELAY_MS = 0;
+
+/** AI 和托管断线真人抓 UNO 的时间点：响应窗口打开之后第 2000 毫秒 */
+export const AI_CATCH_UNO_AT_MS = 2_000;
+
+/** AI 和托管断线真人跳牌延迟的下界：窗口打开后 0.6 秒 */
+export const AI_JUMP_IN_MIN_DELAY_MS = 600;
+
+/** AI 和托管断线真人跳牌延迟的上界（不含）：窗口打开后 1.6 秒 */
+export const AI_JUMP_IN_MAX_DELAY_MS = 1_600;
+
 /**
  * 回合计时的期限时长：轮到在线真人时开始一个期限，覆盖他这个回合里的
  * 所有阶段（等待出牌、等待出摸到的牌、等待选择、等待摸牌回应）；
@@ -106,8 +118,11 @@ interface Room {
   match?: Match;
   /** 空闲过期定时器的取消函数；每次状态变化重排 */
   cancelIdleTimer: () => void;
-  /** 自动行动定时器的取消函数；同一时间至多一个，每次状态变化先取消再重排 */
-  cancelAutoActionTimer: () => void;
+  /**
+   * 自动行动定时器的取消函数列表；同一时间可以有多个（响应窗口里每个
+   * 需要自动行动的座位至多一个），每次状态变化先全部取消再重排。
+   */
+  autoActionTimerCancels: Array<() => void>;
   /** 回合期限定时器的取消函数；同一时间至多一个，先取消再重排 */
   cancelTurnDeadlineTimer: () => void;
   /** 响应窗口定时器的取消函数；同一时间至多一个，窗口开合时先取消再按需重排 */
@@ -122,6 +137,15 @@ interface Room {
     at: number;
     actedOnTimeout: boolean;
   };
+  /**
+   * 当前响应窗口的打开时刻与当时的出牌者：AI 抓 UNO 的「窗口第 2 秒」以它起算。
+   * 同一出牌者的窗口保持打开（例如报了 UNO 但跳牌房规开着）时不重置；
+   * 出牌者变了（有人跳入重开窗）或窗口关闭时更新/清掉。
+   */
+  windowOpened?: {
+    playerId: string;
+    at: number;
+  };
 }
 
 export interface RoomRegistry {
@@ -134,8 +158,16 @@ export interface RoomRegistry {
 export interface RoomRegistryOptions {
   random: RandomSource;
   clock: Clock;
-  /** 自动行动延迟；不传用 AUTO_ACTION_DELAY_MS */
+  /** 自动行动延迟（等待出牌等非窗口动作）；不传用 AUTO_ACTION_DELAY_MS */
   autoActionDelayMs?: number;
+  /** AI 报 UNO 的延迟；不传用 AI_CALL_UNO_DELAY_MS */
+  aiCallUnoDelayMs?: number;
+  /** AI 抓 UNO 的时间点（窗口打开后第几毫秒）；不传用 AI_CATCH_UNO_AT_MS */
+  aiCatchUnoAtMs?: number;
+  /** AI 跳牌延迟的下界；不传用 AI_JUMP_IN_MIN_DELAY_MS */
+  aiJumpInMinDelayMs?: number;
+  /** AI 跳牌延迟的上界（不含）；不传用 AI_JUMP_IN_MAX_DELAY_MS */
+  aiJumpInMaxDelayMs?: number;
   /** 回合计时的期限时长；不传用 TURN_TIMEOUT_MS */
   turnTimeoutMs?: number;
   /** UNO 窗口（有 UNO 要报）的时长；不传用 UNO_WINDOW_TIMEOUT_MS */
@@ -156,6 +188,12 @@ export interface RoomRegistryOptions {
 export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   const { random, clock } = options;
   const autoActionDelayMs = options.autoActionDelayMs ?? AUTO_ACTION_DELAY_MS;
+  const aiCallUnoDelayMs = options.aiCallUnoDelayMs ?? AI_CALL_UNO_DELAY_MS;
+  const aiCatchUnoAtMs = options.aiCatchUnoAtMs ?? AI_CATCH_UNO_AT_MS;
+  const aiJumpInMinDelayMs =
+    options.aiJumpInMinDelayMs ?? AI_JUMP_IN_MIN_DELAY_MS;
+  const aiJumpInMaxDelayMs =
+    options.aiJumpInMaxDelayMs ?? AI_JUMP_IN_MAX_DELAY_MS;
   const turnTimeoutMs = options.turnTimeoutMs ?? TURN_TIMEOUT_MS;
   const unoWindowTimeoutMs =
     options.unoWindowTimeoutMs ?? UNO_WINDOW_TIMEOUT_MS;
@@ -286,9 +324,17 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
   }
 
+  /** 取消这个房间里所有自动行动定时器（重排前、房间删除、成员变动时调用） */
+  function cancelAutoActionTimers(room: Room): void {
+    for (const cancel of room.autoActionTimerCancels) {
+      cancel();
+    }
+    room.autoActionTimerCancels = [];
+  }
+
   function deleteRoom(room: Room): void {
     room.cancelIdleTimer();
-    room.cancelAutoActionTimer();
+    cancelAutoActionTimers(room);
     room.cancelTurnDeadlineTimer();
     room.cancelWindowTimer();
     rooms.delete(room.code);
@@ -336,10 +382,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       unbind(room, member.session);
     }
     // 成员变动会改变座位的在线状态：作废旧的自动行动、回合期限与响应窗口定时器
-    room.cancelAutoActionTimer();
+    cancelAutoActionTimers(room);
     room.cancelTurnDeadlineTimer();
     room.cancelWindowTimer();
     room.turnDeadline = undefined;
+    room.windowOpened = undefined;
     if (!room.members.some((current) => !current.isAi)) {
       // 房间里没有真人了：房间删除，无人需要通知
       deleteRoom(room);
@@ -547,7 +594,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       houseRules: { stacking: false, sevenZero: false, jumpIn: false },
       nextAiNumber: 0,
       cancelIdleTimer: () => {},
-      cancelAutoActionTimer: () => {},
+      autoActionTimerCancels: [],
       cancelTurnDeadlineTimer: () => {},
       cancelWindowTimer: () => {},
     };
@@ -657,11 +704,15 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    * 时长按窗口是否是 UNO 窗口（responseWindow.unoPending，有 UNO 要报）取
    * 3 秒或 2 秒；窗口因报 UNO（跳牌房规关闭时）或抓 UNO 成功提前关闭后，
    * 下一次状态变化会在这里取消已无窗口的定时器。同一房间至多一个窗口定时器。
+   * 这里同时维护窗口的打开时刻（room.windowOpened）：同一出牌者的窗口保持
+   * 打开时不重置（报 UNO 后跳牌房规开着，抓 UNO 的第 2 秒仍按最初打开算），
+   * 出牌者变了（跳入重开窗）或窗口关闭时更新/清掉。
    */
   function scheduleWindowTimerIfNeeded(room: Room): void {
     room.cancelWindowTimer();
     const match = room.match;
     if (room.state !== "match" || match === undefined) {
+      room.windowOpened = undefined;
       return;
     }
     const view = firstMemberView(room);
@@ -671,7 +722,14 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       view.phase !== "response_window" ||
       window === undefined
     ) {
+      room.windowOpened = undefined;
       return;
+    }
+    if (
+      room.windowOpened === undefined ||
+      room.windowOpened.playerId !== window.playerId
+    ) {
+      room.windowOpened = { playerId: window.playerId, at: clock.now() };
     }
     const timeoutMs = window.unoPending
       ? unoWindowTimeoutMs
@@ -709,12 +767,14 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   }
 
   /**
-   * 每次对局状态变化（或成员在线状态变化）后看轮到谁：轮到 AI 或已断线的真人时，
-   * 先取消旧的定时器再排一个新的，到点走和真人完全相同的提交路径。
-   * 轮到在线真人、对局已结束或房间不在对局中时不排。
+   * 每次对局状态变化（或成员在线状态变化）后给需要自动行动的座位排定时器，
+   * 到点走和真人完全相同的提交路径。非窗口阶段轮到 AI 或断线真人时排一个；
+   * 响应窗口里出牌者和其余玩家都可能有动作（报 UNO、跳牌、抓 UNO），
+   * 给策略此刻有动作要做的每个 AI/断线真人各排一个。
+   * 在线真人、对局已结束或房间不在对局中时不排。
    */
   function scheduleAutoActionIfNeeded(room: Room): void {
-    room.cancelAutoActionTimer();
+    cancelAutoActionTimers(room);
     const match = room.match;
     if (room.state !== "match" || match === undefined) {
       return;
@@ -727,6 +787,21 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (view.phase === "finished") {
       return;
     }
+    if (view.phase === "response_window") {
+      for (const member of room.members) {
+        if (!member.isAi && member.session !== undefined) {
+          // 在线真人自己行动
+          continue;
+        }
+        const delayMs = windowAutoActionDelayMs(room, member, match);
+        if (delayMs === undefined) {
+          // 策略没有要做的动作（例如已报过 UNO 的出牌者）：不排
+          continue;
+        }
+        scheduleAutoAction(room, member, delayMs);
+      }
+      return;
+    }
     const current = room.members.find(
       (member) => member.playerId === view.currentPlayerId,
     );
@@ -736,15 +811,61 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (!current.isAi && current.session !== undefined) {
       return;
     }
-    room.cancelAutoActionTimer = clock.setTimeout(() => {
-      // 自动行动的任何异常都不允许冒出定时器：吞掉，对局留在当前状态，
-      // 等回合超时等其它兜底路径处理
-      try {
-        runAutoAction(room, current);
-      } catch {
-        // 异常已被拦截；这里没有日志设施，不额外处理
-      }
-    }, autoActionDelayMs);
+    scheduleAutoAction(room, current, autoActionDelayMs);
+  }
+
+  /** 给一个座位排一个自动行动定时器；异常不冒出定时器 */
+  function scheduleAutoAction(
+    room: Room,
+    member: RoomMember,
+    delayMs: number,
+  ): void {
+    room.autoActionTimerCancels.push(
+      clock.setTimeout(() => {
+        // 自动行动的任何异常都不允许冒出定时器：吞掉，对局留在当前状态，
+        // 等回合超时等其它兜底路径处理
+        try {
+          runAutoAction(room, member);
+        } catch {
+          // 异常已被拦截；这里没有日志设施，不额外处理
+        }
+      }, delayMs),
+    );
+  }
+
+  /**
+   * 响应窗口里一个自动行动座位的延迟，按策略此刻会给出的动作区分：
+   * 报 UNO 立刻（aiCallUnoDelayMs）；跳牌在 aiJumpInMinDelayMs 到
+   * aiJumpInMaxDelayMs 之间取一个注入随机源的值；抓 UNO 排到窗口打开后的
+   * 第 aiCatchUnoAtMs 毫秒（窗口已开了一阵时用 max(0, …) 补抓）。
+   * 策略没事可做（例如已报过 UNO 的出牌者、换牌窗口）返回 undefined。
+   * 窗口阶段的策略不消耗随机数，这里提前问一遍策略不影响后续的随机序列；
+   * 到点后 runAutoAction 还会重新问一遍，状态没变时答案一致。
+   */
+  function windowAutoActionDelayMs(
+    room: Room,
+    member: RoomMember,
+    match: Match,
+  ): number | undefined {
+    const view = getView(match, member.playerId);
+    const chosen = chooseAiAction(view, random);
+    if (chosen === null) {
+      return undefined;
+    }
+    if (chosen.type === "call_uno") {
+      return aiCallUnoDelayMs;
+    }
+    if (chosen.type === "play") {
+      return (
+        aiJumpInMinDelayMs +
+        random.nextInt(aiJumpInMaxDelayMs - aiJumpInMinDelayMs)
+      );
+    }
+    if (chosen.type === "catch_uno") {
+      const openedAt = room.windowOpened?.at ?? clock.now();
+      return Math.max(0, aiCatchUnoAtMs - (clock.now() - openedAt));
+    }
+    return autoActionDelayMs;
   }
 
   /**
@@ -948,6 +1069,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     room.cancelTurnDeadlineTimer();
     room.cancelWindowTimer();
     room.turnDeadline = undefined;
+    room.windowOpened = undefined;
     // 对局的事件队列随对局一起清掉，下一局从开局事件重新开始
     for (const member of room.members) {
       member.pendingEvents = [];
@@ -993,6 +1115,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     });
     room.state = "match";
     room.match = match;
+    // 新对局从零开始：上一局的窗口打开时刻不带走
+    room.windowOpened = undefined;
     // 开局事件（match_started 加首张效果）随开局那次广播下发
     appendEvents(room, getOpeningEvents(match));
     touchRoom(room);
@@ -1039,6 +1163,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         case "call_uno":
         case "catch_uno":
         case "choose_swap_target":
+        case "stack":
           handleMatchAction(session, message);
           return;
       }
