@@ -10,7 +10,8 @@ import styles from "./App.module.css";
 import { gameName } from "./config";
 
 // 应用壳：极简 hash 路由（任务书已定，不引入路由库）。
-// 建房或加入成功（房间快照到达）后进入房间页；被移出后回首页；离开页面时清掉错误提示。
+// 建房或加入成功（房间快照到达）后进入房间页；被移出、房间过期或断线重连后房间状态
+// 被清除时回首页；离开页面时清掉错误提示。
 
 function useHashRoute(): Route {
   const [route, setRoute] = useState<Route>(() =>
@@ -30,8 +31,12 @@ export default function App() {
   const route = useHashRoute();
   const room = useRoomStore((state) => state.room);
   const kicked = useRoomStore((state) => state.kicked);
+  const roomExpired = useRoomStore((state) => state.roomExpired);
+  const roomLost = useRoomStore((state) => state.roomLost);
   const clearError = useRoomStore((state) => state.clearError);
   const setKicked = useRoomStore((state) => state.setKicked);
+  const setRoomExpired = useRoomStore((state) => state.setRoomExpired);
+  const setRoomLost = useRoomStore((state) => state.setRoomLost);
 
   useEffect(() => {
     unoClient.start();
@@ -43,20 +48,22 @@ export default function App() {
     }
   }, [room, route.page]);
 
-  // 被房主移出：房间状态已被核心清掉，这里回首页显示提示
+  // 被房主移出、房间过期或断线重连后房间状态被清掉：房间状态已由核心清掉，这里回首页显示提示
   useEffect(() => {
-    if (kicked && route.page !== "home") {
+    if ((kicked || roomExpired || roomLost) && route.page !== "home") {
       navigateToHash(HOME_HASH);
     }
-  }, [kicked, route.page]);
+  }, [kicked, roomExpired, roomLost, route.page]);
 
   useEffect(() => {
     clearError();
-    // 提示只在首页停留；由被踢导航触发的那次路由变化落在首页，不清掉提示
+    // 提示只在首页停留；由上述导航触发的那次路由变化落在首页，不清掉提示
     if (route.page !== "home") {
       setKicked(false);
+      setRoomExpired(false);
+      setRoomLost(false);
     }
-  }, [route, clearError, setKicked]);
+  }, [route, clearError, setKicked, setRoomExpired, setRoomLost]);
 
   return (
     <main className={styles.app}>
