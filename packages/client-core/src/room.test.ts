@@ -125,6 +125,12 @@ describe("对局动作", () => {
     ]);
   });
 
+  it("质疑发出 challenge", () => {
+    const { transport, rooms } = setup();
+    rooms.challenge();
+    expect(transport.sent).toEqual(['{"type":"challenge"}']);
+  });
+
   it("选颜色发出 choose_color，接受摸牌发出 accept_draw", () => {
     const { transport, rooms } = setup();
     rooms.chooseColor("green");
