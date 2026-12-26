@@ -936,6 +936,91 @@ describe("断线", () => {
   });
 });
 
+describe("对局中断线", () => {
+  it("对局中真人断线：座位保留、connected 变 false，其余真人收到新快照", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+    host.send({ type: "add_ai" });
+    host.receive();
+    host.send({ type: "start_match" });
+    const before = snapshotOf(host.receive());
+    expect(before.state).toBe("match");
+    expect(before.seats.map((seat) => seat.connected)).toEqual([
+      true,
+      true,
+      true,
+    ]);
+
+    guest.close();
+    const after = snapshotOf(host.receive());
+    expect(after.state).toBe("match");
+    expect(after.seats).toHaveLength(3);
+    expect(after.seats.map((seat) => seat.connected)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    // 座位和对局视图的座位都还在：人数没有变
+    expect(after.seats.map(nicknameOf)).toEqual(before.seats.map(nicknameOf));
+    expect(after.match?.players).toHaveLength(3);
+    expect(after.match?.players.map((player) => player.handCount)).toEqual(
+      before.match?.players.map((player) => player.handCount),
+    );
+    server.close();
+  });
+
+  it("对局中所有真人都断线：房间保留，凭码加入收到 room_in_match 而不是 room_not_found", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    host.send({ type: "add_ai" });
+    host.receive();
+    host.send({ type: "add_ai" });
+    host.receive();
+    host.send({ type: "start_match" });
+    host.receive();
+
+    host.close();
+    const joiner = server.connect();
+    joiner.send({ type: "join_room", roomCode, nickname: "小明" });
+    expect(joiner.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_in_match",
+        message: "该房间正在对局，暂时无法加入",
+      },
+    ]);
+    server.close();
+  });
+
+  it("大厅里断线仍然等同离开，AI 座位不受影响", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    host.send({ type: "add_ai" });
+    host.receive();
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+
+    guest.close();
+    const room = snapshotOf(host.receive());
+    expect(room.state).toBe("lobby");
+    expect(room.seats.map(nicknameOf)).toEqual(["房主", "AI1"]);
+    expect(room.seats.map((seat) => seat.connected)).toEqual([true, true]);
+    server.close();
+  });
+});
+
 describe("房间删除与空闲过期", () => {
   const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
   // 心跳超时会先于空闲过期把连接关掉；这里放大它，让过期只由房间空闲驱动

@@ -244,6 +244,18 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     removeMember(room, member);
   }
 
+  /** 对局中断线：座位保留、解除绑定，其余真人收到新快照；房间不因此删除 */
+  function handleDisconnectDuringMatch(session: Session, room: Room): void {
+    const member = room.members.find((current) => current.session === session);
+    if (member === undefined) {
+      return;
+    }
+    member.session = undefined;
+    sessionRooms.delete(session);
+    touchRoom(room);
+    broadcastSnapshot(room);
+  }
+
   function handleRemoveSeat(
     message: RemoveSeatMessage,
     session: Session,
@@ -476,6 +488,12 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       }
     },
     handleClose(session) {
+      const room = sessionRooms.get(session);
+      if (room !== undefined && room.state === "match") {
+        // 对局中断线：座位保留到对局结束，重连挤位由后续任务接手
+        handleDisconnectDuringMatch(session, room);
+        return;
+      }
       handleLeaveRoom(session);
     },
   };
