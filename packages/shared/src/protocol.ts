@@ -2,6 +2,7 @@
 // 信封用 type 字段判别；新增消息类型只需给对应方向的联合加一个成员，
 // 再在下方校验表里加一条对应的校验函数。
 
+import { COLORS, type Color } from "./cards.js";
 import type { MatchEvent, MatchView } from "./match.js";
 
 /** 服务器发给客户端的错误代码，保持稳定，客户端据此分支 */
@@ -98,6 +99,17 @@ export interface KeepDrawnMessage {
   type: "keep_drawn";
 }
 
+/** 选颜色：回应「等待选择」；color 不是四种颜色之一时结构不合法 */
+export interface ChooseColorMessage {
+  type: "choose_color";
+  color: Color;
+}
+
+/** 接受摸牌：回应「等待摸牌回应」 */
+export interface AcceptDrawMessage {
+  type: "accept_draw";
+}
+
 export type ClientMessage =
   | HeartbeatMessage
   | CreateRoomMessage
@@ -110,7 +122,9 @@ export type ClientMessage =
   | PlayMessage
   | DrawMessage
   | PlayDrawnMessage
-  | KeepDrawnMessage;
+  | KeepDrawnMessage
+  | ChooseColorMessage
+  | AcceptDrawMessage;
 
 // 服务器到客户端 ---------------------------------------------------------------
 
@@ -436,6 +450,21 @@ function keepDrawnParser(): KeepDrawnMessage {
   return { type: "keep_drawn" };
 }
 
+function chooseColorParser(
+  value: Record<string, unknown>,
+): ChooseColorMessage | undefined {
+  const { color } = value;
+  // 颜色必须在四种颜色里：规则引擎对未知颜色会抛错，在协议层挡住
+  if (typeof color !== "string" || !COLORS.includes(color as Color)) {
+    return undefined;
+  }
+  return { type: "choose_color", color: color as Color };
+}
+
+function acceptDrawParser(): AcceptDrawMessage {
+  return { type: "accept_draw" };
+}
+
 function kickedParser(): KickedMessage {
   return { type: "kicked" };
 }
@@ -453,6 +482,8 @@ const CLIENT_PARSERS = new Map<string, Parser<ClientMessage>>([
   ["draw", drawParser],
   ["play_drawn", playDrawnParser],
   ["keep_drawn", keepDrawnParser],
+  ["choose_color", chooseColorParser],
+  ["accept_draw", acceptDrawParser],
 ]);
 
 const SERVER_PARSERS = new Map<string, Parser<ServerMessage>>([
