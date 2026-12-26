@@ -412,6 +412,108 @@ describe("离开", () => {
   });
 });
 
+describe("已在房间里的连接", () => {
+  const ALREADY_IN_ROOM = {
+    type: "error",
+    code: "already_in_room",
+    message: "你已经在房间里了，请先离开当前房间",
+  } as const;
+
+  it("同一连接连发两次 join_room：第二次收到 already_in_room，房间里不多出座位", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    expect(guest.receive()).toEqual([ALREADY_IN_ROOM]);
+    // 座位没有变化：房主加 AI 触发一次快照，座位只有原来的两位
+    host.send({ type: "add_ai" });
+    expect(snapshotOf(host.receive()).seats.map(nicknameOf)).toEqual([
+      "房主",
+      "小明",
+      "AI1",
+    ]);
+    server.close();
+  });
+
+  it("在房间里发 create_room 被拒，原房间不受影响", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+
+    host.send({ type: "create_room", nickname: "房主" });
+    expect(host.receive()).toEqual([ALREADY_IN_ROOM]);
+    // 原房间还在：凭原房间码加入成功，座位里没有多出来的建房者
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    const room = snapshotOf(guest.receive());
+    expect(room.roomCode).toBe(roomCode);
+    expect(room.seats.map(nicknameOf)).toEqual(["房主", "小明"]);
+    server.close();
+  });
+
+  it("加入第二个房间被拒后，原房间事件照常、第二个房间的事件不会发来", () => {
+    const server = createServer(7);
+    const hostA = server.connect();
+    hostA.send({ type: "create_room", nickname: "甲房主" });
+    const codeA = snapshotOf(hostA.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode: codeA, nickname: "小明" });
+    guest.receive();
+    hostA.receive();
+    const hostB = server.connect();
+    hostB.send({ type: "create_room", nickname: "乙房主" });
+    const codeB = snapshotOf(hostB.receive()).roomCode;
+
+    guest.send({ type: "join_room", roomCode: codeB, nickname: "小明" });
+    expect(guest.receive()).toEqual([ALREADY_IN_ROOM]);
+    expect(hostB.receive()).toEqual([]);
+
+    // 乙房间的事件与小明无关，甲房间的事件照常送达
+    hostB.send({ type: "add_ai" });
+    expect(guest.receive()).toEqual([]);
+    hostA.send({ type: "add_ai" });
+    const room = snapshotOf(guest.receive());
+    expect(room.roomCode).toBe(codeA);
+    expect(room.seats.map(nicknameOf)).toEqual(["甲房主", "小明", "AI1"]);
+    server.close();
+  });
+
+  it("离开当前房间之后可以再加入其他房间或重新建房", () => {
+    const server = createServer(7);
+    const hostA = server.connect();
+    hostA.send({ type: "create_room", nickname: "甲房主" });
+    const codeA = snapshotOf(hostA.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode: codeA, nickname: "小明" });
+    guest.receive();
+    hostA.receive();
+
+    guest.send({ type: "leave_room" });
+    hostA.receive();
+    const hostB = server.connect();
+    hostB.send({ type: "create_room", nickname: "乙房主" });
+    const codeB = snapshotOf(hostB.receive()).roomCode;
+    guest.send({ type: "join_room", roomCode: codeB, nickname: "小明" });
+    expect(snapshotOf(guest.receive()).roomCode).toBe(codeB);
+
+    guest.send({ type: "leave_room" });
+    guest.send({ type: "create_room", nickname: "小明" });
+    const ownRoom = snapshotOf(guest.receive());
+    expect(ownRoom.roomCode).not.toBe(codeA);
+    expect(ownRoom.roomCode).not.toBe(codeB);
+    expect(ownRoom.hostPlayerId).toBe(ownRoom.you.playerId);
+    server.close();
+  });
+});
+
 describe("移除座位", () => {
   it("房主移除真人：被移出者收到 kicked 后可再次加入，其余人收到少一人的快照", () => {
     const server = createServer(7);
@@ -1110,6 +1212,32 @@ describe("房间删除与空闲过期", () => {
     server.close();
   });
 
+  it("已经离开的连接不会收到旧房间的 room_expired，房间照常对留守者过期", () => {
+    const { clock, server } = createServerWithClock();
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+
+    guest.send({ type: "leave_room" });
+    host.receive();
+
+    clock.advance(TWO_HOURS_MS);
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_expired",
+        message: "房间因长时间空闲已关闭",
+      },
+    ]);
+    // 小明已经离开：旧房间的过期提示不会发给他
+    expect(guest.receive()).toEqual([]);
+    server.close();
+  });
+
   it("空闲计时从最近一次变化重新起算：期间有人加入则从加入时刻重新计时", () => {
     const { clock, server } = createServerWithClock();
     const host = server.connect();
@@ -1172,7 +1300,7 @@ describe("房间删除与空闲过期", () => {
     clients.push(guest);
     logs.push([]);
     credentials.push([]);
-    let guestPlayerId = "";
+    let guestPlayerId: string;
     const joinAsGuest = (): string => {
       guest.send({ type: "join_room", roomCode, nickname: "小明" });
       const messages = guest.receive();
@@ -1195,6 +1323,8 @@ describe("房间删除与空闲过期", () => {
     const rejoinedMessages = guest.receive();
     const rejoinedCredential = credentialOf(rejoinedMessages);
     expect(rejoinedCredential).not.toBe(firstCredential);
+    // 重加入是新的座位：记下新 playerId，下面踢人要踢当前座位
+    guestPlayerId = snapshotOf(rejoinedMessages).you.playerId;
     credentials[1].push(rejoinedCredential);
     for (const message of rejoinedMessages) {
       logs[1].push(JSON.stringify(message));
@@ -1202,7 +1332,7 @@ describe("房间删除与空闲过期", () => {
     record();
 
     // 被踢后再加入：又是一份新凭据
-    host.send({ type: "remove_seat", playerId: guestPlayerId ?? "" });
+    host.send({ type: "remove_seat", playerId: guestPlayerId });
     record();
     joinAsGuest();
 
@@ -1220,6 +1350,58 @@ describe("房间删除与空闲过期", () => {
         }
       }
     }
+    server.close();
+  });
+});
+
+describe("心跳超时与空闲过期同批", () => {
+  it("一人停止心跳，一次推进 60 秒只发生心跳超时移出，另一人不收到 room_expired", () => {
+    // 心跳超时注入为 90 秒：保活者即使在一次 60 秒的推进里发不出消息也不会超时
+    const clock = createFakeClock();
+    const server = createTestServer({
+      clock,
+      random: createFakeRandomSource(7),
+      heartbeatTimeoutMs: 90_000,
+    });
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+    // 房间空闲定时器自加入（0ms）起算，7_200_000ms 时到期
+
+    // 两人靠心跳保活到 7_052_000，此后小明停止心跳。
+    // 步长 86_000 小于心跳超时 90_000：循环内的推进不会触发任何心跳定时器。
+    while (clock.now() < 7_052_000) {
+      clock.advance(86_000);
+      guest.send({ type: "heartbeat" });
+      guest.receive();
+      host.send({ type: "heartbeat" });
+      host.receive();
+    }
+    // 走到 7_140_000：小明最后一次心跳排下的定时器（7_142_000）尚未到期
+    clock.advance(88_000);
+    // 房主再心跳一轮，把自己的心跳定时器推到 7_230_000（空闲到期点之后）
+    host.send({ type: "heartbeat" });
+    host.receive();
+
+    // 一次推进 60 秒到 7_200_000：小明心跳超时被移出（他的定时器在 7_142_000），
+    // 移出会重排房间空闲定时器；空闲过期不得在同一个推进批次里误触发
+    clock.advance(60_000);
+    expect(guest.isOpen).toBe(false);
+    expect(guest.closedByServer).toBe(true);
+    expect(guest.receive()).toEqual([]);
+    expect(host.isOpen).toBe(true);
+    const hostMessages = host.receive();
+    expect(hostMessages).toHaveLength(1);
+    expect(snapshotOf(hostMessages).seats.map(nicknameOf)).toEqual(["房主"]);
+
+    // 房间还在：陌生人凭码可以加入
+    const stranger = server.connect();
+    stranger.send({ type: "join_room", roomCode, nickname: "路人" });
+    expect(snapshotOf(stranger.receive()).roomCode).toBe(roomCode);
     server.close();
   });
 });

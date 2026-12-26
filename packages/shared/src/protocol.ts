@@ -24,6 +24,8 @@ export const ERROR_CODES = {
   NOT_ENOUGH_PLAYERS: "not_enough_players",
   /** 房间正在对局，暂时无法加入 */
   ROOM_IN_MATCH: "room_in_match",
+  /** 已经在房间里，请先离开当前房间 */
+  ALREADY_IN_ROOM: "already_in_room",
 } as const;
 
 export type ErrorMessageCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
@@ -328,6 +330,8 @@ function roomSnapshotParser(
 }
 
 // 每个方向一张表：type 字面量 → 校验并构造消息。加类型即加条目。
+// 表用 Map 而不是普通对象：查表不走原型链，type 是 __proto__、constructor、
+// toString 这类原型成员名时查不到，按未知消息拒绝，不会把原型上的函数当解析器调用。
 function leaveRoomParser(): LeaveRoomMessage {
   return { type: "leave_room" };
 }
@@ -354,27 +358,27 @@ function kickedParser(): KickedMessage {
   return { type: "kicked" };
 }
 
-const CLIENT_PARSERS: Record<string, Parser<ClientMessage>> = {
-  heartbeat: heartbeatParser,
-  create_room: createRoomParser,
-  join_room: joinRoomParser,
-  leave_room: leaveRoomParser,
-  remove_seat: removeSeatParser,
-  add_ai: addAiParser,
-  start_match: startMatchParser,
-};
+const CLIENT_PARSERS = new Map<string, Parser<ClientMessage>>([
+  ["heartbeat", heartbeatParser],
+  ["create_room", createRoomParser],
+  ["join_room", joinRoomParser],
+  ["leave_room", leaveRoomParser],
+  ["remove_seat", removeSeatParser],
+  ["add_ai", addAiParser],
+  ["start_match", startMatchParser],
+]);
 
-const SERVER_PARSERS: Record<string, Parser<ServerMessage>> = {
-  heartbeat_ack: heartbeatAckParser,
-  error: errorParser,
-  room_joined: roomJoinedParser,
-  room_snapshot: roomSnapshotParser,
-  kicked: kickedParser,
-};
+const SERVER_PARSERS = new Map<string, Parser<ServerMessage>>([
+  ["heartbeat_ack", heartbeatAckParser],
+  ["error", errorParser],
+  ["room_joined", roomJoinedParser],
+  ["room_snapshot", roomSnapshotParser],
+  ["kicked", kickedParser],
+]);
 
 function decode<T>(
   text: string,
-  parsers: Record<string, Parser<T>>,
+  parsers: Map<string, Parser<T>>,
 ): DecodeResult<T> {
   let value: unknown;
   try {
@@ -385,7 +389,7 @@ function decode<T>(
   if (!isRecord(value) || typeof value.type !== "string") {
     return { ok: false };
   }
-  const parser = parsers[value.type];
+  const parser = parsers.get(value.type);
   if (parser === undefined) {
     return { ok: false };
   }

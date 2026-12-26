@@ -55,6 +55,10 @@ export function createFakeClock(startAt = 0): FakeClock {
           break;
         }
         for (const timer of due) {
+          // 到期快照里同批靠后的定时器，可能已被前面回调取消：触发前确认仍在
+          if (!timers.has(timer.id)) {
+            continue;
+          }
           timers.delete(timer.id);
           now = Math.max(now, timer.at);
           timer.fn();

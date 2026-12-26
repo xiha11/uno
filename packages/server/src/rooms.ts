@@ -40,6 +40,7 @@ const ROOM_EXPIRED_TEXT = "房间因长时间空闲已关闭";
 const NOT_IN_LOBBY_TEXT = "只有在大厅里才能这样做";
 const NOT_ENOUGH_PLAYERS_TEXT = "至少需要 2 名玩家才能开始";
 const ROOM_IN_MATCH_TEXT = "该房间正在对局，暂时无法加入";
+const ALREADY_IN_ROOM_TEXT = "你已经在房间里了，请先离开当前房间";
 /** 对局的随机种子取值空间：uint32，与规则引擎的种子归一化一致 */
 const MATCH_SEAT_SEED_EXCLUSIVE = 2 ** 32;
 
@@ -172,12 +173,19 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   /** 连接与房间的反查：一条连接同一时间至多在一个房间里 */
   const sessionRooms = new Map<Session, Room>();
 
+  /** 解绑只在「这条连接当前绑定的就是本房间」时做，绝不解掉别的房间的绑定 */
+  function unbind(room: Room, session: Session): void {
+    if (sessionRooms.get(session) === room) {
+      sessionRooms.delete(session);
+    }
+  }
+
   function deleteRoom(room: Room): void {
     room.cancelIdleTimer();
     rooms.delete(room.code);
     for (const member of room.members) {
       if (member.session !== undefined) {
-        sessionRooms.delete(member.session);
+        unbind(room, member.session);
       }
     }
   }
@@ -216,7 +224,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     const wasHost = room.hostPlayerId === member.playerId;
     room.members.splice(index, 1);
     if (member.session !== undefined) {
-      sessionRooms.delete(member.session);
+      unbind(room, member.session);
     }
     if (!room.members.some((current) => !current.isAi)) {
       // 房间里没有真人了：房间删除，无人需要通知
@@ -253,7 +261,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       return;
     }
     member.session = undefined;
-    sessionRooms.delete(session);
+    unbind(room, session);
     touchRoom(room);
     broadcastSnapshot(room);
   }
@@ -358,6 +366,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     message: CreateRoomMessage,
     session: Session,
   ): void {
+    // 一条连接同一时间至多在一个房间：已绑定就拒绝，绝不覆盖旧绑定
+    if (sessionRooms.get(session) !== undefined) {
+      sendError(session, ERROR_CODES.ALREADY_IN_ROOM, ALREADY_IN_ROOM_TEXT);
+      return;
+    }
     const resolved = resolveNickname(message.nickname);
     if (!resolved.ok) {
       sendError(session, ERROR_CODES.INVALID_MESSAGE, INVALID_MESSAGE_TEXT);
@@ -387,6 +400,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   }
 
   function handleJoinRoom(message: JoinRoomMessage, session: Session): void {
+    // 一条连接同一时间至多在一个房间：已绑定就拒绝，绝不覆盖旧绑定
+    if (sessionRooms.get(session) !== undefined) {
+      sendError(session, ERROR_CODES.ALREADY_IN_ROOM, ALREADY_IN_ROOM_TEXT);
+      return;
+    }
     const resolved = resolveNickname(message.nickname);
     if (!resolved.ok) {
       sendError(session, ERROR_CODES.INVALID_MESSAGE, INVALID_MESSAGE_TEXT);
