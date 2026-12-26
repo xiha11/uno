@@ -34,6 +34,18 @@
   background-color: var(--uno-color-panel);
   border: 1px dashed rgb(255 255 255 / 35%);
   border-radius: 0.375rem;
+  /* 对局开始（牌桌随快照挂载）时所有座位牌同时淡入；只播一次，无延迟 */
+  animation: seat-in 0.35s ease-out backwards;
+}
+
+@keyframes seat-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
 }
 
 /* 轮到的玩家：实线亮色描边 + 标记，不用加宽边框以免位移 */
@@ -159,20 +171,30 @@
   background-color: var(--uno-card-blue);
 }
 
-/* 方向箭头：方向反转后的 1.5 秒里加 emphasized 类做短暂强调，
-   变化过程走 CSS 过渡（颜色渐变 + 放大回落），不引入动画库；正式动画是之后的任务 */
+/* 方向箭头：direction_reversed 事件时加 flip 类翻转一次（组件用 key 重挂载重播）；
+   绕竖轴翻过去（180°）再翻回来，结束停在原位，与静止状态一致，无需清除动画类 */
 .directionArrow {
   width: 3.5rem;
   aspect-ratio: 1;
   color: var(--uno-color-text);
-  transition:
-    color 0.3s ease,
-    transform 0.3s ease;
 }
 
-.directionArrowEmphasized {
-  color: var(--uno-color-error);
-  transform: scale(1.2);
+.directionArrowFlip {
+  animation: direction-flip 0.7s ease-in-out;
+}
+
+@keyframes direction-flip {
+  0% {
+    transform: rotateY(0deg);
+  }
+
+  50% {
+    transform: rotateY(180deg);
+  }
+
+  100% {
+    transform: rotateY(360deg);
+  }
 }
 
 /* 被迫摸牌的中央提示（+2/+4 结算中），与座位徽章同色 */
@@ -297,4 +319,190 @@
   background: none;
   border: none;
   cursor: pointer;
+}
+
+/* ===== 动画（issue #19）。只用 CSS 的 animation/keyframes，由组件在事件到达时
+   挂类或换 key 触发；prefers-reduced-motion: reduce 时全部关闭（见文件末尾）。
+   动画不阻塞点击：动画期间手牌和按钮照常可点，做动画的元素不挡可点区域。 */
+
+/* 发牌：对局开始（match_started）时我的手牌从摸牌堆（桌中央）方向依次飞入。
+   handRowDealing 类由组件播完（1.2 秒）后摘掉，之后摸进手牌的牌不重播；
+   backwards 让延迟期间牌保持不可见。开局挂载时行内没有退出占位，nth-child 对位安全。 */
+.handRowDealing > * {
+  animation: deal-in 0.45s ease-out backwards;
+}
+
+/* 每张错开 70ms；开局手牌最多 9 张（首张是 +2 时起始玩家 9 张），第 10 张起统一再晚一张。
+   总时长 8 × 70ms + 450ms ≈ 1.0s < 1.5s（issue #19 上限） */
+.handRowDealing > :nth-child(1) {
+  animation-delay: 0s;
+}
+
+.handRowDealing > :nth-child(2) {
+  animation-delay: 70ms;
+}
+
+.handRowDealing > :nth-child(3) {
+  animation-delay: 140ms;
+}
+
+.handRowDealing > :nth-child(4) {
+  animation-delay: 210ms;
+}
+
+.handRowDealing > :nth-child(5) {
+  animation-delay: 280ms;
+}
+
+.handRowDealing > :nth-child(6) {
+  animation-delay: 350ms;
+}
+
+.handRowDealing > :nth-child(7) {
+  animation-delay: 420ms;
+}
+
+.handRowDealing > :nth-child(8) {
+  animation-delay: 490ms;
+}
+
+.handRowDealing > :nth-child(9) {
+  animation-delay: 560ms;
+}
+
+.handRowDealing > :nth-child(n + 10) {
+  animation-delay: 630ms;
+}
+
+@keyframes deal-in {
+  from {
+    opacity: 0;
+    transform: translateY(-9rem) scale(0.9);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 出牌到位：弃牌堆顶的新牌从出牌者的方位滑入落定（0.4s < 0.6s 上限）。
+   playedCard 是常驻包装层，方向类由组件按 playedEpoch 挂上并换 key 重播 */
+.playedCard {
+  pointer-events: none;
+}
+
+.playedCardFrom_left {
+  animation: played-in-left 0.4s ease-out backwards;
+}
+
+.playedCardFrom_right {
+  animation: played-in-right 0.4s ease-out backwards;
+}
+
+.playedCardFrom_top {
+  animation: played-in-top 0.4s ease-out backwards;
+}
+
+.playedCardFrom_bottom {
+  animation: played-in-bottom 0.4s ease-out backwards;
+}
+
+@keyframes played-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-4rem) scale(0.85);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes played-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(4rem) scale(0.85);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes played-in-top {
+  from {
+    opacity: 0;
+    transform: translateY(-4rem) scale(0.85);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes played-in-bottom {
+  from {
+    opacity: 0;
+    transform: translateY(4rem) scale(0.85);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 我出的那张牌在手牌区的退出占位：牌淡出并向桌心方向收走，占位宽度同步收缩
+   （负 margin 抵消两侧的 gap），收拢平滑、移除占位时其余牌不跳动 */
+.leavingCard {
+  pointer-events: none;
+  overflow: hidden;
+  animation: leaving-slot 0.35s ease-in forwards;
+}
+
+.leavingCard > * {
+  animation: leaving-face 0.35s ease-in forwards;
+}
+
+@keyframes leaving-slot {
+  from {
+    width: var(--uno-card-width-hand);
+    margin: 0;
+  }
+
+  to {
+    width: 0;
+    margin: 0 calc(-1 * var(--uno-space-sm));
+  }
+}
+
+@keyframes leaving-face {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(-1.5rem) scale(0.85);
+  }
+}
+
+/* 减少动态效果：关闭牌桌全部动画，元素直接以最终状态出现 */
+@media (prefers-reduced-motion: reduce) {
+  .seat,
+  .directionArrowFlip,
+  .handRowDealing > *,
+  .playedCardFrom_left,
+  .playedCardFrom_right,
+  .playedCardFrom_top,
+  .playedCardFrom_bottom,
+  .leavingCard,
+  .leavingCard > * {
+    animation: none;
+  }
 }

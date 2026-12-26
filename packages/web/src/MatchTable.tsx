@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from "react";
-import type { Color, MatchEvent, MatchView } from "@uno/client-core";
+import { Fragment, useEffect, useRef, useState } from "react";
+import type { Card, Color, MatchEvent, MatchView } from "@uno/client-core";
 import CardFace, { ColorShape } from "./CardFace";
 import { computeSeatPositions } from "./tableSeats";
 import RecentActions from "./RecentActions";
 import type { NicknameEntry } from "./describeEvent";
+import { dealInDirection, incomingEvents } from "./matchAnimations";
+import type { DealInDirection } from "./matchAnimations";
 import {
   acceptDrawControl,
   handCardStates,
@@ -15,13 +17,15 @@ import { roomClient } from "./unoClient";
 import appStyles from "./App.module.css";
 import styles from "./MatchTable.module.css";
 
-// 牌桌组件（issue #6 展示 + issue #7/#10 操作）：一份对局视图 + 我的操作。
+// 牌桌组件（issue #6 展示 + issue #7/#10 操作 + issue #19 动画）：一份对局视图 + 我的操作。
 // 结构：顶部最近动作提示（可选）、选色弹层（轮到我选颜色时出现，出现期间手牌
 // 不可点）、围桌的座位（其他玩家 + 标「我」的桌边位置）、中央信息区、
 // 我的操作区（摸一张 / 打出摸到的牌 + 保留 / 摸 N 张，按阶段出现）、底部我的手牌。
 // 能出的牌高亮、不能出的变暗；点手牌出牌；本地提示（还没轮到你、这张牌不能出）
 // 短暂显示，服务器拒绝（illegal_action）走房间页的错误区块。
-// 未连接时所有对局操作不可用；回合计时、动画留给之后的任务；质疑按钮随质疑任务接入。
+// 动画只用 CSS：对局开始手牌飞入（match_started）、弃牌堆顶新牌滑入（played）、
+// 方向箭头翻转（direction_reversed），都由快照附带的事件触发；动画期间操作照常可用。
+// 未连接时所有对局操作不可用；回合计时留给之后的任务；质疑按钮随质疑任务接入。
 
 interface MatchTableProps {
   /** 我的对局视图，即房间快照里的 room.match */
@@ -44,6 +48,12 @@ const COLOR_NAMES: Record<Color, string> = {
 
 // 选色弹层的四个颜色按钮，按引擎列出 choose_color 的固定顺序（红黄绿蓝）
 const CHOICE_COLORS: ReadonlyArray<Color> = ["red", "yellow", "green", "blue"];
+
+// 发牌动画的总时长（每张错开 70ms + 单张 0.45s，见样式），播完后由定时器摘掉动画类，
+// 之后摸进手牌的牌不再播飞入动画；上限 1.5 秒（issue #19）
+const DEAL_ANIMATION_MS = 1200;
+// 我出的那张牌在手牌区保留退出占位的时长（动画 0.35s，稍长留出余量）
+const LEAVING_CARD_MS = 400;
 
 // 当前颜色的形状标记：与卡面一致的四色形状（红=三角、黄=圆、绿=方、蓝=五角星），
 // 灰度下只凭形状可辨。这是界面标记，不是牌面，形状路径独立放在这里。
@@ -88,20 +98,21 @@ function CurrentColorShape({ color }: { color: Color }) {
 
 // 出牌方向箭头：forward 的弧沿屏幕绕行方向画（sweep=1），backward 相反（sweep=0），
 // 两条弧绕行方向相反、箭头落点分别在左、右侧，配合文字可辨。
-// emphasized：方向刚反转时的短暂强调（只用 CSS 过渡，正式动画是之后的任务）。
+// flip：方向刚反转时绕竖轴翻转一次（direction_reversed 事件触发；调用处以
+// key 控制重播，动画只播一次、结束停在原位，见样式 directionArrowFlip）。
 function DirectionArrow({
   forward,
-  emphasized,
+  flip,
 }: {
   forward: boolean;
-  emphasized?: boolean;
+  flip?: boolean;
 }) {
   return (
     <svg
       viewBox="0 0 100 100"
       className={
-        emphasized
-          ? `${styles.directionArrow} ${styles.directionArrowEmphasized}`
+        flip
+          ? `${styles.directionArrow} ${styles.directionArrowFlip}`
           : styles.directionArrow
       }
       aria-hidden="true"
@@ -150,9 +161,36 @@ export default function MatchTable({
   const drawControl = acceptDrawControl(match, meId);
   // 本地操作提示：点不能出的牌、没轮到等，短暂显示后自动消失
   const [hint, setHint] = useState<string | undefined>(undefined);
-  // 方向反转的短暂强调：direction 变化时亮起 1.5 秒后回落（CSS 过渡，见样式注释）
-  const [directionEmphasized, setDirectionEmphasized] = useState(false);
-  const previousDirection = useRef(match.direction);
+  // ===== 动画（issue #19）：都由快照附带的对局事件触发，本身只用 CSS（样式见
+  // MatchTable.module.css）；初始值按挂载时事件列表里已有的动画事件取，避免
+  // 开局挂载后先渲染一帧没有动画的手牌再重播。
+  // 发牌：对局开始（match_started）时我的手牌从摸牌堆方向依次飞入；播完由
+  // 定时器摘掉动画类，之后摸进手牌的牌不再重播
+  const [dealing, setDealing] = useState(
+    () => events?.some((event) => event.type === "match_started") ?? false,
+  );
+  // 出牌：弃牌堆顶新牌从出牌者的方向滑入落定，played 每来一次换一次 key 重挂载重播；
+  // playedFrom 记录最近一次出牌者坐的方位
+  const [playedEpoch, setPlayedEpoch] = useState(0);
+  const [playedFrom, setPlayedFrom] = useState<DealInDirection>("bottom");
+  // 方向反转：direction_reversed 事件让箭头翻转一次，同样换 key 重播；
+  // 开局首张是反转牌时挂载即播（初始事件列表里就有这条）
+  const [flipEpoch, setFlipEpoch] = useState(() =>
+    events?.some((event) => event.type === "direction_reversed") ? 1 : 0,
+  );
+  // 我出的那张牌：按它原来的位置在手牌区留一个淡出占位，播完移除
+  const [leavingCard, setLeavingCard] = useState<
+    { card: Card; index: number } | undefined
+  >(undefined);
+  // 已处理完的事件列表：事件到达时用它算「刚到的」部分；挂载时的触发由上面的
+  // 初始值负责，这里从空比起会重复触发，所以初始就指向挂载时的事件列表
+  const consumedEventsRef = useRef<ReadonlyArray<MatchEvent> | undefined>(
+    events,
+  );
+  // 上一份手牌：判断我出的牌原来在手牌区的位置
+  const previousHandRef = useRef<ReadonlyArray<Card>>(match.hand);
+  // 我的座位下标不在座位列表时（正常不会发生）按 0 处理，保证布局函数拿到合法输入
+  const myIndex = match.players.findIndex((seat) => seat.playerId === meId);
 
   useEffect(() => {
     if (hint === undefined) {
@@ -162,15 +200,86 @@ export default function MatchTable({
     return () => window.clearTimeout(timer);
   }, [hint]);
 
+  // 事件到达：把刚到的部分分发给三个动画（发牌、出牌、方向反转）
   useEffect(() => {
-    if (previousDirection.current === match.direction) {
+    if (events === undefined) {
       return;
     }
-    previousDirection.current = match.direction;
-    setDirectionEmphasized(true);
-    const timer = window.setTimeout(() => setDirectionEmphasized(false), 1500);
+    const incoming = incomingEvents(consumedEventsRef.current ?? [], events);
+    consumedEventsRef.current = events;
+    if (incoming.length === 0) {
+      return;
+    }
+    if (incoming.some((event) => event.type === "match_started")) {
+      setDealing(true);
+    }
+    if (incoming.some((event) => event.type === "direction_reversed")) {
+      setFlipEpoch((epoch) => epoch + 1);
+    }
+    const playedEvents = incoming.filter(
+      (event): event is Extract<MatchEvent, { type: "played" }> =>
+        event.type === "played",
+    );
+    if (playedEvents.length === 0) {
+      return;
+    }
+    setPlayedEpoch((epoch) => epoch + 1);
+    const lastPlayed = playedEvents.at(-1);
+    if (lastPlayed === undefined) {
+      return;
+    }
+    // 出牌者坐的方位决定新顶牌滑入的来向（座位位置以我的座位为正下方计算）
+    const seatIndex = match.players.findIndex(
+      (seat) => seat.playerId === lastPlayed.playerId,
+    );
+    if (seatIndex >= 0) {
+      const position = computeSeatPositions(
+        match.players.length,
+        myIndex < 0 ? 0 : myIndex,
+        match.direction,
+      )[seatIndex];
+      if (position !== undefined) {
+        setPlayedFrom(dealInDirection(position));
+      }
+    }
+    // 我自己出的牌：按它在上一份手牌里的位置留退出占位
+    const mine = playedEvents.filter((event) => event.playerId === meId).at(-1);
+    if (mine !== undefined) {
+      const index = previousHandRef.current.findIndex(
+        (card) => card.id === mine.card.id,
+      );
+      if (index >= 0) {
+        setLeavingCard({ card: mine.card, index });
+      }
+    }
+  }, [events, meId, myIndex, match.players, match.direction]);
+
+  // 发牌动画播完摘掉动画类
+  useEffect(() => {
+    if (!dealing) {
+      return;
+    }
+    const timer = window.setTimeout(() => setDealing(false), DEAL_ANIMATION_MS);
     return () => window.clearTimeout(timer);
-  }, [match.direction]);
+  }, [dealing]);
+
+  // 退出占位播完移除
+  useEffect(() => {
+    if (leavingCard === undefined) {
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setLeavingCard(undefined),
+      LEAVING_CARD_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [leavingCard]);
+
+  // 手牌变化后记录下来，供下一次 played 检测被出的牌原来的位置；
+  // 必须声明在事件分发 effect 之后，那边要用旧的这份手牌
+  useEffect(() => {
+    previousHandRef.current = match.hand;
+  }, [match.hand]);
 
   function showHint(text: string): void {
     setHint(text);
@@ -208,8 +317,6 @@ export default function MatchTable({
   );
   // 当前颜色是 null 表示有人在选颜色（万能牌/+4 已打出、颜色未定），界面显示「待选择」
   const currentColor = match.currentColor;
-  // 我的座位下标不在座位列表时（正常不会发生）按 0 处理，保证布局函数拿到合法输入
-  const myIndex = match.players.findIndex((seat) => seat.playerId === meId);
   const positions = computeSeatPositions(
     match.players.length,
     myIndex < 0 ? 0 : myIndex,
@@ -302,11 +409,23 @@ export default function MatchTable({
 
         <div className={styles.center}>
           <div className={styles.pile}>
-            <CardFace
-              card={match.discardTop}
-              size="discard"
-              chosenColor={currentColor ?? undefined}
-            />
+            {/* 出牌到位动画的包装层：played 事件每来一次换一次 key 重挂载重播，
+                从出牌者的方向滑入（方向 class 只有四种，见样式 playedCardFrom_*） */}
+            <div
+              key={playedEpoch}
+              className={[
+                styles.playedCard,
+                playedEpoch > 0 ? styles[`playedCardFrom_${playedFrom}`] : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+            >
+              <CardFace
+                card={match.discardTop}
+                size="discard"
+                chosenColor={currentColor ?? undefined}
+              />
+            </div>
             <p className={styles.pileLabel}>弃牌堆</p>
           </div>
           <div className={styles.pile}>
@@ -334,8 +453,9 @@ export default function MatchTable({
               </>
             )}
             <DirectionArrow
+              key={flipEpoch}
               forward={match.direction === "forward"}
-              emphasized={directionEmphasized}
+              flip={flipEpoch > 0}
             />
             <p className={styles.infoText}>
               出牌方向：
@@ -416,23 +536,42 @@ export default function MatchTable({
       </p>
       {/* 我的手牌：按 match.hand 的顺序（服务器已排好）一行排开；
           能出的 playable、不能出的 dimmed，点牌出牌（见 handleCardClick）；
-          选色弹层出现期间整行禁用（先选颜色才能继续出牌） */}
-      <div className={styles.handRow}>
-        {match.hand.map((card) => (
-          <button
-            key={card.id}
-            type="button"
-            className={styles.handCardButton}
-            disabled={choosingColor}
-            onClick={() => handleCardClick(card.id)}
-          >
-            <CardFace
-              card={card}
-              size="hand"
-              state={cardStates.get(card.id) ?? "normal"}
-            />
-          </button>
+          选色弹层出现期间整行禁用（先选颜色才能继续出牌）。
+          dealing 时每张牌带发牌飞入动画（按行内位置错开延迟，见样式 handRowDealing）；
+          我出的牌按原位置留一个淡出占位（leavingCard，pointer-events 已关，点不到） */}
+      <div
+        className={[styles.handRow, dealing ? styles.handRowDealing : ""]
+          .filter(Boolean)
+          .join(" ")}
+      >
+        {match.hand.map((card, index) => (
+          <Fragment key={card.id}>
+            {leavingCard?.index === index && (
+              <div className={styles.leavingCard} aria-hidden="true">
+                <CardFace card={leavingCard.card} size="hand" />
+              </div>
+            )}
+            <button
+              type="button"
+              className={styles.handCardButton}
+              disabled={choosingColor}
+              onClick={() => handleCardClick(card.id)}
+            >
+              <CardFace
+                card={card}
+                size="hand"
+                state={cardStates.get(card.id) ?? "normal"}
+              />
+            </button>
+          </Fragment>
         ))}
+        {/* 被出的牌原来是最后一张时，占位排在行尾 */}
+        {leavingCard !== undefined &&
+          leavingCard.index === match.hand.length && (
+            <div className={styles.leavingCard} aria-hidden="true">
+              <CardFace card={leavingCard.card} size="hand" />
+            </div>
+          )}
       </div>
     </section>
   );
