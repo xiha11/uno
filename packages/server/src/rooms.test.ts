@@ -1300,7 +1300,7 @@ describe("房间删除与空闲过期", () => {
     clients.push(guest);
     logs.push([]);
     credentials.push([]);
-    let guestPlayerId = "";
+    let guestPlayerId: string;
     const joinAsGuest = (): string => {
       guest.send({ type: "join_room", roomCode, nickname: "小明" });
       const messages = guest.receive();
@@ -1332,7 +1332,7 @@ describe("房间删除与空闲过期", () => {
     record();
 
     // 被踢后再加入：又是一份新凭据
-    host.send({ type: "remove_seat", playerId: guestPlayerId ?? "" });
+    host.send({ type: "remove_seat", playerId: guestPlayerId });
     record();
     joinAsGuest();
 
@@ -1350,6 +1350,58 @@ describe("房间删除与空闲过期", () => {
         }
       }
     }
+    server.close();
+  });
+});
+
+describe("心跳超时与空闲过期同批", () => {
+  it("一人停止心跳，一次推进 60 秒只发生心跳超时移出，另一人不收到 room_expired", () => {
+    // 心跳超时注入为 90 秒：保活者即使在一次 60 秒的推进里发不出消息也不会超时
+    const clock = createFakeClock();
+    const server = createTestServer({
+      clock,
+      random: createFakeRandomSource(7),
+      heartbeatTimeoutMs: 90_000,
+    });
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+    // 房间空闲定时器自加入（0ms）起算，7_200_000ms 时到期
+
+    // 两人靠心跳保活到 7_052_000，此后小明停止心跳。
+    // 步长 86_000 小于心跳超时 90_000：循环内的推进不会触发任何心跳定时器。
+    while (clock.now() < 7_052_000) {
+      clock.advance(86_000);
+      guest.send({ type: "heartbeat" });
+      guest.receive();
+      host.send({ type: "heartbeat" });
+      host.receive();
+    }
+    // 走到 7_140_000：小明最后一次心跳排下的定时器（7_142_000）尚未到期
+    clock.advance(88_000);
+    // 房主再心跳一轮，把自己的心跳定时器推到 7_230_000（空闲到期点之后）
+    host.send({ type: "heartbeat" });
+    host.receive();
+
+    // 一次推进 60 秒到 7_200_000：小明心跳超时被移出（他的定时器在 7_142_000），
+    // 移出会重排房间空闲定时器；空闲过期不得在同一个推进批次里误触发
+    clock.advance(60_000);
+    expect(guest.isOpen).toBe(false);
+    expect(guest.closedByServer).toBe(true);
+    expect(guest.receive()).toEqual([]);
+    expect(host.isOpen).toBe(true);
+    const hostMessages = host.receive();
+    expect(hostMessages).toHaveLength(1);
+    expect(snapshotOf(hostMessages).seats.map(nicknameOf)).toEqual(["房主"]);
+
+    // 房间还在：陌生人凭码可以加入
+    const stranger = server.connect();
+    stranger.send({ type: "join_room", roomCode, nickname: "路人" });
+    expect(snapshotOf(stranger.receive()).roomCode).toBe(roomCode);
     server.close();
   });
 });
