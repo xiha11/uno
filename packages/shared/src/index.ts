@@ -11,6 +11,7 @@ export {
   type MatchResult,
   type MatchSeat,
   type MatchView,
+  type PendingChoice,
   type PendingDraw,
   type PlayDirection,
   type ResponseWindow,
@@ -20,6 +21,7 @@ export {
   getOpeningEvents,
   getView,
   pickAutoColor,
+  pickAutoSwapTarget,
   submitAction,
 } from "./match.js";
 export {
