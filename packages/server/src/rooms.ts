@@ -4,6 +4,7 @@ import {
   type CreateRoomMessage,
   type ErrorMessageCode,
   type HouseRules,
+  type JoinRoomMessage,
   type RoomSeat,
   type RoomSnapshot,
   type RoomState,
@@ -26,6 +27,8 @@ const CREDENTIAL_CHARSET = "0123456789abcdef";
 const RANDOM_NICKNAME_PREFIX = "玩家";
 
 const INVALID_MESSAGE_TEXT = "消息格式不正确，已被拒绝";
+const ROOM_NOT_FOUND_TEXT = "房间码不存在，请检查后重试";
+const ROOM_FULL_TEXT = "房间已满（最多 8 个座位）";
 
 interface RoomMember {
   playerId: string;
@@ -140,6 +143,19 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
   }
 
+  /** 房间码去掉首尾空白、转大写后必须是 4 个合法字符 */
+  function isRoomCodeFormat(code: string): boolean {
+    if (code.length !== ROOM_CODE_LENGTH) {
+      return false;
+    }
+    for (const char of code) {
+      if (!ROOM_CODE_CHARSET.includes(char)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function handleCreateRoom(
     message: CreateRoomMessage,
     session: Session,
@@ -168,13 +184,48 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     broadcastSnapshot(room);
   }
 
+  function handleJoinRoom(message: JoinRoomMessage, session: Session): void {
+    const resolved = resolveNickname(message.nickname);
+    if (!resolved.ok) {
+      sendError(session, ERROR_CODES.INVALID_MESSAGE, INVALID_MESSAGE_TEXT);
+      return;
+    }
+    const code = message.roomCode.trim().toUpperCase();
+    if (!isRoomCodeFormat(code)) {
+      sendError(session, ERROR_CODES.INVALID_MESSAGE, INVALID_MESSAGE_TEXT);
+      return;
+    }
+    const room = rooms.get(code);
+    if (room === undefined) {
+      sendError(session, ERROR_CODES.ROOM_NOT_FOUND, ROOM_NOT_FOUND_TEXT);
+      return;
+    }
+    if (room.members.length >= MAX_SEATS) {
+      sendError(session, ERROR_CODES.ROOM_FULL, ROOM_FULL_TEXT);
+      return;
+    }
+    const member: RoomMember = {
+      playerId: newPlayerId(),
+      nickname: resolved.nickname,
+      isAi: false,
+      credential: newCredential(),
+      session,
+    };
+    room.members.push(member);
+    session.send({ type: "room_joined", credential: member.credential });
+    broadcastSnapshot(room);
+  }
+
   return {
     handleMessage(message, session) {
       switch (message.type) {
         case "create_room":
           handleCreateRoom(message, session);
           return;
-        // 加入（join_room）在本段下半部分实现；离开、踢人等留给后半
+        case "join_room":
+          handleJoinRoom(message, session);
+          return;
+        // 离开、踢人、房主转移、开始对局等由后半接入
       }
     },
   };
