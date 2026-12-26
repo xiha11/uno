@@ -113,6 +113,13 @@
   gap: 0.25em;
 }
 
+/* 中央内容旁的第二枚形状标记 */
+.centerShape {
+  width: 0.9em;
+  height: 0.9em;
+  color: rgb(255 255 255 / 85%);
+}
+
 .bigText {
   font-size: 2.2em;
   font-weight: 700;

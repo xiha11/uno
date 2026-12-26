@@ -247,11 +247,15 @@ export default function CardFace({
     >
       {/* 牌面内容整体对读屏隐藏，避免和 aria-label 重复朗读 */}
       <div className={styles.face} aria-hidden="true">
-        {/* 左上角的颜色形状标记；万能牌没有颜色，中央的四色标记足以辨认 */}
+        {/* 颜色形状标记出现在两处：左上角标 + 中央内容旁；万能牌没有颜色，
+            两处都不放，中央的四色标记和（+4 的）文字足以辨认 */}
         {!isWild && (
           <ColorShape color={card.color} className={styles.cornerShape} />
         )}
         <div className={styles.center}>
+          {!isWild && (
+            <ColorShape color={card.color} className={styles.centerShape} />
+          )}
           <FaceContent card={card} />
         </div>
         {shownColor !== undefined && (
