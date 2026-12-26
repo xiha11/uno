@@ -77,6 +77,12 @@ export interface RematchMessage {
   type: "rematch";
 }
 
+/** 设置房规：仅房主、仅大厅；三个开关都必须是布尔值，缺了或类型不对算结构不合法 */
+export interface SetHouseRulesMessage {
+  type: "set_house_rules";
+  houseRules: HouseRules;
+}
+
 // 对局中的动作：形状与规则引擎的 MatchAction 一致，由服务器原样交给 submitAction
 
 export interface PlayMessage {
@@ -124,6 +130,7 @@ export type ClientMessage =
   | AddAiMessage
   | StartMatchMessage
   | RematchMessage
+  | SetHouseRulesMessage
   | PlayMessage
   | DrawMessage
   | PlayDrawnMessage
@@ -453,6 +460,24 @@ function rematchParser(): RematchMessage {
   return { type: "rematch" };
 }
 
+function setHouseRulesParser(
+  value: Record<string, unknown>,
+): SetHouseRulesMessage | undefined {
+  const { houseRules } = value;
+  // 三个开关都必须是布尔值（缺了或类型不对都不行）：规则引擎按这份房规开局
+  if (!isHouseRules(houseRules)) {
+    return undefined;
+  }
+  return {
+    type: "set_house_rules",
+    houseRules: {
+      stacking: houseRules.stacking,
+      sevenZero: houseRules.sevenZero,
+      jumpIn: houseRules.jumpIn,
+    },
+  };
+}
+
 function playParser(value: Record<string, unknown>): PlayMessage | undefined {
   const { cardId } = value;
   if (typeof cardId !== "string") {
@@ -511,6 +536,7 @@ const CLIENT_PARSERS = new Map<string, Parser<ClientMessage>>([
   ["add_ai", addAiParser],
   ["start_match", startMatchParser],
   ["rematch", rematchParser],
+  ["set_house_rules", setHouseRulesParser],
   ["play", playParser],
   ["draw", drawParser],
   ["play_drawn", playDrawnParser],

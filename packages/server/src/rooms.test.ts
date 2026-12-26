@@ -889,6 +889,129 @@ describe("添加 AI", () => {
   });
 });
 
+describe("房规开关", () => {
+  /** 默认房规：三条全关，见 rooms.ts 的 handleCreateRoom */
+  const DEFAULT_HOUSE_RULES = {
+    stacking: false,
+    sevenZero: false,
+    jumpIn: false,
+  };
+  /** 房主要设置的新房规 */
+  const NEW_HOUSE_RULES = { stacking: true, sevenZero: true, jumpIn: false };
+
+  function createTwoHumanRoom(seed: number): {
+    server: TestServer;
+    host: FakeClient;
+    guest: FakeClient;
+    roomCode: string;
+  } {
+    const server = createServer(seed);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+    return { server, host, guest, roomCode };
+  }
+
+  it("房主在大厅设置房规：之后所有真人的快照里都是新的房规", () => {
+    const { server, host, guest } = createTwoHumanRoom(1);
+    host.send({ type: "set_house_rules", houseRules: NEW_HOUSE_RULES });
+    expect(snapshotOf(host.receive()).houseRules).toEqual(NEW_HOUSE_RULES);
+    expect(snapshotOf(guest.receive()).houseRules).toEqual(NEW_HOUSE_RULES);
+    server.close();
+  });
+
+  it("非房主设置房规收到 not_host，房规不变", () => {
+    const { server, host, guest } = createTwoHumanRoom(1);
+    guest.send({ type: "set_house_rules", houseRules: NEW_HOUSE_RULES });
+    expect(guest.receive()).toEqual([
+      { type: "error", code: "not_host", message: "只有房主可以这样做" },
+    ]);
+    expect(host.receive()).toEqual([]);
+    server.close();
+  });
+
+  it("不在任何房间里设置房规收到 not_host", () => {
+    const server = createServer(1);
+    const outsider = server.connect();
+    outsider.send({ type: "set_house_rules", houseRules: NEW_HOUSE_RULES });
+    expect(outsider.receive()).toEqual([
+      { type: "error", code: "not_host", message: "只有房主可以这样做" },
+    ]);
+    server.close();
+  });
+
+  it("对局中设置房规收到 not_in_lobby，其他人收不到新快照", () => {
+    const room = createMatchRoom(1);
+    room.host.send({
+      type: "set_house_rules",
+      houseRules: NEW_HOUSE_RULES,
+    });
+    // 被拒绝时状态不变，没有广播；房规不变由「开局带着设置的房规」一条覆盖
+    expect(room.host.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_in_lobby",
+        message: "只有在大厅里才能这样做",
+      },
+    ]);
+    expect(room.guest.receive()).toEqual([]);
+    room.server.close();
+  });
+
+  it("字段缺失或类型不对收到 invalid_message，房规不变", () => {
+    const { server, host } = createTwoHumanRoom(1);
+    // 缺 jumpIn：三个开关都必须是布尔值，解码层就拒绝
+    host.sendRaw(
+      '{"type":"set_house_rules","houseRules":{"stacking":true,"sevenZero":false}}',
+    );
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "invalid_message",
+        message: "消息格式不正确，已被拒绝",
+      },
+    ]);
+    // jumpIn 是数字：同样结构不合法
+    host.sendRaw(
+      '{"type":"set_house_rules","houseRules":{"stacking":true,"sevenZero":false,"jumpIn":1}}',
+    );
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "invalid_message",
+        message: "消息格式不正确，已被拒绝",
+      },
+    ]);
+    // 结构不合法的消息不改动房规：开局快照里仍是默认的全关
+    host.send({ type: "start_match" });
+    const room = snapshotOf(host.receive());
+    expect(room.houseRules).toEqual(DEFAULT_HOUSE_RULES);
+    server.close();
+  });
+
+  it("开局带着设置的房规：规则引擎收到的就是设置的那份", () => {
+    // 本分支的规则引擎还没有实现三条房规的行为（叠加、7/0、跳牌都在后续
+    // ticket 合入）：引擎侧只能验证 createMatch 原样收到这份房规。
+    // 这里验证「设置 → 开局」整条链路走得通、开局快照带设置的房规；
+    // 叠加合入后在这里补「+2 不再直接摸两张」的行为断言。
+    const { server, host, guest, roomCode } = createTwoHumanRoom(1);
+    host.send({ type: "set_house_rules", houseRules: NEW_HOUSE_RULES });
+    host.receive();
+    guest.receive();
+    host.send({ type: "start_match" });
+    const hostRoom = snapshotOf(host.receive());
+    expect(hostRoom.state).toBe("match");
+    expect(hostRoom.match).toBeDefined();
+    expect(hostRoom.houseRules).toEqual(NEW_HOUSE_RULES);
+    expect(snapshotOf(guest.receive()).houseRules).toEqual(NEW_HOUSE_RULES);
+    server.close();
+  });
+});
+
 describe("开始对局", () => {
   it("房主开始对局：房间状态变为 match，真人收到带自己手牌的对局快照", () => {
     const server = createServer(7);

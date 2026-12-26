@@ -761,3 +761,57 @@ describe("快照的时间字段", () => {
     expect(decodeServerMessage(text)).toEqual({ ok: false });
   });
 });
+
+// 房规开关消息：仅房主、仅大厅；三个开关都必须是布尔值
+describe("设置房规消息", () => {
+  it("编码为 JSON 文本", () => {
+    expect(
+      encodeClientMessage({
+        type: "set_house_rules",
+        houseRules: { stacking: true, sevenZero: false, jumpIn: true },
+      }),
+    ).toBe(
+      '{"type":"set_house_rules","houseRules":{"stacking":true,"sevenZero":false,"jumpIn":true}}',
+    );
+  });
+
+  it("合法消息解码成功，多余字段忽略", () => {
+    expect(
+      decodeClientMessage(
+        '{"type":"set_house_rules","extra":1,"houseRules":{"stacking":true,"sevenZero":true,"jumpIn":false,"extra":2}}',
+      ),
+    ).toEqual({
+      ok: true,
+      message: {
+        type: "set_house_rules",
+        houseRules: { stacking: true, sevenZero: true, jumpIn: false },
+      },
+    });
+  });
+
+  it.each([
+    ["缺 houseRules", '{"type":"set_house_rules"}'],
+    [
+      "houseRules 是数组",
+      '{"type":"set_house_rules","houseRules":[true,false,false]}',
+    ],
+    [
+      "缺 stacking",
+      '{"type":"set_house_rules","houseRules":{"sevenZero":false,"jumpIn":false}}',
+    ],
+    [
+      "stacking 不是布尔",
+      '{"type":"set_house_rules","houseRules":{"stacking":1,"sevenZero":false,"jumpIn":false}}',
+    ],
+    [
+      "缺 sevenZero",
+      '{"type":"set_house_rules","houseRules":{"stacking":true,"jumpIn":false}}',
+    ],
+    [
+      "缺 jumpIn",
+      '{"type":"set_house_rules","houseRules":{"stacking":true,"sevenZero":false}}',
+    ],
+  ])("非法输入（%s）返回失败且不抛异常", (_name, text) => {
+    expect(decodeClientMessage(text)).toEqual({ ok: false });
+  });
+});

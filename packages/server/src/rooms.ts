@@ -14,6 +14,7 @@ import {
   type RoomSnapshot,
   type RoomSnapshotMessage,
   type RoomState,
+  type SetHouseRulesMessage,
   createMatch,
   getLegalActions,
   getOpeningEvents,
@@ -419,6 +420,38 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     broadcastSnapshot(room);
   }
 
+  /** 设置房规：仅房主、仅大厅；成功后更新房规并广播快照 */
+  function handleSetHouseRules(
+    message: SetHouseRulesMessage,
+    session: Session,
+  ): void {
+    const room = sessionRooms.get(session);
+    if (room === undefined) {
+      // 不在房间里就不是房主
+      sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
+      return;
+    }
+    const host = room.members.find(
+      (current) => current.playerId === room.hostPlayerId,
+    );
+    if (host === undefined || host.session !== session) {
+      sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
+      return;
+    }
+    if (room.state !== "lobby") {
+      // 只有大厅里可以调整房规
+      sendError(session, ERROR_CODES.NOT_IN_LOBBY, NOT_IN_LOBBY_TEXT);
+      return;
+    }
+    room.houseRules = {
+      stacking: message.houseRules.stacking,
+      sevenZero: message.houseRules.sevenZero,
+      jumpIn: message.houseRules.jumpIn,
+    };
+    touchRoom(room);
+    broadcastSnapshot(room);
+  }
+
   /** 房间码去掉首尾空白、转大写后必须是 4 个合法字符 */
   function isRoomCodeFormat(code: string): boolean {
     if (code.length !== ROOM_CODE_LENGTH) {
@@ -806,6 +839,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
           return;
         case "rematch":
           handleRematch(session);
+          return;
+        case "set_house_rules":
+          handleSetHouseRules(message, session);
           return;
         case "play":
         case "draw":
