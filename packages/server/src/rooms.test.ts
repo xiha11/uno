@@ -157,13 +157,13 @@ interface SoloMatchRoom {
 function createSoloMatchRoom(
   seed: number,
   aiCount: number,
-  options?: { turnTimeoutMs?: number; heartbeatTimeoutMs?: number },
+  options?: { turnTimerMs?: number; heartbeatTimeoutMs?: number },
 ): SoloMatchRoom {
   const clock = createFakeClock();
   const server = createTestServer({
     clock,
     random: createFakeRandomSource(seed),
-    turnTimeoutMs: options?.turnTimeoutMs,
+    turnTimerMs: options?.turnTimerMs,
     heartbeatTimeoutMs: options?.heartbeatTimeoutMs,
   });
   const host = server.connect();
@@ -654,7 +654,7 @@ describe("离开", () => {
     // 主动离开不收到任何消息
     expect(guest.receive()).toEqual([]);
 
-    // 凭同一个房间码再加入：排末尾，作为新成员拿到新凭据
+    // 凭同一个房间码再加入：排末尾，作为新玩家拿到新凭据
     guest.send({ type: "join_room", roomCode, nickname: "小明" });
     const rejoinedMessages = guest.receive();
     expect(rejoinedMessages).toHaveLength(2);
@@ -676,7 +676,7 @@ describe("离开", () => {
     server.close();
   });
 
-  it("房主离开后房主转给加入最早的真人，原房主再加入是普通成员（不转回）", () => {
+  it("房主离开后房主转给加入最早的真人，原房主再加入是普通玩家（不转回）", () => {
     const server = createServer(7);
     const host = server.connect();
     host.send({ type: "create_room", nickname: "房主" });
@@ -700,7 +700,7 @@ describe("离开", () => {
       firstRoom.hostPlayerId,
     );
 
-    // 原房主凭码再加入：普通成员排末尾，房主没有转回给他
+    // 原房主凭码再加入：普通玩家排末尾，房主没有转回给他
     host.send({ type: "join_room", roomCode, nickname: "回来的房主" });
     const rejoinedRoom = snapshotOf(host.receive());
     expect(rejoinedRoom.seats.map(nicknameOf)).toEqual([
@@ -833,7 +833,7 @@ describe("移除座位", () => {
     const hostRoom = snapshotOf(host.receive());
     expect(hostRoom.seats.map(nicknameOf)).toEqual(["房主"]);
 
-    // 被移出的真人可以再次加入，作为新成员拿到新凭据
+    // 被移出的真人可以再次加入，作为新玩家拿到新凭据
     guest.send({ type: "join_room", roomCode, nickname: "小明" });
     const rejoinedMessages = guest.receive();
     expect(rejoinedMessages).toHaveLength(2);
@@ -1699,13 +1699,13 @@ interface HumanMatchRoom {
 /** 建一个「房主 + 小明」的两真人房间并开始对局（没有 AI），返回开局后的对局视图 */
 function createHumanMatchRoom(
   seed: number,
-  options?: { turnTimeoutMs?: number; heartbeatTimeoutMs?: number },
+  options?: { turnTimerMs?: number; heartbeatTimeoutMs?: number },
 ): HumanMatchRoom {
   const clock = createFakeClock();
   const server = createTestServer({
     clock,
     random: createFakeRandomSource(seed),
-    turnTimeoutMs: options?.turnTimeoutMs,
+    turnTimerMs: options?.turnTimerMs,
     heartbeatTimeoutMs: options?.heartbeatTimeoutMs,
   });
   const host = server.connect();
@@ -1913,9 +1913,9 @@ describe("质疑", () => {
    * 「跳过起始玩家」后起始玩家不再是房主，前提不成立；152 是 0-400 重扫出来的。）
    */
   const CHALLENGE_SUCCESS_SEED = 152;
-  /** 等待阶段超时：30 秒，见 rooms.ts 的 TURN_TIMEOUT_MS */
-  const TURN_TIMEOUT_MS = 30_000;
-  // 心跳超时放大到 24 小时：推进时钟到超时点时不被默认 30 秒心跳超时打断
+  /** 等待阶段期限：30 秒，见 rooms.ts 的 TURN_TIMER_MS */
+  const TURN_TIMER_MS = 30_000;
+  // 心跳超时放大到 24 小时：推进时钟到期限到点时不被默认 30 秒心跳超时打断
   const HEARTBEAT_NEVER_MS = 24 * 60 * 60 * 1000;
 
   /**
@@ -2120,20 +2120,20 @@ describe("质疑", () => {
     server.close();
   });
 
-  it("可以质疑的真人超时：服务器代为接受摸牌而不是质疑，事件里没有 challenged", () => {
+  it("可以质疑的真人期限到点：服务器代为接受摸牌而不是质疑，事件里没有 challenged", () => {
     const { room } = driveToChallengeablePlusFour({
       heartbeatTimeoutMs: HEARTBEAT_NEVER_MS,
     });
     const { server, clock, host, guest, guestPlayerId, hostPlayerId } = room;
     const guestCountBefore = 8;
 
-    clock.advance(TURN_TIMEOUT_MS - 1);
+    clock.advance(TURN_TIMER_MS - 1);
     expect(host.receive()).toEqual([]);
     expect(guest.receive()).toEqual([]);
 
     clock.advance(1);
     const hostMessages = host.receive();
-    // 超时是接受摸牌：摸 4 张并失去回合，不是质疑（没有 challenged 事件）
+    // 期限到点是接受摸牌：摸 4 张并失去回合，不是质疑（没有 challenged 事件）
     expect(eventsOf(hostMessages)).toEqual([
       { type: "drew", playerId: guestPlayerId, count: 4 },
     ]);
@@ -2155,7 +2155,7 @@ describe("质疑", () => {
   });
 });
 
-describe("等待阶段的超时", () => {
+describe("等待阶段的期限", () => {
   /** 种子 86：开局首张是万能牌 wild-4，起始玩家是房主（两名真人） */
   const OPENING_WILD_SEED = 86;
   /** 种子 102：房主先手，第一个合法动作是出 +4（两名真人） */
@@ -2164,15 +2164,15 @@ describe("等待阶段的超时", () => {
   const SOLO_OPENING_WILD_SEED = 25;
   /** 种子 13：单人房房主脚本动作，几步内被 AI 的 +4 指到（等待摸牌回应） */
   const SOLO_PLUS4_VICTIM_SEED = 13;
-  /** 等待阶段超时：30 秒，见 rooms.ts 的 TURN_TIMEOUT_MS */
-  const TURN_TIMEOUT_MS = 30_000;
+  /** 等待阶段期限：30 秒，见 rooms.ts 的 TURN_TIMER_MS */
+  const TURN_TIMER_MS = 30_000;
   /** 自动行动延迟：1.5 秒，见 rooms.ts 的 AUTO_ACTION_DELAY_MS */
   const AUTO_ACTION_DELAY_MS = 1500;
   // 心跳超时放大到 24 小时：推进时钟时不被默认 30 秒心跳超时打断（连接被
-  // 关闭会让座位转托管、作废等待阶段超时，干扰本组的断言）
+  // 关闭会让座位转托管、作废等待阶段期限，干扰本组的断言）
   const HEARTBEAT_NEVER_MS = 24 * 60 * 60 * 1000;
 
-  /** 种子 86 开局时房主的手牌：红 2、黄 1、绿 1、蓝 3，超时自动选色应选蓝 */
+  /** 种子 86 开局时房主的手牌：红 2、黄 1、绿 1、蓝 3，期限到点自动选色应选蓝 */
   const HOST_AUTO_COLOR = "blue";
 
   /** 把「房主出 +4 并选色」驱动到小明进入等待摸牌回应 */
@@ -2201,7 +2201,7 @@ describe("等待阶段的超时", () => {
       });
     expect(hostView.phase).toBe("awaiting_choice");
 
-    clock.advance(TURN_TIMEOUT_MS - 1);
+    clock.advance(TURN_TIMER_MS - 1);
     expect(host.receive()).toEqual([]);
     expect(guest.receive()).toEqual([]);
 
@@ -2226,10 +2226,10 @@ describe("等待阶段的超时", () => {
     server.close();
   });
 
-  it("超时时长可以注入：注入 5 秒时到点即代选，期限前没有任何动作", () => {
+  it("期限时长可以注入：注入 5 秒时到点即代选，期限前没有任何动作", () => {
     const { server, clock, host, guest, hostPlayerId } = createHumanMatchRoom(
       OPENING_WILD_SEED,
-      { turnTimeoutMs: 5000, heartbeatTimeoutMs: HEARTBEAT_NEVER_MS },
+      { turnTimerMs: 5000, heartbeatTimeoutMs: HEARTBEAT_NEVER_MS },
     );
     clock.advance(4999);
     expect(host.receive()).toEqual([]);
@@ -2242,25 +2242,25 @@ describe("等待阶段的超时", () => {
     server.close();
   });
 
-  it("超时代选颜色后进入等待出牌：排新的 30 秒期限，到点代为摸牌", () => {
+  it("期限到点代选颜色后进入等待出牌：排新的 30 秒期限，到点代为摸牌", () => {
     const { server, clock, host, guest, hostPlayerId, guestPlayerId } =
       createHumanMatchRoom(OPENING_WILD_SEED, {
         heartbeatTimeoutMs: HEARTBEAT_NEVER_MS,
       });
     // 开局首张万能牌：房主等待选择，期限 30 秒
-    clock.advance(TURN_TIMEOUT_MS - 1);
+    clock.advance(TURN_TIMER_MS - 1);
     expect(host.receive()).toEqual([]);
     expect(guest.receive()).toEqual([]);
 
     // 到点自动选色：选完进入等待出牌，期限从选色时刻重新起算
     clock.advance(1);
     const chosen = snapshotMessageOf(host.receive());
-    expect(chosen.serverTime).toBe(TURN_TIMEOUT_MS);
-    expect(chosen.turnDeadline).toBe(2 * TURN_TIMEOUT_MS);
+    expect(chosen.serverTime).toBe(TURN_TIMER_MS);
+    expect(chosen.turnDeadline).toBe(2 * TURN_TIMER_MS);
     guest.receive();
 
     // 期限前 1 毫秒没有动作
-    clock.advance(TURN_TIMEOUT_MS - 1);
+    clock.advance(TURN_TIMER_MS - 1);
     expect(host.receive()).toEqual([]);
 
     // 新期限到点：代为摸一张并放弃出摸到的牌，回合交给小明
@@ -2287,7 +2287,7 @@ describe("等待阶段的超时", () => {
       (seat) => seat.playerId === guestPlayerId,
     )?.handCount;
 
-    clock.advance(TURN_TIMEOUT_MS - 1);
+    clock.advance(TURN_TIMER_MS - 1);
     expect(host.receive()).toEqual([]);
     expect(guest.receive()).toEqual([]);
 
@@ -2329,7 +2329,7 @@ describe("等待阶段的超时", () => {
     host.receive();
     // 小明等待摸牌回应的旧定时器必须已经作废：推进后他没有第二次代作；
     // 轮到房主的是他自己的回合期限：到点代为摸一张并交给下一位
-    clock.advance(TURN_TIMEOUT_MS + AUTO_ACTION_DELAY_MS);
+    clock.advance(TURN_TIMER_MS + AUTO_ACTION_DELAY_MS);
     const hostMessages = host.receive();
     expect(eventsOf(hostMessages)).toEqual([
       { type: "drew", playerId: hostPlayerId, count: 1 },
@@ -2346,12 +2346,12 @@ describe("等待阶段的超时", () => {
     expect(hostView.phase).toBe("awaiting_choice");
     expect(hostView.currentPlayerId).toBe(hostPlayerId);
 
-    clock.advance(TURN_TIMEOUT_MS + AUTO_ACTION_DELAY_MS);
+    clock.advance(TURN_TIMER_MS + AUTO_ACTION_DELAY_MS);
     expect(host.receive()).toEqual([]);
     server.close();
   });
 
-  it("单人加 AI 的房间不计时：被 +4 指到后超时也不会被代为接受摸牌", () => {
+  it("单人加 AI 的房间不计时：被 +4 指到后期限到点也不会被代为接受摸牌", () => {
     const clock = createFakeClock();
     const server = createTestServer({
       clock,
@@ -2395,12 +2395,12 @@ describe("等待阶段的超时", () => {
     }
     expect(view.phase).toBe("awaiting_draw_response");
 
-    clock.advance(TURN_TIMEOUT_MS + AUTO_ACTION_DELAY_MS);
+    clock.advance(TURN_TIMER_MS + AUTO_ACTION_DELAY_MS);
     expect(host.receive()).toEqual([]);
     server.close();
   });
 
-  it("等待摸牌回应轮到断线真人：托管代为接受摸牌，超时点上没有第二次动作", () => {
+  it("等待摸牌回应轮到断线真人：托管代为接受摸牌，期限到点上没有第二次动作", () => {
     const { server, clock, host, guest, guestPlayerId } = driveToDrawResponse();
     // 被指到的小明断线：座位保留，托管接管他的等待摸牌回应
     guest.close();
@@ -2411,7 +2411,7 @@ describe("等待阶段的超时", () => {
     expect(eventsOf(hostMessages)).toEqual([
       { type: "drew", playerId: guestPlayerId, count: 4 },
     ]);
-    // 托管交回回合：轮到在线的房主，此后到超时点为止没有任何第二次动作
+    // 托管交回回合：轮到在线的房主，此后到期限到点为止没有任何第二次动作
     expect(snapshotOf(hostMessages).match?.currentPlayerId).not.toBe(
       guestPlayerId,
     );
@@ -2424,9 +2424,9 @@ describe("等待阶段的超时", () => {
 describe("响应窗口", () => {
   /**
    * 种子 9：两真人房（房主 + 小明）用「真人各发自己视图里的第一个合法动作」
-   * 驱动 11 步到第一个 UNO 窗口：房主打出倒数第二张（数字牌），窗口牌是数字牌。
+   * 驱动 11 步到第一个响应窗口：房主打出倒数第二张（数字牌），窗口牌是数字牌。
    */
-  const UNO_WINDOW_SEED = 9;
+  const UNO_PENDING_WINDOW_SEED = 9;
   /** 种子 14：两真人房开局轮到房主等待出牌，且第一个合法动作是出数字牌 */
   const JUMP_IN_SEED = 14;
   /**
@@ -2435,12 +2435,12 @@ describe("响应窗口", () => {
    * 换种子重扫。）
    */
   const SWAP_SEED = 57;
-  /** UNO 窗口时长：3 秒（有 UNO 要报），见 rooms.ts 的 UNO_WINDOW_TIMEOUT_MS */
-  const UNO_WINDOW_MS = 3_000;
+  /** 响应窗口时长（有 UNO 要报）：3 秒，见 rooms.ts 的 UNO_PENDING_WINDOW_TIMEOUT_MS */
+  const UNO_PENDING_WINDOW_MS = 3_000;
   /** 跳牌窗口时长：2 秒（没有 UNO 要报），见 rooms.ts 的 JUMP_IN_WINDOW_TIMEOUT_MS */
   const JUMP_IN_WINDOW_MS = 2_000;
-  /** 期限时长：30 秒，见 rooms.ts 的 TURN_TIMEOUT_MS */
-  const TURN_TIMEOUT_MS = 30_000;
+  /** 期限时长：30 秒，见 rooms.ts 的 TURN_TIMER_MS */
+  const TURN_TIMER_MS = 30_000;
   // 心跳超时放大到 24 小时：推进时钟时不被默认 30 秒心跳超时打断
   const HEARTBEAT_NEVER_MS = 24 * 60 * 60 * 1000;
 
@@ -2506,9 +2506,9 @@ describe("响应窗口", () => {
 
   /**
    * 两真人轮流发各自最新视图里的第一个合法动作（窗口动作也照发），直到打出
-   * 倒数第二张开出 UNO 窗口；返回窗口打开那一刻双方的视图和最后一批消息。
+   * 倒数第二张开出响应窗口；返回窗口打开那一刻双方的视图和最后一批消息。
    */
-  function driveToUnoWindow(seed: number): {
+  function driveToPendingWindow(seed: number): {
     room: WindowRoom;
     hostView: MatchView;
     guestView: MatchView;
@@ -2550,9 +2550,9 @@ describe("响应窗口", () => {
     return { room, hostView, guestView, hostMessages, guestMessages };
   }
 
-  it("真人打出倒数第二张开出 3 秒 UNO 窗口：窗口期间下一位被拒，到期结算并开始下一位的 30 秒期限", () => {
+  it("真人打出倒数第二张开出 3 秒响应窗口：窗口期间下一位被拒，到期结算并开始下一位的 30 秒期限", () => {
     const { room, hostView, guestView, hostMessages, guestMessages } =
-      driveToUnoWindow(UNO_WINDOW_SEED);
+      driveToPendingWindow(UNO_PENDING_WINDOW_SEED);
     const { server, clock, host, guest, hostPlayerId, guestPlayerId } = room;
     // 窗口信息：出牌者是房主、还没报、不是跳牌窗口、有 UNO 要报
     expect(hostView.phase).toBe("response_window");
@@ -2587,7 +2587,7 @@ describe("响应窗口", () => {
     expect(host.receive()).toEqual([]);
 
     // 到期前 1 毫秒没有任何变化
-    clock.advance(UNO_WINDOW_MS - 1);
+    clock.advance(UNO_PENDING_WINDOW_MS - 1);
     expect(host.receive()).toEqual([]);
     expect(guest.receive()).toEqual([]);
 
@@ -2610,13 +2610,15 @@ describe("响应窗口", () => {
     );
     // 窗口结束、轮到在线真人：他的 30 秒期限从这一刻开始算
     const guestSnapshot = snapshotMessageOf(expiredGuestMessages);
-    expect(guestSnapshot.serverTime).toBe(UNO_WINDOW_MS);
-    expect(guestSnapshot.turnDeadline).toBe(UNO_WINDOW_MS + TURN_TIMEOUT_MS);
+    expect(guestSnapshot.serverTime).toBe(UNO_PENDING_WINDOW_MS);
+    expect(guestSnapshot.turnDeadline).toBe(
+      UNO_PENDING_WINDOW_MS + TURN_TIMER_MS,
+    );
     server.close();
   });
 
   it("出牌者报 UNO：窗口立即关闭并结算，窗口定时器不再触发", () => {
-    const { room, hostView } = driveToUnoWindow(UNO_WINDOW_SEED);
+    const { room, hostView } = driveToPendingWindow(UNO_PENDING_WINDOW_SEED);
     const { server, clock, host, guest, hostPlayerId, guestPlayerId } = room;
     host.receive();
     guest.receive();
@@ -2638,14 +2640,14 @@ describe("响应窗口", () => {
     guest.receive();
 
     // 窗口定时器已取消：原本 3 秒到点的那次触发不再发生
-    clock.advance(UNO_WINDOW_MS);
+    clock.advance(UNO_PENDING_WINDOW_MS);
     expect(host.receive()).toEqual([]);
     expect(guest.receive()).toEqual([]);
     server.close();
   });
 
   it("另一名真人抓 UNO 成功：出牌者罚摸 2 张，窗口关闭并结算", () => {
-    const { room, hostView } = driveToUnoWindow(UNO_WINDOW_SEED);
+    const { room, hostView } = driveToPendingWindow(UNO_PENDING_WINDOW_SEED);
     const { server, clock, host, guest, hostPlayerId, guestPlayerId } = room;
     host.receive();
     guest.receive();
@@ -2672,14 +2674,14 @@ describe("响应窗口", () => {
     ).toBe(3);
 
     // 窗口定时器已取消：原本 3 秒到点的那次触发不再发生
-    clock.advance(UNO_WINDOW_MS);
+    clock.advance(UNO_PENDING_WINDOW_MS);
     expect(host.receive()).toEqual([]);
     expect(guest.receive()).toEqual([]);
     server.close();
   });
 
   it("不合法的窗口动作：各自收到 illegal_action，状态不变", () => {
-    const { room } = driveToUnoWindow(UNO_WINDOW_SEED);
+    const { room } = driveToPendingWindow(UNO_PENDING_WINDOW_SEED);
     const { server, host, guest, hostPlayerId } = room;
     // 不是出牌者的真人报 UNO：拒绝且不广播
     guest.send({ type: "call_uno" });
@@ -2702,7 +2704,7 @@ describe("响应窗口", () => {
   });
 
   it("不在窗口期间发报/抓 UNO、不在选对象阶段选换牌对象：收到 illegal_action，状态不变", () => {
-    const room = createWindowRoom(UNO_WINDOW_SEED);
+    const room = createWindowRoom(UNO_PENDING_WINDOW_SEED);
     const { server, host, guest, hostPlayerId, guestPlayerId, hostView } = room;
     // 种子前提：开局还不是响应窗口
     expect(hostView.phase).not.toBe("response_window");
@@ -2796,9 +2798,7 @@ describe("响应窗口", () => {
     expect("events" in snapshotMessageOf(afterMessages)).toBe(false);
     const guestSnapshot = snapshotMessageOf(guest.receive());
     expect(guestSnapshot.serverTime).toBe(JUMP_IN_WINDOW_MS);
-    expect(guestSnapshot.turnDeadline).toBe(
-      JUMP_IN_WINDOW_MS + TURN_TIMEOUT_MS,
-    );
+    expect(guestSnapshot.turnDeadline).toBe(JUMP_IN_WINDOW_MS + TURN_TIMER_MS);
     server.close();
   });
 
@@ -2862,16 +2862,16 @@ describe("响应窗口", () => {
    * 会开出「有 UNO 要报」的窗口。
    * 用来验证窗口时长固定：报 UNO、抓错都不给窗口续期（规格 210 行）。
    */
-  const JUMP_IN_UNO_WINDOW_SEED = 20;
+  const JUMP_IN_PENDING_WINDOW_SEED = 20;
   /**
    * 种子 24：同上驱动到「有 UNO 要报」的窗口，且此刻对手手里有与顶牌完全
    * 相同的牌可跳入。供「窗口里另一人跳入」的用例使用。（旧共用种子 20 在
    * 「开局首张 +2/两人局反转作用于起始玩家」修复后局面变了，对手没有可跳
    * 的牌，换种子重扫。）
    */
-  const JUMP_INTO_UNO_WINDOW_SEED = 24;
+  const JUMP_INTO_PENDING_WINDOW_SEED = 24;
 
-  interface UnoWindowDrive {
+  interface PendingWindowDrive {
     room: WindowRoom;
     /** 窗口出牌者（有 UNO 要报的人）和他的对手 */
     actorPlayerId: string;
@@ -2886,11 +2886,11 @@ describe("响应窗口", () => {
   }
 
   /**
-   * 跳牌房规开启的两真人轮流发第一个合法动作驱动到 UNO 窗口：路过没有
+   * 跳牌房规开启的两真人轮流发第一个合法动作驱动到响应窗口：路过没有
    * UNO 要报的跳牌窗口时照常行动（或推进时钟让窗口到期），直到开出
    * unoPending 的窗口、还没人在窗口里行动的那一刻。
    */
-  function driveToUnoWindowWithJumpIn(seed: number): UnoWindowDrive {
+  function driveToPendingWindowWithJumpIn(seed: number): PendingWindowDrive {
     const room = createWindowRoom(seed, {
       houseRules: { stacking: false, sevenZero: false, jumpIn: true },
     });
@@ -2945,11 +2945,11 @@ describe("响应窗口", () => {
       hostView = nextHostView;
       guestView = nextGuestView;
     }
-    throw new Error("步数上限内没有开出 UNO 窗口");
+    throw new Error("步数上限内没有开出响应窗口");
   }
 
   it("跳牌开启时出牌者在开窗后 1000ms 报 UNO：窗口保持打开，仍在开窗后 3 秒关闭", () => {
-    const drive = driveToUnoWindowWithJumpIn(JUMP_IN_UNO_WINDOW_SEED);
+    const drive = driveToPendingWindowWithJumpIn(JUMP_IN_PENDING_WINDOW_SEED);
     const { room, actor, other, actorPlayerId, actorView, openedAt } = drive;
     const { server, clock } = room;
     // 种子前提：开出的窗口有 UNO 要报
@@ -2974,12 +2974,12 @@ describe("响应窗口", () => {
     });
     // 窗口截止时间没有因为报 UNO 续期：仍是开窗那一刻加 3 秒
     expect(snapshotMessageOf(actorMessages).windowDeadline).toBe(
-      openedAt + UNO_WINDOW_MS,
+      openedAt + UNO_PENDING_WINDOW_MS,
     );
     other.receive();
 
     // 开窗后 2999ms 双方都没有新消息；再过 1ms 窗口到期结算
-    clock.advance(openedAt + UNO_WINDOW_MS - 1 - clock.now());
+    clock.advance(openedAt + UNO_PENDING_WINDOW_MS - 1 - clock.now());
     expect(actor.receive()).toEqual([]);
     expect(other.receive()).toEqual([]);
     clock.advance(1);
@@ -2990,7 +2990,7 @@ describe("响应窗口", () => {
   });
 
   it("跳牌开启时报 UNO 后另一人在 1500ms 抓错：抓错不续期，窗口仍在开窗后 3 秒关闭", () => {
-    const drive = driveToUnoWindowWithJumpIn(JUMP_IN_UNO_WINDOW_SEED);
+    const drive = driveToPendingWindowWithJumpIn(JUMP_IN_PENDING_WINDOW_SEED);
     const { room, actor, other, actorPlayerId, otherPlayerId, openedAt } =
       drive;
     const { server, clock } = room;
@@ -3020,12 +3020,12 @@ describe("响应窗口", () => {
     expect(afterCatch.match?.phase).toBe("response_window");
     expect(afterCatch.match?.responseWindow?.unoCalled).toBe(true);
     expect(snapshotMessageOf(otherMessages).windowDeadline).toBe(
-      openedAt + UNO_WINDOW_MS,
+      openedAt + UNO_PENDING_WINDOW_MS,
     );
     actor.receive();
 
     // 窗口仍在开窗后 3 秒关闭；出牌者已报过，没有罚摸
-    clock.advance(openedAt + UNO_WINDOW_MS - 1 - clock.now());
+    clock.advance(openedAt + UNO_PENDING_WINDOW_MS - 1 - clock.now());
     expect(actor.receive()).toEqual([]);
     expect(other.receive()).toEqual([]);
     clock.advance(1);
@@ -3039,7 +3039,7 @@ describe("响应窗口", () => {
   });
 
   it("跳牌开启时报 UNO 后每 2000ms 抓错一次共 5 次：窗口照常在开窗后 3 秒关闭，之后的抓错被拒", () => {
-    const drive = driveToUnoWindowWithJumpIn(JUMP_IN_UNO_WINDOW_SEED);
+    const drive = driveToPendingWindowWithJumpIn(JUMP_IN_PENDING_WINDOW_SEED);
     const { room, actor, other, actorPlayerId, otherPlayerId } = drive;
     const { server, clock } = room;
     actor.receive();
@@ -3087,7 +3087,7 @@ describe("响应窗口", () => {
   });
 
   it("跳牌窗口里另一人跳入：为新顶牌重新开窗，窗口记录按新窗口的类型重建（2 秒）", () => {
-    const drive = driveToUnoWindowWithJumpIn(JUMP_INTO_UNO_WINDOW_SEED);
+    const drive = driveToPendingWindowWithJumpIn(JUMP_INTO_PENDING_WINDOW_SEED);
     const { room, actor, other, otherPlayerId, otherView, openedAt } = drive;
     const { server, clock } = room;
     actor.receive();
@@ -3140,7 +3140,7 @@ describe("响应窗口", () => {
 
 describe("回合计时", () => {
   /**
-   * 种子 1：两真人房开局轮到房主等待出牌；超时（或主动）摸牌时
+   * 种子 1：两真人房开局轮到房主等待出牌；期限到点（或主动）摸牌时
    * 摸到的是能出的牌（进入等待出摸到的牌）。
    *（旧种子 6 在「开局首张 +2/两人局反转作用于起始玩家」修复后先手变了，
    * 换种子重扫。）
@@ -3152,8 +3152,8 @@ describe("回合计时", () => {
   const SOLO_OPENING_WILD_SEED = 25;
   /** 种子 2：三人房（房主 + 小明 + AI）AI 先手 */
   const AI_FIRST_SEED = 2;
-  /** 期限时长：30 秒，见 rooms.ts 的 TURN_TIMEOUT_MS */
-  const TURN_TIMEOUT_MS = 30_000;
+  /** 期限时长：30 秒，见 rooms.ts 的 TURN_TIMER_MS */
+  const TURN_TIMER_MS = 30_000;
   /** 自动行动延迟：1.5 秒，见 rooms.ts 的 AUTO_ACTION_DELAY_MS */
   const AUTO_ACTION_DELAY_MS = 1500;
   // 心跳超时放大到 24 小时：推进时钟时不被默认 30 秒心跳超时打断
@@ -3179,9 +3179,9 @@ describe("回合计时", () => {
       throw new Error("开局快照没有 serverTime");
     }
     expect(opening.serverTime).toBe(0);
-    expect(opening.turnDeadline).toBe(opening.serverTime + TURN_TIMEOUT_MS);
+    expect(opening.turnDeadline).toBe(opening.serverTime + TURN_TIMER_MS);
     // 期限前没有任何动作
-    clock.advance(TURN_TIMEOUT_MS - 1);
+    clock.advance(TURN_TIMER_MS - 1);
     expect(host.receive()).toEqual([]);
     expect(guest.receive()).toEqual([]);
     server.close();
@@ -3193,7 +3193,7 @@ describe("回合计时", () => {
         heartbeatTimeoutMs: HEARTBEAT_NEVER_MS,
       });
 
-    clock.advance(TURN_TIMEOUT_MS);
+    clock.advance(TURN_TIMER_MS);
     const hostMessages = host.receive();
     // 代为摸一张：事件只有一条 drew
     expect(eventsOf(hostMessages)).toEqual([
@@ -3217,17 +3217,17 @@ describe("回合计时", () => {
       throw new Error("快照没有 serverTime");
     }
     expect(guestSnapshot.turnDeadline).toBe(
-      guestSnapshot.serverTime + TURN_TIMEOUT_MS,
+      guestSnapshot.serverTime + TURN_TIMER_MS,
     );
     server.close();
   });
 
-  it("超时代为摸牌的中间快照不再计时（期限已用于这次代作）", () => {
+  it("期限到点代为摸牌的中间快照不再计时（期限已用于这次代作）", () => {
     const { server, clock, host } = createHumanMatchRoom(TURN_SEED, {
       heartbeatTimeoutMs: HEARTBEAT_NEVER_MS,
     });
     host.receive();
-    clock.advance(TURN_TIMEOUT_MS);
+    clock.advance(TURN_TIMER_MS);
     // 第一次代作（摸牌）随后的快照：本回合期限已耗尽，turnDeadline 为 null
     const hostMessages = host.receive();
     expect(hostMessages).toHaveLength(2);
@@ -3238,11 +3238,11 @@ describe("回合计时", () => {
     if (afterKeep.serverTime === undefined) {
       throw new Error("快照没有 serverTime");
     }
-    expect(afterKeep.turnDeadline).toBe(afterKeep.serverTime + TURN_TIMEOUT_MS);
+    expect(afterKeep.turnDeadline).toBe(afterKeep.serverTime + TURN_TIMER_MS);
     server.close();
   });
 
-  it("等待出摸到的牌阶段超时：放弃出牌，手牌保留", () => {
+  it("等待出摸到的牌阶段期限到点：放弃出牌，手牌保留", () => {
     const {
       server,
       clock,
@@ -3263,7 +3263,7 @@ describe("回合计时", () => {
     expect(snapshotOf(drawnMessages).match?.drawnCard).toBeDefined();
     guest.receive();
 
-    clock.advance(TURN_TIMEOUT_MS);
+    clock.advance(TURN_TIMER_MS);
     const hostMessages = host.receive();
     // 放弃出摸到的牌没有事件
     expect("events" in snapshotMessageOf(hostMessages)).toBe(false);
@@ -3291,11 +3291,11 @@ describe("回合计时", () => {
     host.send({ type: "draw" });
     const drawnSnapshot = snapshotMessageOf(host.receive());
     expect(drawnSnapshot.serverTime).toBe(20_000);
-    expect(drawnSnapshot.turnDeadline).toBe(TURN_TIMEOUT_MS);
+    expect(drawnSnapshot.turnDeadline).toBe(TURN_TIMER_MS);
     guest.receive();
 
     // 再过 10 秒（而不是重新计的 30 秒）就到点：代为放弃出摸到的牌
-    clock.advance(TURN_TIMEOUT_MS - 20_000 - 1);
+    clock.advance(TURN_TIMER_MS - 20_000 - 1);
     expect(host.receive()).toEqual([]);
     clock.advance(1);
     const hostMessages = host.receive();
@@ -3317,7 +3317,7 @@ describe("回合计时", () => {
     expect(openingMessage.turnDeadline).toBeNull();
     expect(openingMessage.serverTime).toBe(0);
 
-    clock.advance(TURN_TIMEOUT_MS * 3);
+    clock.advance(TURN_TIMER_MS * 3);
     expect(host.receive()).toEqual([]);
     server.close();
   });
@@ -3353,7 +3353,7 @@ describe("回合计时", () => {
       throw new Error("快照没有 serverTime");
     }
     expect(latest.serverTime).toBe(clock.now());
-    expect(latest.turnDeadline).toBe(latest.serverTime + TURN_TIMEOUT_MS);
+    expect(latest.turnDeadline).toBe(latest.serverTime + TURN_TIMER_MS);
     server.close();
   });
 
@@ -3458,7 +3458,7 @@ describe("回合计时", () => {
   it("时长可注入：注入 5 秒时 5 秒到点代为摸牌并轮到下一位", () => {
     const { server, clock, host, guest, hostPlayerId, guestPlayerId } =
       createHumanMatchRoom(TURN_SEED, {
-        turnTimeoutMs: 5_000,
+        turnTimerMs: 5_000,
         heartbeatTimeoutMs: HEARTBEAT_NEVER_MS,
       });
     host.receive();
@@ -3693,7 +3693,7 @@ describe("自动行动", () => {
     // 它是否重排空闲定时器决定了房间此刻还在不在
     const server = createTestServer({
       clock,
-      // 种子 48：房主断线后纯自动行动能打完一局（一次性枚举，见 notes/handoff.md；
+      // 种子 48：房主断线后纯自动行动能打完一局（一次性枚举；
       // 旧种子 5 在质疑规则下打得太久，超出循环上限）
       random: createFakeRandomSource(48),
       heartbeatTimeoutMs: 24 * 60 * 60 * 1000,
@@ -3727,7 +3727,7 @@ describe("自动行动", () => {
     // 自动行动持续重置空闲计时；对局结束后不再有动作，
     // 结算空闲满 2 小时房间被删除（路人从 room_in_match 变成 room_not_found）。
     // 上限 500 小时：种子 48 的全自动随机对局（随机挑合法动作，含质疑）大约
-    // 22 步结束（一次性枚举，见 notes/handoff.md），步数给足才能等到删除。
+    // 22 步结束（一次性枚举），步数给足才能等到删除。
     let deleted = false;
     for (let i = 0; i < 1000 && !deleted; i += 1) {
       clock.advance(30 * 60 * 1000);
@@ -3843,8 +3843,8 @@ describe("对局中的离开与房间删除", () => {
     ]);
 
     // 先把对局打到结算：真人各发自己视图里的第一个合法动作，轮到 AI 推进
-    //（留守挂机的真人会被回合计时一直代作、每次代作都重排空闲计时，
-    // 对局不会因此空闲删除，所以这里主动打完；取舍见 notes/handoff.md）
+    //（被托管的断线真人会被回合计时一直代作、每次代作都重排空闲计时，
+    // 对局不会因此空闲删除，所以这里主动打完）
     let finished = false;
     let guard = 0;
     const hostId = ids[0] ?? "";
@@ -4215,7 +4215,7 @@ describe("结算与再来一局", () => {
   }
 
   it("结算里房主再来一局：回到大厅，座位（含断线座位）与房规不变，快照不再有 match，之后能加 AI 再开局", () => {
-    // 种子 52：房主 + 断线托管的小明 + AI 能打完一局（一次性枚举，见 notes/handoff.md；
+    // 种子 52：房主 + 断线托管的小明 + AI 能打完一局（一次性枚举；
     // 旧种子 2 在万能牌与 +4 规则下打不完了）
     const { server, host, finalRoom } = driveToResultWithGuestGone(52);
     expect(finalRoom.state).toBe("result");
@@ -4236,7 +4236,7 @@ describe("结算与再来一局", () => {
     expect(room.houseRules).toEqual(finalRoom.houseRules);
     expect(room.hostPlayerId).toBe(finalRoom.hostPlayerId);
 
-    // 回到大厅之后能添加 AI、开始下一局
+    // 回到大厅之后能添加 AI、再来一局
     host.send({ type: "add_ai" });
     const withAi = snapshotOf(host.receive());
     expect(withAi.state).toBe("lobby");
@@ -4387,7 +4387,7 @@ describe("结算与再来一局", () => {
 
   it("结算里最后一名真人断线：座位保留 60 秒，到期移出后房间删除（AI 座位不再保留房间）", () => {
     // 种子 56：房主加两个 AI 能打完一局（一次性枚举；旧种子 145 在万能牌与
-    // +4 规则下打不完了，见 notes/handoff.md）
+    // +4 规则下打不完了）
     const { server, clock, host, roomCode, finalRoom } = driveSoloToResult(
       56,
       2,
@@ -4646,7 +4646,7 @@ describe("重连与挤下线", () => {
     };
   }
 
-  it("对局中断线后凭据重连成功：依次收到原凭据和不带事件的完整快照，座位恢复在线（B1）", () => {
+  it("对局中断线后凭据重连成功：依次收到原凭据和不带事件的完整快照，座位回到在线（B1）", () => {
     const room = createReconnectMatchRoom(1);
     room.guest.close();
     // 房主行动一次：对局事件积到断线的客人名下，重连的第一份快照不带旧事件
@@ -4674,7 +4674,7 @@ describe("重连与挤下线", () => {
     // 手牌是自己的：开局 7 张，断线期间没人动他的牌
     expect(roomAfter.match?.hand).toEqual(room.guestView.hand);
 
-    // 同房间的房主收到座位恢复在线的快照
+    // 同房间的房主收到座位回到在线的快照
     const hostRoom = snapshotOf(room.host.receive());
     expect(
       hostRoom.seats.find((seat) => seat.playerId === room.guestPlayerId)
@@ -4792,7 +4792,7 @@ describe("重连与挤下线", () => {
     server.close();
   });
 
-  it("重连后收回控制权：座位的自动行动定时器被取消，不会被代打（B8）", () => {
+  it("重连后收回控制权：座位的自动行动定时器被取消，不会被托管行动（B8）", () => {
     const room = createReconnectMatchRoom(3);
     room.guest.close();
     // 开局轮到小明，断线后他的托管定时器已排上；房主收到断线快照
@@ -4815,14 +4815,14 @@ describe("重连与挤下线", () => {
     const room = createReconnectMatchRoom(3, {
       heartbeatTimeoutMs: 24 * 60 * 60 * 1000,
     });
-    const TURN_TIMEOUT_MS = 30_000;
+    const TURN_TIMER_MS = 30_000;
     expect(room.guestView.currentPlayerId).toBe(room.guestPlayerId);
     room.guest.close();
     // 断线期间轮到他：托管接管，快照没有期限
     const offline = snapshotMessageOf(room.host.receive());
     expect(offline.turnDeadline).toBeNull();
 
-    // 在托管代打（1.5 秒）之前重连：期限从重连时刻重新起算
+    // 在托管行动（1.5 秒）之前重连：期限从重连时刻重新起算
     room.clock.advance(500);
     const reconnected = room.server.connect();
     reconnected.send({ type: "reconnect", credential: room.guestCredential });
@@ -4833,17 +4833,17 @@ describe("重连与挤下线", () => {
     ]);
     const back = snapshotMessageOf(messages);
     expect(back.serverTime).toBe(500);
-    expect(back.turnDeadline).toBe(500 + TURN_TIMEOUT_MS);
+    expect(back.turnDeadline).toBe(500 + TURN_TIMER_MS);
     snapshotOf(room.host.receive());
 
     // 旧期限早已不在；重连起算的期限到点才代作
-    room.clock.advance(TURN_TIMEOUT_MS - 1);
+    room.clock.advance(TURN_TIMER_MS - 1);
     expect(reconnected.receive()).toEqual([]);
     expect(room.host.receive()).toEqual([]);
 
     room.clock.advance(1);
     const guestMessages = reconnected.receive();
-    // 等待出牌超时：代为摸一张并放弃出摸到的牌，回合交给房主
+    // 等待出牌期限到点：代为摸一张并放弃出摸到的牌，回合交给房主
     expect(eventsOf(guestMessages)).toEqual([
       { type: "drew", playerId: room.guestPlayerId, count: 1 },
     ]);
@@ -5003,7 +5003,7 @@ describe("断线保留与托管", () => {
       "room_snapshot",
     ]);
     const back = snapshotOf(messages);
-    // 位置不变、房主不变、座位恢复在线
+    // 位置不变、房主不变、座位回到在线
     expect(back.seats.map(nicknameOf)).toEqual(["房主", "小明"]);
     expect(back.hostPlayerId).toBe(room.hostPlayerId);
     expect(back.seats.map((seat) => seat.connected)).toEqual([true, true]);
@@ -5095,7 +5095,7 @@ describe("断线保留与托管", () => {
         ?.takeover,
     ).toBe(true);
 
-    // 差 1 毫秒不满 1.5 秒：托管还没有代打
+    // 差 1 毫秒不满 1.5 秒：托管还没有行动
     room.clock.advance(AUTO_DELAY_MS - 1);
     expect(room.host.receive()).toEqual([]);
 
@@ -5227,7 +5227,7 @@ describe("断线保留与托管", () => {
   });
 
   it("房间里只剩一个真人且断线：托管打完，结算 60 秒后移出，没有真人座位时房间删除（B10）", () => {
-    // 种子 48：房主断线后纯自动行动能打完一局（一次性枚举，见 notes/handoff.md）
+    // 种子 48：房主断线后纯自动行动能打完一局（一次性枚举）
     const clock = createFakeClock();
     const server = createTestServer({
       clock,
@@ -5288,7 +5288,7 @@ describe("断线保留与托管", () => {
     reconnected.receive();
     room.host.receive();
 
-    // 推过自动行动延迟：旧连接的关闭没有触发断线分流，小明不被代打
+    // 推过自动行动延迟：旧连接的关闭没有触发断线分流，小明不被托管行动
     room.clock.advance(2 * AUTO_DELAY_MS);
     expect(room.host.receive()).toEqual([]);
     expect(reconnected.receive()).toEqual([]);
@@ -5354,7 +5354,7 @@ describe("断线保留与托管", () => {
     expect(transferred.hostPlayerId).toBe(guestId);
     expect(transferred.seats).toHaveLength(3);
 
-    // 原房主凭原凭据重连：座位恢复在线，房主不转回
+    // 原房主凭原凭据重连：座位回到在线，房主不转回
     const reconnected = room.server.connect();
     reconnected.send({ type: "reconnect", credential: room.hostCredential });
     const messages = reconnected.receive();
@@ -5700,7 +5700,7 @@ describe("AI 贪心策略（整局与托管）", () => {
 
   /**
    * 建一个「房主 + 客人 + aiCount 个 AI」的房间并开始对局。只观战的真人靠
-   * 回合计时的超时代作推进（房里只有一名真人时没有期限，他的回合会永远
+   * 回合计时的期限到点代作推进（房里只有一名真人时没有期限，他的回合会永远
    * 停住，所以观察局放两名真人）；onAutoActionRejected 用来断言策略动作
    * 从不被拒。
    */
@@ -5708,7 +5708,7 @@ describe("AI 贪心策略（整局与托管）", () => {
     seed: number,
     aiCount: number,
     options: {
-      turnTimeoutMs: number;
+      turnTimerMs: number;
       onAutoActionRejected?: (
         playerId: string,
         action: { type: string },
@@ -5730,7 +5730,7 @@ describe("AI 贪心策略（整局与托管）", () => {
       clock,
       random: createFakeRandomSource(seed),
       heartbeatTimeoutMs: DAY,
-      turnTimeoutMs: options.turnTimeoutMs,
+      turnTimerMs: options.turnTimerMs,
       onAutoActionRejected: options.onAutoActionRejected,
     });
     const host = server.connect();
@@ -5768,7 +5768,7 @@ describe("AI 贪心策略（整局与托管）", () => {
     for (const seed of SPECTATOR_SEEDS) {
       const rejected: string[] = [];
       const { server, clock, host, guest } = createSpectatorMatchRoom(seed, 2, {
-        turnTimeoutMs: 1000,
+        turnTimerMs: 1000,
         onAutoActionRejected: (playerId, action, reason) => {
           rejected.push(`${seed}:${playerId}:${action.type}:${reason}`);
         },
@@ -5810,7 +5810,7 @@ describe("AI 贪心策略（整局与托管）", () => {
         hostView: openingHostView,
         guestView: openingGuestView,
       } = createSpectatorMatchRoom(seed, 2, {
-        turnTimeoutMs: DAY,
+        turnTimerMs: DAY,
         onAutoActionRejected: (playerId, action, reason) => {
           rejected.push(`${seed}:${playerId}:${action.type}:${reason}`);
         },
@@ -5818,7 +5818,7 @@ describe("AI 贪心策略（整局与托管）", () => {
       // 需要在驱动里追踪客人的最新视图（他的手牌只有他自己看得到）
       let guestView: MatchView | undefined = openingGuestView;
       let hostView: MatchView | undefined = openingHostView;
-      // 两名真人都按超时默认动作推进（摸牌/保留/选第一个颜色/接受摸牌），
+      // 两名真人都按期限到点的默认动作推进（摸牌/保留/选第一个颜色/接受摸牌），
       // 绝不出牌，直到「客人轮到出牌、手里有 +4、也有当前颜色的牌」出现
       let sceneFound = false;
       let guard = 0;
@@ -6278,8 +6278,8 @@ describe("AI 时机", () => {
   const AUTO_ACTION_DELAY_MS = 1500;
   /** AI 抓 UNO 的时间点：窗口打开后第 2 秒，见 rooms.ts 的 AI_CATCH_UNO_AT_MS */
   const AI_CATCH_UNO_AT_MS = 2_000;
-  /** UNO 窗口时长：3 秒，见 rooms.ts 的 UNO_WINDOW_TIMEOUT_MS */
-  const UNO_WINDOW_MS = 3_000;
+  /** 响应窗口时长（有 UNO 要报）：3 秒，见 rooms.ts 的 UNO_PENDING_WINDOW_TIMEOUT_MS */
+  const UNO_PENDING_WINDOW_MS = 3_000;
   // 心跳超时放大到 24 小时：推进时钟时不被默认 30 秒心跳超时打断
   const HEARTBEAT_NEVER_MS = 24 * 60 * 60 * 1000;
   /**
@@ -6373,8 +6373,8 @@ describe("AI 时机", () => {
   }
 
   /**
-   * 驱动单人房（房主 + 1 个 AI）：直到房主打出手牌倒数第二张、开出
-   * UNO 窗口的那一刻（房主没有报）。返回时窗口开着，抓 UNO 的定时器在跑。
+   * 驱动单人房（房主 + 1 个 AI）：直到房主打出手牌倒数第二张、开出响应
+   * 窗口的那一刻（房主没有报）。返回时窗口开着，抓 UNO 的定时器在跑。
    */
   function driveToHostPenultimate(seed: number): {
     room: SoloMatchRoom;
@@ -6407,7 +6407,7 @@ describe("AI 时机", () => {
           }
           sendActionMessage(host, action);
           const windowView = snapshotOf(host.receive()).match;
-          // UNO 窗口开着：出牌者是房主、没报过、有 UNO 要报
+          // 响应窗口开着：出牌者是房主、没报过、有 UNO 要报
           expect(windowView?.phase).toBe("response_window");
           expect(windowView?.responseWindow).toEqual({
             playerId: room.hostPlayerId,
@@ -6540,7 +6540,7 @@ describe("AI 时机", () => {
 
     // 推进过抓 UNO 的第 2 秒和窗口本来的 3 秒：没有任何 uno_caught，
     // 房主也没被罚摸（轮到谁之后有没有动静取决于这张牌的效果，不写死）
-    clock.advance(UNO_WINDOW_MS * 2);
+    clock.advance(UNO_PENDING_WINDOW_MS * 2);
     const later = host.receive();
     expect(
       batchEventsOf(later).filter((event) => event.type === "uno_caught"),
@@ -6628,7 +6628,7 @@ describe("AI 时机", () => {
 
   /**
    * 种子 35：「房主 + 小明 + AI、跳牌开」的房，双方轮流发第一个合法动作、
-   * AI 靠推进时钟行动，会开出符合条件的 UNO 窗口：出牌者是小明、房主在
+   * AI 靠推进时钟行动，会开出符合条件的响应窗口：出牌者是小明、房主在
    * 窗口里没有跳牌可出（报 UNO 后他的策略没事可做）、且开窗后 999 毫秒内
    * 没有任何动作——说明 AI 若能跳，首排跳牌延迟不小于 1000 毫秒，
    * 出牌者在第 1000 毫秒报 UNO 能抢先触发窗口里的定时器重排。
@@ -6694,10 +6694,10 @@ describe("AI 时机", () => {
   }
 
   /**
-   * 驱动到「出牌者是小明、有 UNO 要报、房主无跳牌可出」的 UNO 窗口，
+   * 驱动到「出牌者是小明、有 UNO 要报、房主无跳牌可出」的响应窗口，
    * 并确认开窗后 999 毫秒内没有任何动作（AI 若能跳，首排延迟 >= 1000 毫秒）。
    */
-  function driveToGuestUnoWindow(seed: number): {
+  function driveToGuestPendingWindow(seed: number): {
     room: ReturnType<typeof createJumpInMatchRoom>;
     windowOpenedAt: number;
   } {
@@ -6755,12 +6755,12 @@ describe("AI 时机", () => {
       hostView = snapshotOf(host.receive()).match ?? hostView;
       guestView = snapshotOf(guest.receive()).match ?? guestView;
     }
-    throw new Error("种子前提不成立：没有驱动到符合条件的 UNO 窗口");
+    throw new Error("种子前提不成立：没有驱动到符合条件的响应窗口");
   }
 
   it("窗口里报 UNO 触发重排：AI 的跳牌仍按开窗时刻起算，不从重排时刻重新起算", () => {
     const { room, windowOpenedAt } =
-      driveToGuestUnoWindow(JUMP_RESCHEDULE_SEED);
+      driveToGuestPendingWindow(JUMP_RESCHEDULE_SEED);
     const { server, clock, guest, aiPlayerId, guestPlayerId } = room;
 
     // 出牌者在开窗后 1000 毫秒报 UNO：跳牌房规开着，窗口保持打开，

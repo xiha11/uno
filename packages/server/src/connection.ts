@@ -7,7 +7,7 @@ import {
   type MatchAction,
   type ServerMessage,
 } from "@uno/shared";
-import { createRoomRegistry } from "./rooms.js";
+import { createRoomRegistry, INVALID_MESSAGE_TEXT } from "./rooms.js";
 import { realRandomSource, type RandomSource } from "./random.js";
 
 // 服务器协议的核心：与传输方式无关。
@@ -72,15 +72,15 @@ export interface ProtocolServerOptions {
   aiJumpInMinDelayMs?: number;
   /** AI 跳牌延迟的上界（不含）；不传用 rooms.ts 的 AI_JUMP_IN_MAX_DELAY_MS */
   aiJumpInMaxDelayMs?: number;
-  /** 回合计时的期限时长；不传用 rooms.ts 的 TURN_TIMEOUT_MS */
-  turnTimeoutMs?: number;
+  /** 回合计时的期限时长；不传用 rooms.ts 的 TURN_TIMER_MS */
+  turnTimerMs?: number;
   /**
    * 大厅和结算断线座位的保留时长（对局中断线房主的转移时限同用这一个）；
    * 不传用 rooms.ts 的 LOBBY_DISCONNECT_GRACE_MS
    */
   lobbyDisconnectGraceMs?: number;
-  /** UNO 窗口（有 UNO 要报）的时长；不传用 rooms.ts 的 UNO_WINDOW_TIMEOUT_MS */
-  unoWindowTimeoutMs?: number;
+  /** 响应窗口（有 UNO 要报）的时长；不传用 rooms.ts 的 UNO_PENDING_WINDOW_TIMEOUT_MS */
+  unoPendingWindowTimeoutMs?: number;
   /** 跳牌窗口（没有 UNO 要报）的时长；不传用 rooms.ts 的 JUMP_IN_WINDOW_TIMEOUT_MS */
   jumpInWindowTimeoutMs?: number;
   /** 自动行动的策略动作被规则引擎拒绝时的回调；不传什么都不做（见 rooms.ts） */
@@ -99,8 +99,8 @@ export const DEFAULT_RATE_LIMIT: RateLimitOptions = {
 
 // 限速错误最多每秒一条，避免被刷屏
 const RATE_LIMIT_ERROR_INTERVAL_MS = 1_000;
-/** 非法消息的固定文案；ws 适配器兜底时也用它 */
-export const INVALID_MESSAGE_TEXT = "消息格式不正确，已被拒绝";
+/** 非法消息的固定文案（定义在 rooms.ts）；ws 适配器兜底时也用它，这里转发导出 */
+export { INVALID_MESSAGE_TEXT };
 const RATE_LIMITED_TEXT = "发送过快，该消息已被丢弃";
 
 export function createProtocolServer(options: ProtocolServerOptions = {}) {
@@ -120,9 +120,9 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
     aiCatchUnoAtMs: options.aiCatchUnoAtMs,
     aiJumpInMinDelayMs: options.aiJumpInMinDelayMs,
     aiJumpInMaxDelayMs: options.aiJumpInMaxDelayMs,
-    turnTimeoutMs: options.turnTimeoutMs,
+    turnTimerMs: options.turnTimerMs,
     lobbyDisconnectGraceMs: options.lobbyDisconnectGraceMs,
-    unoWindowTimeoutMs: options.unoWindowTimeoutMs,
+    unoPendingWindowTimeoutMs: options.unoPendingWindowTimeoutMs,
     jumpInWindowTimeoutMs: options.jumpInWindowTimeoutMs,
     onAutoActionRejected: options.onAutoActionRejected,
   });

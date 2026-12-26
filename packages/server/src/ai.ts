@@ -10,7 +10,7 @@ import type { RandomSource } from "./random.js";
 // AI 贪心策略（issue #12）：AI 座位和被托管的断线真人共用同一套决策。
 // 纯函数：只依赖 getView 给出的视图（自己的手牌和公开信息），随机数由调用方注入；
 // 返回的动作一定在视图的 legalActions 里，没有需要做的事就返回 null。
-// 各条规则和并列取舍的说明见 notes/handoff.md「#12 AI 贪心策略」。
+// 各条规则的取舍写在对应阶段的函数注释里。
 
 /** 质疑的分母：没有能叠加的牌且可以质疑时，用注入的随机源以 1/3 的概率质疑 */
 const CHALLENGE_ONE_IN = 3;
@@ -155,7 +155,7 @@ function chooseChoiceAction(view: MatchView): MatchAction | null {
  * 等待摸牌回应：规格「叠加：有能叠加的牌就叠加。质疑：以 1/3 的概率质疑」——
  * 先叠加（取 legalActions 里的第一张，即 sortHand 序最前的，不消耗随机数）；
  * 没有能叠加的牌且可以质疑时，才用注入的随机源掷 1/3 概率决定质疑；
- * 不质疑就接受摸牌（与规格超时表的默认动作一致）。
+ * 不质疑就接受摸牌（与规格里期限到点的默认动作一致）。
  */
 function chooseDrawResponseAction(
   view: MatchView,
@@ -178,7 +178,7 @@ function chooseDrawResponseAction(
  * 响应窗口：窗口的出牌者报 UNO（报过或换牌窗口没有可报的，返回 null）；
  * 其他玩家能跳就跳，其次抓还没报 UNO 的打出者（已报过时抓必失败，不抓），
  * 都不行就返回 null。报、抓、跳的时机（立刻、第 2 秒、0.6-1.6 秒）由
- * 之后的时机任务在调度层处理，这里只决定「做什么」。
+ * 调度层（rooms.ts）处理，这里只决定「做什么」。
  */
 function chooseWindowAction(view: MatchView): MatchAction | null {
   if (view.legalActions.some((action) => action.type === "call_uno")) {

@@ -169,7 +169,7 @@ function createThreeSeatRoom(
   seed: number,
   options?: {
     houseRules?: HouseRules;
-    turnTimeoutMs?: number;
+    turnTimerMs?: number;
     onAutoActionRejected?: (
       playerId: string,
       action: MatchAction,
@@ -182,7 +182,7 @@ function createThreeSeatRoom(
     clock,
     random: createFakeRandomSource(seed),
     heartbeatTimeoutMs: DAY,
-    turnTimeoutMs: options?.turnTimeoutMs,
+    turnTimerMs: options?.turnTimerMs,
     onAutoActionRejected: options?.onAutoActionRejected,
   });
   const host = server.connect();
@@ -475,7 +475,7 @@ describe("自动行动的按阶段回退", () => {
   });
 
   it("响应窗口阶段不回退：放弃这次自动行动，窗口照常到期关闭", () => {
-    // 种子 0：AI 会在步数上限内打出倒数第二张，开出自己的报 UNO 窗口。
+    // 种子 0：AI 会在步数上限内打出倒数第二张，开出自己的响应窗口（有 UNO 要报）。
     // 替身必须在驱动前就位：报 UNO 的延迟是 0，替身不在就位时窗口会在
     // 打出同一批里被 AI 自己报掉。窗口里的替身返回非法出牌——调度层按
     // 跳牌延迟问一遍策略（顺带消耗一个随机数），到点提交被拒。
@@ -486,11 +486,11 @@ describe("自动行动的按阶段回退", () => {
     const room = createSoloRoom(0);
     let view = room.view;
     for (let guard = 0; guard < 200 && view.phase !== "finished"; guard += 1) {
-      const isAiUnoWindow =
+      const isAiPendingWindow =
         view.phase === "response_window" &&
         view.responseWindow?.playerId === room.aiPlayerId &&
         view.responseWindow?.unoPending === true;
-      if (isAiUnoWindow) {
+      if (isAiPendingWindow) {
         break;
       }
       if (view.currentPlayerId === room.hostPlayerId) {
@@ -747,7 +747,7 @@ describe("定时器回调的异常防护与重试", () => {
 
   it("回合期限定时器回调抛异常：进程不崩、记日志（房间码+用途）、房主随后仍能出牌", () => {
     // 种子 1：房主先手且有牌可出；期限 1 秒
-    const room = createThreeSeatRoom(HOST_FIRST_SEED, { turnTimeoutMs: 1000 });
+    const room = createThreeSeatRoom(HOST_FIRST_SEED, { turnTimerMs: 1000 });
     expect(room.view.currentPlayerId).toBe(room.hostPlayerId);
     expect(room.view.phase).toBe("awaiting_play");
     sharedControl.bombSubmitDraw = true;
