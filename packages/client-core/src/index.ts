@@ -1,3 +1,9 @@
+export {
+  createRoomClient,
+  type LeaveRoomMessage,
+  type RoomClient,
+  type RoomClientOptions,
+} from "./room.js";
 export type { CredentialStorage } from "./storage.js";
 export type { Transport, TransportHandler } from "./transport.js";
 export {
