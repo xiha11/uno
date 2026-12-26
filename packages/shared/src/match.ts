@@ -28,7 +28,8 @@ export type MatchAction =
   | { type: "keep_drawn" } // 放弃出刚摸到的牌
   | { type: "choose_color"; color: Color } // 万能牌落地后选当前颜色
   | { type: "challenge" } // 质疑：被 +4 指到的玩家怀疑出牌者手里仍有同色牌
-  | { type: "accept_draw" }; // 接受被 +4 指到的摸牌
+  | { type: "stack"; cardId: string } // 叠加：出自己的 +2/+4 把累计张数转给下一位（房规）
+  | { type: "accept_draw" }; // 接受被迫摸的牌
 
 /** 动作被拒的原因 */
 export type IllegalActionReason =
@@ -123,6 +124,8 @@ export interface MatchView {
  * previousColor 是打出这张牌之前的当前颜色（质疑成功后恢复用；开局翻出的首张之前
  * 没有颜色，是 null）。challengeable 只对 +4 有意义：打出那一刻打出者手里
  * 是否有打出前当前颜色的牌（质疑成败的判定依据），不出现在任何视图里。
+ * stackDrawCount 是叠加房规下的累计张数（不含这张 +4 自己的 4 张）：叠加一张 +4
+ * 时选完颜色后累计 stackDrawCount + 4；普通打出的万能牌/+4 是 0。
  */
 interface PendingChoice {
   card: Card;
@@ -130,6 +133,7 @@ interface PendingChoice {
   advanceAfterChoice: boolean;
   previousColor: Color | null;
   challengeable: boolean;
+  stackDrawCount: number;
 }
 
 /**
@@ -295,6 +299,7 @@ export function createMatch(options: {
       // 首张之前没有当前颜色，也不存在质疑
       previousColor: null,
       challengeable: false,
+      stackDrawCount: 0,
     };
   } else {
     currentColor = openingCard.color;
@@ -525,12 +530,26 @@ export function getLegalActions(match: Match, playerId: string): MatchAction[] {
     return COLORS.map((color) => ({ type: "choose_color", color }));
   }
   if (state.phase === "awaiting_draw_response") {
-    // 这次摸牌由 +4 造成时，被指到的玩家可以先质疑再决定是否接受摸牌；
-    // 继续叠加由后续 ticket 加入
+    // 规格超时表的顺序：质疑（仅 +4 造成时）、继续叠加（仅开启叠加）、接受摸牌
+    const actions: MatchAction[] = [];
     if (state.pendingDrawFour !== null) {
-      return [{ type: "challenge" }, { type: "accept_draw" }];
+      actions.push({ type: "challenge" });
     }
-    return [{ type: "accept_draw" }];
+    if (state.houseRules.stacking) {
+      // 叠加：上一张是 +2 时只能接 +2；上一张是 +4 时可以接 +2 或 +4；
+      // 万能牌不能用来叠加。出牌合法性不要求颜色相同。
+      const canStackFour = state.pendingDrawFour !== null;
+      for (const card of sortHand(state.hands[index] ?? [])) {
+        if (
+          card.kind === "draw_two" ||
+          (card.kind === "wild_draw_four" && canStackFour)
+        ) {
+          actions.push({ type: "stack", cardId: card.id });
+        }
+      }
+    }
+    actions.push({ type: "accept_draw" });
+    return actions;
   }
   if (state.phase === "awaiting_play_drawn") {
     const drawn = state.drawnCard;
@@ -714,12 +733,20 @@ function resolveActionCard(
 }
 
 /**
- * 一张有颜色的牌落地（hands 里已经移除了这张牌）：产生 played 事件、换当前颜色；
+ * 一张牌落地（hands 里已经移除了这张牌）：产生 played 事件、换当前颜色；
  * 手牌出完则对局结束（功能牌不结算效果），否则结算效果并轮到下一位。
  * 唯一例外是最后一张为 +4：不直接结束，仍进入等待选择，选完颜色后下一位
  * 进入等待摸牌回应——质疑成功时出牌者收回这张牌并摸 4 张，对局才能继续。
+ * stackDrawCount 是叠加房规下已经累计的张数（叠加动作出牌时传入；普通出牌是 0）：
+ * 叠加的 +2 落地后不再让下一位摸牌，而是让下一位带着累计 stackDrawCount + 2
+ * 进入等待摸牌回应；叠加的 +4 进入等待选择，选完颜色后按 stackDrawCount + 4 累计。
  */
-function landCard(state: MatchState, card: Card, hands: Card[][]): MatchResult {
+function landCard(
+  state: MatchState,
+  card: Card,
+  hands: Card[][],
+  stackDrawCount: number,
+): MatchResult {
   const playerId = state.players[state.currentPlayerIndex]?.playerId ?? "";
   const discardPile = [...state.discardPile, { ...card }];
   const events: MatchEvent[] = [
@@ -795,6 +822,7 @@ function landCard(state: MatchState, card: Card, hands: Card[][]): MatchResult {
           advanceAfterChoice: true,
           previousColor,
           challengeable,
+          stackDrawCount,
         },
       }),
       events,
@@ -807,6 +835,30 @@ function landCard(state: MatchState, card: Card, hands: Card[][]): MatchResult {
   ) {
     // 能走到这里的只有功能牌、万能牌和 +4
     throw new Error("对局状态不完整");
+  }
+  if (card.kind === "draw_two" && state.houseRules.stacking) {
+    // 开启叠加时 +2 落地不再直接让下一位摸牌：落地换色后，下一位带着累计
+    // stackDrawCount + 2 张进入等待摸牌回应（+2 不能被质疑）。普通打出的 +2
+    // 的 stackDrawCount 是 0（累计 2），叠加的 +2 带着之前的累计。首张翻出的
+    // +2 不走这里：没有出牌者，直接结算，见 createMatch。
+    const victim = stepFrom(
+      state.direction,
+      state.players.length,
+      state.currentPlayerIndex,
+    );
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "awaiting_draw_response",
+        hands,
+        drawPile: [...state.drawPile],
+        discardPile,
+        currentPlayerIndex: victim,
+        currentColor: card.color,
+        pendingDrawCount: stackDrawCount + 2,
+      }),
+      events,
+    };
   }
   const resolved = resolveActionCard(
     card,
@@ -851,7 +903,41 @@ function playFromHand(
     return { ok: false, reason: "illegal_card" };
   }
   hand.splice(position, 1);
-  return landCard(state, card, hands);
+  return landCard(state, card, hands, 0);
+}
+
+/**
+ * 叠加（等待摸牌回应阶段、开启叠加房规时）：出一张 +2 或 +4 把累计张数转给
+ * 下一位。上一张落地的牌是 +2 时只能接 +2；上一张是 +4 时可以接 +2 或 +4；
+ * 万能牌不能用来叠加；叠加不要求颜色相同。叠加的 +2 落地后累计 +2、轮到下一位、
+ * 仍在等待摸牌回应；叠加的 +4 先进入等待选择，选完颜色后累计 +4、下一位进入
+ * 等待摸牌回应并可以质疑这张 +4（判定依据与普通打出的 +4 相同）。房规关闭时
+ * 这个动作不合法（wrong_phase），与没有这个动作一样。
+ */
+function stackCard(
+  state: MatchState,
+  index: number,
+  cardId: string,
+): MatchResult {
+  if (!state.houseRules.stacking) {
+    return { ok: false, reason: "wrong_phase" };
+  }
+  const hands = state.hands.map((hand) => [...hand]);
+  const hand = hands[index] ?? [];
+  const position = hand.findIndex((card) => card.id === cardId);
+  if (position < 0) {
+    return { ok: false, reason: "unknown_card" };
+  }
+  const card = hand[position]!;
+  // 上一张是 +2（pendingDrawFour 为 null）时只能接 +2；万能牌不能叠加
+  const stackable =
+    card.kind === "draw_two" ||
+    (card.kind === "wild_draw_four" && state.pendingDrawFour !== null);
+  if (!stackable) {
+    return { ok: false, reason: "illegal_card" };
+  }
+  hand.splice(position, 1);
+  return landCard(state, card, hands, state.pendingDrawCount);
 }
 
 /**
@@ -913,6 +999,9 @@ export function submitAction(
   if (state.phase === "awaiting_draw_response") {
     if (action.type === "challenge") {
       return challengeDrawFour(state);
+    }
+    if (action.type === "stack") {
+      return stackCard(state, index, action.cardId);
     }
     if (action.type === "accept_draw") {
       return acceptDraw(state);
@@ -981,11 +1070,12 @@ function challengeDrawFour(state: MatchState): MatchResult {
       ],
     };
   }
-  // 质疑失败：质疑者摸 6 张（重洗规则与摸牌一致），失去回合轮到他的下一位。
+  // 质疑失败：质疑者摸「累计张数 + 2」张（单独一张 +4 时就是 4 + 2 = 6；
+  // 叠加链上按当前累计值加 2），失去回合轮到他的下一位。
   // 能走到这里 challengeable 必为 false：出 +4 的那一刻不是他的最后一张牌
   // （最后一张必定成功，见 landCard），所以他手里还有牌，对局不会结束。
   const outcome = drawCards(
-    6,
+    state.pendingDrawCount + 2,
     hands,
     state.currentPlayerIndex,
     [...state.drawPile],
@@ -1026,7 +1116,8 @@ function chooseColor(state: MatchState, color: Color): MatchResult {
   const playerId = state.players[pending.actorIndex]?.playerId ?? "";
   const events: MatchEvent[] = [{ type: "color_chosen", playerId, color }];
   if (pending.card.kind === "wild_draw_four") {
-    // +4：选完颜色轮到下一位，并让他进入等待摸牌回应（摸 4 张）。
+    // +4：选完颜色轮到下一位，并让他进入等待摸牌回应（普通打出的摸 4 张，
+    // 叠加的摸 pending.stackDrawCount + 4 张）。
     // 质疑成败的判定依据（出 +4 时的手牌事实）一起带进这个阶段；
     // 没有打出前的颜色说明状态不完整（首张 +4 不会落地，开局就重洗重翻）
     if (pending.previousColor === null) {
@@ -1046,7 +1137,7 @@ function chooseColor(state: MatchState, color: Color): MatchResult {
         discardPile: [...state.discardPile],
         currentColor: color,
         currentPlayerIndex: victim,
-        pendingDrawCount: 4,
+        pendingDrawCount: pending.stackDrawCount + 4,
         pendingDrawFour: {
           actorIndex: pending.actorIndex,
           previousColor: pending.previousColor,
@@ -1227,5 +1318,5 @@ function playDrawnCard(
     throw new Error("对局状态不完整");
   }
   hand.splice(position, 1);
-  return landCard(state, drawn, hands);
+  return landCard(state, drawn, hands, 0);
 }
