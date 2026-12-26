@@ -587,6 +587,18 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (room.state !== "match" || match === undefined) {
       return;
     }
+    // 等待选择阶段不随机：选色按 AI 的规则（手里最多的颜色）来
+    const viewer = room.members[0];
+    if (
+      viewer !== undefined &&
+      getView(match, viewer.playerId).phase === "awaiting_choice"
+    ) {
+      commitAction(room, member.playerId, {
+        type: "choose_color",
+        color: pickAutoColor(match, member.playerId),
+      });
+      return;
+    }
     const actions = getLegalActions(match, member.playerId);
     if (actions.length === 0) {
       return;

@@ -1840,6 +1840,8 @@ describe("自动行动", () => {
   const HOST_FIRST_SEED = 1;
   /** 种子 145：房主加两个 AI，AI 先手，房主每次挑第一个合法动作时能打完整局 */
   const TWO_AI_SEED = 145;
+  /** 种子 97：单人房开局首张是万能牌，轮到 AI 选颜色 */
+  const AI_CHOICE_SEED = 97;
   /** 自动行动延迟：1.5 秒，见 rooms.ts 的 AUTO_ACTION_DELAY_MS */
   const AUTO_ACTION_DELAY_MS = 1500;
 
@@ -1878,6 +1880,28 @@ describe("自动行动", () => {
     clock.advance(AUTO_ACTION_DELAY_MS);
     expect(host.receive()).toEqual([]);
     expect(guest.receive()).toEqual([]);
+    server.close();
+  });
+
+  it("AI 轮到选颜色：按 AI 的规则选手里最多的颜色，不随机", () => {
+    // 心跳超时放大：对局推进不被默认 30 秒心跳超时打断
+    const room = createSoloMatchRoom(AI_CHOICE_SEED, 1, {
+      heartbeatTimeoutMs: 24 * 60 * 60 * 1000,
+    });
+    const { server, clock, host, aiPlayerIds, hostView } = room;
+    // 种子前提：开局首张是万能牌，轮到 AI 选颜色
+    expect(hostView.phase).toBe("awaiting_choice");
+    expect(aiPlayerIds).toContain(hostView.currentPlayerId);
+    const aiPlayerId = aiPlayerIds[0] ?? "";
+
+    clock.advance(AUTO_ACTION_DELAY_MS);
+    const hostMessages = host.receive();
+    // 一次性检查（种子 97）：AI 手牌是
+    // green-reverse-2、blue-6、red-5、wild-4、red-8、red-1、wild-3，
+    // 红色 3 张最多，pickAutoColor 取红（平局按红黄绿蓝、无色牌取红的规则）
+    expect(eventsOf(hostMessages)).toEqual([
+      { type: "color_chosen", playerId: aiPlayerId, color: "red" },
+    ]);
     server.close();
   });
 
