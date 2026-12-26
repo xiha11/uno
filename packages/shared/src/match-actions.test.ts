@@ -3020,187 +3020,195 @@ describe("不变量：随机对局检查", () => {
     },
   ];
 
-  it("5 种房规组合 × 两人/四人局 × 3 个种子，全程守住不变量", () => {
-    for (const combo of COMBOS) {
-      for (const playerCount of [2, 4]) {
-        for (let seed = 0; seed < 3; seed += 1) {
-          const playerIds = Array.from(
-            { length: playerCount },
-            (_, index) => `p${index + 1}`,
-          );
-          let match = createMatch({
-            seed,
-            houseRules: combo.houseRules,
-            players: playerIds.map((playerId) => ({ playerId, isAi: false })),
-          });
-          // 随机策略：随机源种子就是对局种子，随机性完全注入
-          let rng = seed >>> 0;
-          const pick = (bound: number): number => {
-            const drawn = nextRandomInt(rng, bound);
-            rng = drawn.state;
-            return drawn.value;
-          };
-          // 各玩家手牌数按事件逐张跟踪（初始值从开局视图取）；弃牌堆张数按事件跟踪，
-          // 摸牌堆张数和摸牌事件对不上时发生了重洗，弃牌堆只剩顶牌 1 张
-          const trackedHands = new Map<string, number>();
-          for (const seat of getView(match, playerIds[0] ?? "").players) {
-            trackedHands.set(seat.playerId, seat.handCount);
-          }
-          const seenPlayed = new Set<string>([openingCardIdOf(match)]);
-          let discardCount = 1;
-          let finished = false;
-          for (let step = 0; step < 1500 && !finished; step += 1) {
-            const view = getView(match, playerIds[0] ?? "");
-            if (view.phase === "finished") {
-              finished = true;
+  // 随机对局的不变量检查计算量大，而 vitest 默认超时只有 5 秒，机器繁忙时会误报
+  it(
+    "5 种房规组合 × 两人/四人局 × 3 个种子，全程守住不变量",
+    { timeout: 60_000 },
+    () => {
+      for (const combo of COMBOS) {
+        for (const playerCount of [2, 4]) {
+          for (let seed = 0; seed < 3; seed += 1) {
+            const playerIds = Array.from(
+              { length: playerCount },
+              (_, index) => `p${index + 1}`,
+            );
+            let match = createMatch({
+              seed,
+              houseRules: combo.houseRules,
+              players: playerIds.map((playerId) => ({ playerId, isAi: false })),
+            });
+            // 随机策略：随机源种子就是对局种子，随机性完全注入
+            let rng = seed >>> 0;
+            const pick = (bound: number): number => {
+              const drawn = nextRandomInt(rng, bound);
+              rng = drawn.state;
+              return drawn.value;
+            };
+            // 各玩家手牌数按事件逐张跟踪（初始值从开局视图取）；弃牌堆张数按事件跟踪，
+            // 摸牌堆张数和摸牌事件对不上时发生了重洗，弃牌堆只剩顶牌 1 张
+            const trackedHands = new Map<string, number>();
+            for (const seat of getView(match, playerIds[0] ?? "").players) {
+              trackedHands.set(seat.playerId, seat.handCount);
             }
-            // 每一步：跟踪的手牌数与视图一致；所有手牌和弃牌堆顶的 id 互不相同；
-            // 弃牌堆顶是首张或某次打出的牌；牌数守恒到 108
-            let handsSum = 0;
-            const ids = new Set<string>();
-            for (const seat of view.players) {
-              const tracked = trackedHands.get(seat.playerId);
-              if (tracked !== undefined) {
-                expect(tracked).toBe(seat.handCount);
+            const seenPlayed = new Set<string>([openingCardIdOf(match)]);
+            let discardCount = 1;
+            let finished = false;
+            for (let step = 0; step < 1500 && !finished; step += 1) {
+              const view = getView(match, playerIds[0] ?? "");
+              if (view.phase === "finished") {
+                finished = true;
               }
-              handsSum += seat.handCount;
-              for (const card of getView(match, seat.playerId).hand) {
-                expect(ids.has(card.id)).toBe(false);
-                ids.add(card.id);
-              }
-            }
-            expect(ids.has(view.discardTop.id)).toBe(false);
-            expect(seenPlayed.has(view.discardTop.id)).toBe(true);
-            expect(handsSum + view.drawPileCount + discardCount).toBe(TOTAL);
-            if (finished) {
-              break;
-            }
-            const pileBefore = view.drawPileCount;
-            let result: ReturnType<typeof submitAction>;
-            if (view.phase === "response_window") {
-              // 响应窗口：其他人的跳牌 + 打出者的报 UNO 里随机挑一个，没有就到期；
-              // 窗口里的动作不计入步数预算（与整局扫描的口径一致）
-              const pool: Array<{ playerId: string; action: MatchAction }> = [];
+              // 每一步：跟踪的手牌数与视图一致；所有手牌和弃牌堆顶的 id 互不相同；
+              // 弃牌堆顶是首张或某次打出的牌；牌数守恒到 108
+              let handsSum = 0;
+              const ids = new Set<string>();
               for (const seat of view.players) {
-                if (seat.playerId === view.currentPlayerId) {
-                  continue;
+                const tracked = trackedHands.get(seat.playerId);
+                if (tracked !== undefined) {
+                  expect(tracked).toBe(seat.handCount);
                 }
-                for (const action of getLegalActions(match, seat.playerId)) {
-                  if (action.type === "play") {
-                    pool.push({ playerId: seat.playerId, action });
+                handsSum += seat.handCount;
+                for (const card of getView(match, seat.playerId).hand) {
+                  expect(ids.has(card.id)).toBe(false);
+                  ids.add(card.id);
+                }
+              }
+              expect(ids.has(view.discardTop.id)).toBe(false);
+              expect(seenPlayed.has(view.discardTop.id)).toBe(true);
+              expect(handsSum + view.drawPileCount + discardCount).toBe(TOTAL);
+              if (finished) {
+                break;
+              }
+              const pileBefore = view.drawPileCount;
+              let result: ReturnType<typeof submitAction>;
+              if (view.phase === "response_window") {
+                // 响应窗口：其他人的跳牌 + 打出者的报 UNO 里随机挑一个，没有就到期；
+                // 窗口里的动作不计入步数预算（与整局扫描的口径一致）
+                const pool: Array<{ playerId: string; action: MatchAction }> =
+                  [];
+                for (const seat of view.players) {
+                  if (seat.playerId === view.currentPlayerId) {
+                    continue;
+                  }
+                  for (const action of getLegalActions(match, seat.playerId)) {
+                    if (action.type === "play") {
+                      pool.push({ playerId: seat.playerId, action });
+                    }
                   }
                 }
-              }
-              for (const action of getLegalActions(
-                match,
-                view.currentPlayerId,
-              )) {
-                if (action.type === "call_uno") {
-                  pool.push({ playerId: view.currentPlayerId, action });
+                for (const action of getLegalActions(
+                  match,
+                  view.currentPlayerId,
+                )) {
+                  if (action.type === "call_uno") {
+                    pool.push({ playerId: view.currentPlayerId, action });
+                  }
                 }
+                const chosen = pool[pick(pool.length + 1)];
+                result =
+                  chosen !== undefined
+                    ? submitAction(match, chosen.playerId, chosen.action)
+                    : expireResponseWindow(match);
+                step -= 1;
+              } else {
+                const playerId = view.currentPlayerId;
+                // 合法动作逐个探测：每个都能提交成功（提交不改入参）
+                const legal = getLegalActions(match, playerId);
+                expect(legal.length).toBeGreaterThan(0);
+                for (const action of legal) {
+                  const probe = submitAction(match, playerId, action);
+                  if (!probe.ok) {
+                    throw new Error(
+                      `合法动作被拒 ${playerId}: ${JSON.stringify(action)} → ${probe.reason}`,
+                    );
+                  }
+                }
+                // 不是当前玩家的非法动作不被接受
+                for (const other of playerIds) {
+                  if (other === playerId) {
+                    continue;
+                  }
+                  const rejected = submitAction(match, other, { type: "draw" });
+                  expect(rejected.ok).toBe(false);
+                  if (!rejected.ok) {
+                    expect(["not_your_turn", "wrong_phase"]).toContain(
+                      rejected.reason,
+                    );
+                  }
+                }
+                result = submitAction(
+                  match,
+                  playerId,
+                  legal[pick(legal.length)]!,
+                );
               }
-              const chosen = pool[pick(pool.length + 1)];
-              result =
-                chosen !== undefined
-                  ? submitAction(match, chosen.playerId, chosen.action)
-                  : expireResponseWindow(match);
-              step -= 1;
-            } else {
-              const playerId = view.currentPlayerId;
-              // 合法动作逐个探测：每个都能提交成功（提交不改入参）
-              const legal = getLegalActions(match, playerId);
-              expect(legal.length).toBeGreaterThan(0);
-              for (const action of legal) {
-                const probe = submitAction(match, playerId, action);
-                if (!probe.ok) {
-                  throw new Error(
-                    `合法动作被拒 ${playerId}: ${JSON.stringify(action)} → ${probe.reason}`,
+              if (!result.ok) {
+                throw new Error(
+                  `策略提交了非法动作（种子 ${seed}，房规 ${combo.name}）: ${result.reason}`,
+                );
+              }
+              // 按事件更新跟踪值，下一步再核对守恒
+              let drewTotal = 0;
+              for (const event of result.events) {
+                if (event.type === "played") {
+                  trackedHands.set(
+                    event.playerId,
+                    (trackedHands.get(event.playerId) ?? 0) - 1,
+                  );
+                  discardCount += 1;
+                  seenPlayed.add(event.card.id);
+                } else if (event.type === "drew") {
+                  trackedHands.set(
+                    event.playerId,
+                    (trackedHands.get(event.playerId) ?? 0) + event.count,
+                  );
+                  drewTotal += event.count;
+                } else if (event.type === "hands_swapped") {
+                  const left = trackedHands.get(event.playerId) ?? 0;
+                  trackedHands.set(
+                    event.playerId,
+                    trackedHands.get(event.targetPlayerId) ?? 0,
+                  );
+                  trackedHands.set(event.targetPlayerId, left);
+                } else if (event.type === "hands_rotated") {
+                  const counts = playerIds.map(
+                    (id) => trackedHands.get(id) ?? 0,
+                  );
+                  for (let seat = 0; seat < playerIds.length; seat += 1) {
+                    const target =
+                      event.direction === "forward"
+                        ? (seat + 1) % playerIds.length
+                        : (seat - 1 + playerIds.length) % playerIds.length;
+                    trackedHands.set(playerIds[target]!, counts[seat]!);
+                  }
+                } else if (event.type === "wild_draw_four_returned") {
+                  discardCount -= 1;
+                  // 出牌者收回那张 +4：手牌 +1（后续的摸 4 张由 drew 事件带）
+                  trackedHands.set(
+                    event.playerId,
+                    (trackedHands.get(event.playerId) ?? 0) + 1,
                   );
                 }
               }
-              // 不是当前玩家的非法动作不被接受
-              for (const other of playerIds) {
-                if (other === playerId) {
-                  continue;
-                }
-                const rejected = submitAction(match, other, { type: "draw" });
-                expect(rejected.ok).toBe(false);
-                if (!rejected.ok) {
-                  expect(["not_your_turn", "wrong_phase"]).toContain(
-                    rejected.reason,
-                  );
-                }
+              const pileAfter = getView(
+                result.match,
+                playerIds[0] ?? "",
+              ).drawPileCount;
+              if (pileAfter !== pileBefore - drewTotal) {
+                // 发生了重洗：弃牌堆只剩顶牌 1 张
+                discardCount = 1;
               }
-              result = submitAction(
-                match,
-                playerId,
-                legal[pick(legal.length)]!,
-              );
+              match = result.match;
             }
-            if (!result.ok) {
-              throw new Error(
-                `策略提交了非法动作（种子 ${seed}，房规 ${combo.name}）: ${result.reason}`,
-              );
+            // 打完的对局里确实打出过牌（seenPlayed 含首张之外还有出牌）
+            if (finished) {
+              expect(seenPlayed.size).toBeGreaterThan(1);
             }
-            // 按事件更新跟踪值，下一步再核对守恒
-            let drewTotal = 0;
-            for (const event of result.events) {
-              if (event.type === "played") {
-                trackedHands.set(
-                  event.playerId,
-                  (trackedHands.get(event.playerId) ?? 0) - 1,
-                );
-                discardCount += 1;
-                seenPlayed.add(event.card.id);
-              } else if (event.type === "drew") {
-                trackedHands.set(
-                  event.playerId,
-                  (trackedHands.get(event.playerId) ?? 0) + event.count,
-                );
-                drewTotal += event.count;
-              } else if (event.type === "hands_swapped") {
-                const left = trackedHands.get(event.playerId) ?? 0;
-                trackedHands.set(
-                  event.playerId,
-                  trackedHands.get(event.targetPlayerId) ?? 0,
-                );
-                trackedHands.set(event.targetPlayerId, left);
-              } else if (event.type === "hands_rotated") {
-                const counts = playerIds.map((id) => trackedHands.get(id) ?? 0);
-                for (let seat = 0; seat < playerIds.length; seat += 1) {
-                  const target =
-                    event.direction === "forward"
-                      ? (seat + 1) % playerIds.length
-                      : (seat - 1 + playerIds.length) % playerIds.length;
-                  trackedHands.set(playerIds[target]!, counts[seat]!);
-                }
-              } else if (event.type === "wild_draw_four_returned") {
-                discardCount -= 1;
-                // 出牌者收回那张 +4：手牌 +1（后续的摸 4 张由 drew 事件带）
-                trackedHands.set(
-                  event.playerId,
-                  (trackedHands.get(event.playerId) ?? 0) + 1,
-                );
-              }
-            }
-            const pileAfter = getView(
-              result.match,
-              playerIds[0] ?? "",
-            ).drawPileCount;
-            if (pileAfter !== pileBefore - drewTotal) {
-              // 发生了重洗：弃牌堆只剩顶牌 1 张
-              discardCount = 1;
-            }
-            match = result.match;
-          }
-          // 打完的对局里确实打出过牌（seenPlayed 含首张之外还有出牌）
-          if (finished) {
-            expect(seenPlayed.size).toBeGreaterThan(1);
           }
         }
       }
-    }
-  });
+    },
+  );
 
   /** 首张翻出的牌 id（不变量检查用） */
   function openingCardIdOf(match: Match): string {
