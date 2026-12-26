@@ -441,7 +441,7 @@ describe("凭据重连与连接状态", () => {
     expect(second.transport.sent).toEqual([
       '{"type":"reconnect","credential":"cred-1"}',
     ]);
-    expect(second.rooms.getLinkState()).toBe("recovering");
+    expect(second.rooms.getLinkState()).toBe("resuming");
   });
 
   it("连接建立时本地没有房间也不发 reconnect，状态是已连接", () => {
@@ -542,11 +542,11 @@ describe("凭据重连与连接状态", () => {
     expect(transport.sent).toEqual([
       '{"type":"reconnect","credential":"cred-1"}',
     ]);
-    expect(rooms.getLinkState()).toBe("recovering");
+    expect(rooms.getLinkState()).toBe("resuming");
     expect(rooms.getRoom()).toEqual(lobbySnapshot()); // 等快照期间保留旧状态
     transport.fireText(lobbyText);
     expect(rooms.getLinkState()).toBe("connected");
-    expect(states).toEqual(["reconnecting", "recovering", "connected"]);
+    expect(states).toEqual(["reconnecting", "resuming", "connected"]);
   });
 
   it("被挤下线（replaced）：回调带上原因，房间、凭据与持久化的房间都清掉", () => {

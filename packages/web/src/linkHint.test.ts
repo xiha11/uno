@@ -13,6 +13,6 @@ describe("连接状态提示", () => {
   });
 
   it("连接已恢复、在等快照时提示正在回到座位", () => {
-    expect(linkHint("recovering")).toBe("正在回到座位…");
+    expect(linkHint("resuming")).toBe("正在回到座位…");
   });
 });

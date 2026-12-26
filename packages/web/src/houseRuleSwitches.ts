@@ -26,7 +26,7 @@ const HOUSE_RULES: ReadonlyArray<{
     key: "stacking",
     label: "叠加",
     description:
-      "被 +2 或 +4 指到时，可以用自己的 +2 或 +4 接下去，把要摸的张数累加给下一位。",
+      "被 +2 或 +4 指到时，可以改出自己的 +2 或 +4，把要摸的张数转给下一位。",
   },
   {
     key: "sevenZero",

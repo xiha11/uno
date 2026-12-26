@@ -8,7 +8,7 @@ export function linkHint(state: RoomLinkState): string | undefined {
   switch (state) {
     case "connected":
       return undefined;
-    case "recovering":
+    case "resuming":
       return "正在回到座位…";
     // reconnecting 是断线正在重试；offline 是还没连上或连接已关，
     // 在房间页出现时同样按断线提示

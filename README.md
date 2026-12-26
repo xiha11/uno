@@ -113,7 +113,7 @@ curl http://localhost:1357/
 ## 代码导读
 
 - `packages/shared/src/`：牌与规则引擎（`match.ts`）、协议消息（`protocol.ts`）、确定性随机数（`random.ts`）。
-- `packages/client-core/src/`：连接与重连（`connection.ts`）、房间与对局状态（`room.ts`）。
+- `packages/client-core/src/`：连接与重连（`client.ts`）、房间与对局状态（`room.ts`）。
 - `packages/server/src/`：入口（`index.ts`）、HTTP 路由（`app.ts`）、WebSocket（`ws.ts`）、房间与连接管理（`rooms.ts`、`connection.ts`）、AI 策略（`ai.ts`）。
 - `packages/web/src/`：页面组件（`HomePage.tsx`、`RoomPage.tsx` 等）与界面状态。
 

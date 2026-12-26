@@ -22,10 +22,10 @@ const TURN_TICK_MS = 1000;
 /**
  * 房间链路的连接状态（比底层连接状态更靠近房间语义）：
  * offline 还没连上或连接已关、reconnecting 断线正在重试、
- * recovering 连接已恢复且已发出 reconnect（在等服务器回快照）、connected 就绪。
+ * resuming 连接已恢复且已发出 reconnect（在等服务器回快照）、connected 就绪。
  */
 export type RoomLinkState =
-  "offline" | "reconnecting" | "recovering" | "connected";
+  "offline" | "reconnecting" | "resuming" | "connected";
 
 /** 连接建立时是否发 reconnect：本地（内存或持久化）还有房间和凭据、且不是主动离开过 */
 export function shouldReconnect(input: {
@@ -158,7 +158,7 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   // 也挡住连接建立时的凭据重连——离开是玩家的明确意图
   let detached = false;
   // 凭据重连已发出、在等服务器回话（room_joined+快照 或 room_not_found）
-  let recovering = false;
+  let resuming = false;
   let linkState: RoomLinkState = "offline";
   const roomListeners = new Set<(next: RoomSnapshot | undefined) => void>();
   const matchEventListeners = new Set<(events: MatchEvent[]) => void>();
@@ -197,12 +197,12 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
         credential !== undefined &&
         shouldReconnect({ room: knownRoom, credential, detached })
       ) {
-        recovering = true;
+        resuming = true;
         client.send({ type: "reconnect", credential });
-        setLinkState("recovering");
+        setLinkState("resuming");
         return;
       }
-      recovering = false;
+      resuming = false;
       setLinkState("connected");
       return;
     }
@@ -300,7 +300,7 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     // 采纳的快照持久化：刷新后凭它判断这个标签页还有没有房间（凭据重连用）
     roomStorage?.write(message.room);
     // 快照到手即链路就绪（凭据重连取回快照后回到已连接）
-    recovering = false;
+    resuming = false;
     setLinkState("connected");
     // 快照附带的对局事件存下来（每次只有自上次快照以来的新事件，这里累积成完整列表）；
     // 批次里有开局事件说明新对局开始，旧对局的事件作废
@@ -321,19 +321,19 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     // 房间空闲过期不是请求被拒，是房间终结通知：单独处理，不进通用错误通道
     if (message.code === ERROR_CODES.ROOM_EXPIRED) {
       forgetRoom();
-      recovering = false;
+      resuming = false;
       setLinkState("connected");
       for (const listener of expiredListeners) {
         listener();
       }
       return;
     }
-    if (recovering && message.code === ERROR_CODES.ROOM_NOT_FOUND) {
+    if (resuming && message.code === ERROR_CODES.ROOM_NOT_FOUND) {
       // 凭据重连被拒：座位已随断线被移出、房间已删除或座位已被接管。
       // 清掉本地房间与凭据，走「房间丢失」通道让界面回首页提示；
       // 不进通用错误通道（玩家并没有填错房间码）
       forgetRoom();
-      recovering = false;
+      resuming = false;
       setLinkState("connected");
       for (const listener of roomLostListeners) {
         listener();
@@ -348,7 +348,7 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   client.onMessageType("kicked", (message) => {
     // 被移出或被接管后凭据失效：清掉，之后可以凭房间码再次加入
     forgetRoom();
-    recovering = false;
+    resuming = false;
     for (const listener of kickedListeners) {
       listener(message.reason);
     }

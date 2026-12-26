@@ -57,7 +57,7 @@ export default function RoomPage() {
   if (room === undefined) {
     // 刷新后正在找回座位：显示等待提示（快照到达后本页自动有数据；
     // 找不回会经「房间丢失」回首页）
-    if (linkState === "recovering") {
+    if (linkState === "resuming") {
       return (
         <section className={appStyles.panel}>
           <p className={appStyles.note}>正在回到座位…</p>
