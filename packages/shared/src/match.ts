@@ -46,6 +46,7 @@ export type MatchEvent =
   | { type: "drew"; playerId: string; count: number } // 摸到了 count 张牌（不含牌的内容）
   | { type: "no_draw"; playerId: string } // 摸牌堆和弃牌堆都空，没有摸到牌，回合结束
   | { type: "skipped"; playerId: string } // 一名玩家被跳过，失去了回合
+  | { type: "direction_reversed"; direction: PlayDirection } // 出牌方向调换后的新方向
   | { type: "finished"; winnerId: string; rankings: MatchRanking[] }; // 对局结束：获胜者和按剩余张数升序的名次
 
 /** 提交动作的结果：非法动作返回原因，不抛异常 */
@@ -446,8 +447,42 @@ function landCard(
       events,
     };
   }
-  // 功能牌：结算效果（反转的两人局等同跳过，所以暂时都按跳过走）
-  const resolved = resolveSkip(state);
+  // +2 的结算在下一个切片补齐：先沿原方向把回合交给下一位
+  if (card.kind === "draw_two") {
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "awaiting_play",
+        hands,
+        drawPile: [...state.drawPile],
+        discardPile,
+        currentPlayerIndex: advanceTurn(state),
+        currentColor: card.color,
+      }),
+      events,
+    };
+  }
+  // 跳过、反转的结算。两人局的反转等同跳过（方向不变，下一位失去回合）。
+  let resolved: {
+    currentPlayerIndex: number;
+    direction: PlayDirection;
+    event: MatchEvent;
+  };
+  if (card.kind === "reverse" && state.players.length > 2) {
+    const direction: PlayDirection =
+      state.direction === "forward" ? "backward" : "forward";
+    resolved = {
+      currentPlayerIndex: stepFrom(
+        direction,
+        state.players.length,
+        state.currentPlayerIndex,
+      ),
+      direction,
+      event: { type: "direction_reversed", direction },
+    };
+  } else {
+    resolved = resolveSkip(state);
+  }
   return {
     ok: true,
     match: nextState(state, {

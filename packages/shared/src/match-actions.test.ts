@@ -295,6 +295,66 @@ describe("功能牌：跳过", () => {
   });
 });
 
+describe("功能牌：反转", () => {
+  // 种子 10：首张是数字牌 yellow-8-2（方向 forward，p1 先手），p1 手里有同色的
+  // yellow-reverse-2。两人局里反转等同跳过：方向不变，p2 失去回合，回合回到 p1。
+  it("两人局里反转等同跳过：不产生方向事件，方向不变", () => {
+    const match = twoPlayerMatch(10);
+    const result = submitAction(match, "p1", {
+      type: "play",
+      cardId: "yellow-reverse-2",
+    });
+    if (!result.ok) {
+      throw new Error(`合法动作被拒：${result.reason}`);
+    }
+    expect(result.events).toEqual([
+      {
+        type: "played",
+        playerId: "p1",
+        card: { id: "yellow-reverse-2", kind: "reverse", color: "yellow" },
+      },
+      { type: "skipped", playerId: "p2" },
+    ]);
+    const view = getView(result.match, "p1");
+    expect(view.currentPlayerId).toBe("p1");
+    expect(view.direction).toBe("forward");
+    expect(view.players.map((seat) => seat.handCount)).toEqual([6, 7]);
+  });
+
+  // 种子 40（三人局）：首张是数字牌 green-5-2（方向 forward，p1 先手），p1 手里有
+  // 同色的 green-reverse-2。反转调换出牌方向，回合沿新方向从 p1 传到 p3。
+  it("三人局里反转调换出牌方向，产生 direction_reversed 事件", () => {
+    const match = createMatch({
+      seed: 40,
+      houseRules: HOUSE_RULES,
+      players: [
+        { playerId: "p1", isAi: false },
+        { playerId: "p2", isAi: false },
+        { playerId: "p3", isAi: false },
+      ],
+    });
+    const result = submitAction(match, "p1", {
+      type: "play",
+      cardId: "green-reverse-2",
+    });
+    if (!result.ok) {
+      throw new Error(`合法动作被拒：${result.reason}`);
+    }
+    expect(result.events).toEqual([
+      {
+        type: "played",
+        playerId: "p1",
+        card: { id: "green-reverse-2", kind: "reverse", color: "green" },
+      },
+      { type: "direction_reversed", direction: "backward" },
+    ]);
+    const view = getView(result.match, "p1");
+    expect(view.direction).toBe("backward");
+    expect(view.currentPlayerId).toBe("p3");
+    expect(view.currentColor).toBe("green");
+  });
+});
+
 describe("摸牌", () => {
   // 种子 21：p1 先手，弃牌堆顶 red-5-1（当前颜色 red），摸牌堆顶是 blue-5-2，
   // 与弃牌堆顶同数字，摸到后能出。
