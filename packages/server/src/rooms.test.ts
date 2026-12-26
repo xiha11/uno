@@ -68,6 +68,7 @@ interface MatchRoom {
   clock: FakeClock;
   host: FakeClient;
   guest: FakeClient;
+  roomCode: string;
   hostPlayerId: string;
   guestPlayerId: string;
   aiPlayerId: string;
@@ -109,6 +110,7 @@ function createMatchRoom(
     clock,
     host,
     guest,
+    roomCode,
     hostPlayerId: hostRoom.you.playerId,
     guestPlayerId: guestRoom.you.playerId,
     aiPlayerId,
@@ -120,6 +122,7 @@ function createMatchRoom(
 interface SoloMatchRoom {
   server: TestServer;
   clock: FakeClock;
+  roomCode: string;
   host: FakeClient;
   hostPlayerId: string;
   aiPlayerIds: string[];
@@ -135,6 +138,7 @@ function createSoloMatchRoom(seed: number, aiCount: number): SoloMatchRoom {
   });
   const host = server.connect();
   host.send({ type: "create_room", nickname: "房主" });
+  const roomCode = snapshotOf(host.receive()).roomCode;
   host.receive();
   const aiPlayerIds: string[] = [];
   for (let i = 0; i < aiCount; i += 1) {
@@ -153,6 +157,7 @@ function createSoloMatchRoom(seed: number, aiCount: number): SoloMatchRoom {
   return {
     server,
     clock,
+    roomCode,
     host,
     hostPlayerId: hostView.players.find((seat) => !seat.isAi)?.playerId ?? "",
     aiPlayerIds,
@@ -1104,6 +1109,40 @@ describe("开始对局", () => {
     ]);
     server.close();
   });
+
+  it("开局快照附带开局事件：match_started 在前，两位真人收到的一致", () => {
+    const server = createServer(1);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+    host.send({ type: "add_ai" });
+    host.receive();
+    guest.receive();
+    host.send({ type: "start_match" });
+    const hostMessages = host.receive();
+    const guestMessages = guest.receive();
+    const opening = eventsOf(hostMessages);
+    if (opening === undefined) {
+      throw new Error("开局快照没有附带事件");
+    }
+    expect(opening[0]?.type).toBe("match_started");
+    const first = opening[0];
+    if (first?.type !== "match_started") {
+      throw new Error("开局第一个事件不是 match_started");
+    }
+    // 事件里的首张与快照里对局视图的弃牌堆顶一致
+    expect(first.openingCard.id).toBe(
+      snapshotOf(hostMessages).match?.discardTop.id,
+    );
+    expect(["forward", "backward"]).toContain(first.direction);
+    // 事件是公共信息：两位真人收到的一致
+    expect(eventsOf(guestMessages)).toEqual(opening);
+    server.close();
+  });
 });
 
 describe("对局动作", () => {
@@ -1478,6 +1517,53 @@ describe("自动行动", () => {
     expect(seatAfter?.connected).toBe(false);
     server.close();
   });
+
+  it("自动行动重置空闲计时：全员断线的对局在自动行动进行期间不会空闲过期，结束后仍会过期删除", () => {
+    const clock = createFakeClock();
+    // 自动行动延迟 1 小时：第一次自动行动落在 2 小时空闲过期之前，
+    // 它是否重排空闲定时器决定了房间此刻还在不在
+    const server = createTestServer({
+      clock,
+      // 种子 5：房主断线后纯自动行动能打完一局（一次性枚举，见 notes/handoff.md）
+      random: createFakeRandomSource(5),
+      heartbeatTimeoutMs: 24 * 60 * 60 * 1000,
+      autoActionDelayMs: 60 * 60 * 1000,
+    });
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    host.send({ type: "add_ai" });
+    host.receive();
+    host.send({ type: "start_match" });
+    host.receive();
+    host.close();
+
+    const stranger = server.connect();
+    /** 路人凭码加入探测房间是否存在：对局/结算 → room_in_match，删除后 → room_not_found */
+    const probe = (): string => {
+      stranger.send({ type: "join_room", roomCode, nickname: "路人" });
+      const messages = stranger.receive();
+      const first = messages[0];
+      if (first?.type !== "error") {
+        throw new Error("探测没有收到错误");
+      }
+      return first.code;
+    };
+
+    // 断线满 2.5 小时房间还在：1 小时和 2 小时时的自动行动各自重排了空闲定时器
+    clock.advance(2 * 60 * 60 * 1000 + 30 * 60 * 1000);
+    expect(probe()).toBe("room_in_match");
+
+    // 自动行动持续重置空闲计时；对局结束后不再有动作，
+    // 结算空闲满 2 小时房间被删除（路人从 room_in_match 变成 room_not_found）
+    let deleted = false;
+    for (let i = 0; i < 500 && !deleted; i += 1) {
+      clock.advance(30 * 60 * 1000);
+      deleted = probe() === "room_not_found";
+    }
+    expect(deleted).toBe(true);
+    server.close();
+  });
 });
 
 describe("对局中的离开与房间删除", () => {
@@ -1609,6 +1695,181 @@ describe("对局中的离开与房间删除", () => {
   });
 });
 
+// 心跳超时放大到 24 小时：整局由假时钟推进，不被心跳超时打断
+const WHOLE_MATCH_HEARTBEAT_NEVER_MS = 24 * 60 * 60 * 1000;
+
+interface WholeMatchDrive {
+  server: TestServer;
+  clock: FakeClock;
+  host: FakeClient;
+  guest: FakeClient;
+  roomCode: string;
+  winnerId: string;
+  /** 每位真人的完整收件记录（JSON 行） */
+  logs: string[][];
+  /** 每位真人的视图部分（room 对象）里出现过的牌 id */
+  viewIds: Set<string>[];
+  /** 事件里公开过的牌：所有 played 的牌加开局弃牌堆顶 */
+  publicIds: Set<string>;
+  /** 每位真人按收到顺序排的事件 JSON 序列 */
+  eventLines: string[][];
+  /** 每位真人收到的最后一份快照；整局打完后就是结算快照 */
+  finalRooms: (RoomSnapshot | undefined)[];
+  /** 每位真人最后一份带事件的快照所附带的事件；整局打完后是结束那一批 */
+  lastEvents: (MatchEvent[] | undefined)[];
+}
+
+/**
+ * 从开始对局一路驱动到「已结束」：真人发各自视图里 legalActions 的第一个动作，
+ * AI 靠推进时钟；沿途对每条收到的消息做过滤检查。
+ */
+function driveWholeMatch(seed: number): WholeMatchDrive {
+  const room = createMatchRoom(seed, {
+    heartbeatTimeoutMs: WHOLE_MATCH_HEARTBEAT_NEVER_MS,
+  });
+  const { server, clock, host, guest, roomCode, hostPlayerId, guestPlayerId } =
+    room;
+  const clients = [host, guest];
+  const logs: string[][] = [[], []];
+  const viewIds: Set<string>[] = [new Set(), new Set()];
+  const publicIds = new Set<string>();
+  const eventLines: string[][] = [[], []];
+  const finalRooms: (RoomSnapshot | undefined)[] = [undefined, undefined];
+  const lastEvents: (MatchEvent[] | undefined)[] = [undefined, undefined];
+  const views: (MatchView | undefined)[] = [room.hostView, room.guestView];
+  let winnerId = "";
+  let initialTopSeen = false;
+
+  /** 收走全部挂着的消息，记录并逐条检查；返回各自最新一份对局视图 */
+  const record = (): (MatchView | undefined)[] => {
+    const latest: (MatchView | undefined)[] = [undefined, undefined];
+    for (const [index, client] of clients.entries()) {
+      for (const message of client.receive()) {
+        logs[index].push(JSON.stringify(message));
+        if (message.type !== "room_snapshot") {
+          continue;
+        }
+        finalRooms[index] = message.room;
+        if (message.events !== undefined) {
+          lastEvents[index] = message.events;
+        }
+        const match = message.room.match;
+        if (match === undefined) {
+          continue;
+        }
+        // 视图部分只允许出现自己的手牌、刚摸到的牌和弃牌堆顶
+        const allowed = new Set([
+          ...match.hand.map((card) => card.id),
+          match.discardTop.id,
+          ...(match.drawnCard !== undefined ? [match.drawnCard.id] : []),
+        ]);
+        const roomIds = cardIdsInText(JSON.stringify(message.room));
+        for (const id of roomIds) {
+          expect(allowed.has(id)).toBe(true);
+        }
+        for (const id of roomIds) {
+          viewIds[index].add(id);
+        }
+        if (!initialTopSeen) {
+          // 开局弃牌堆顶是公开信息（尚未有开局事件可下发的阶段）
+          publicIds.add(match.discardTop.id);
+          initialTopSeen = true;
+        }
+        // 事件只带公开信息：drew 只有张数，别人摸到的牌和摸牌堆永不出现
+        for (const event of message.events ?? []) {
+          if (event.type === "played") {
+            expect(Object.keys(event).sort()).toEqual([
+              "card",
+              "playerId",
+              "type",
+            ]);
+            publicIds.add(event.card.id);
+          } else if (event.type === "drew") {
+            expect(Object.keys(event).sort()).toEqual([
+              "count",
+              "playerId",
+              "type",
+            ]);
+            expect("card" in event).toBe(false);
+          } else if (event.type === "no_draw") {
+            expect(Object.keys(event).sort()).toEqual(["playerId", "type"]);
+          } else if (event.type === "finished") {
+            expect(Object.keys(event).sort()).toEqual([
+              "rankings",
+              "type",
+              "winnerId",
+            ]);
+            winnerId = event.winnerId;
+          } else {
+            // 其它公开事件（跳过、反转、开局、选颜色等）：不得携带任何牌的内容
+            expect("card" in event).toBe(false);
+            expect("cards" in event).toBe(false);
+            expect("hand" in event).toBe(false);
+          }
+          eventLines[index].push(JSON.stringify(event));
+        }
+        latest[index] = match;
+      }
+    }
+    return latest;
+  };
+
+  record();
+  let guard = 0;
+  while (views[0]?.phase !== "finished" && guard < 400) {
+    guard += 1;
+    const view = views[0];
+    if (view === undefined) {
+      throw new Error("房主的对局视图丢失");
+    }
+    const current = view.currentPlayerId;
+    const sendFirstAction = (index: number): void => {
+      const action = views[index]?.legalActions[0];
+      if (action === undefined) {
+        throw new Error("轮到真人但没有合法动作");
+      }
+      if (action.type === "play" || action.type === "play_drawn") {
+        clients[index]?.send({ type: action.type, cardId: action.cardId });
+      } else if (action.type === "draw") {
+        clients[index]?.send({ type: "draw" });
+      } else {
+        clients[index]?.send({ type: "keep_drawn" });
+      }
+    };
+    if (current === hostPlayerId) {
+      sendFirstAction(0);
+    } else if (current === guestPlayerId) {
+      sendFirstAction(1);
+    } else {
+      clock.advance(1500);
+    }
+    const latest = record();
+    for (const index of [0, 1]) {
+      views[index] = latest[index] ?? views[index];
+    }
+  }
+  if (views[0]?.phase !== "finished") {
+    throw new Error("对局没有在步数上限内走到已结束");
+  }
+  if (winnerId === "") {
+    throw new Error("整局打完却没有收到结束事件");
+  }
+  return {
+    server,
+    clock,
+    host,
+    guest,
+    roomCode,
+    winnerId,
+    logs,
+    viewIds,
+    publicIds,
+    eventLines,
+    finalRooms,
+    lastEvents,
+  };
+}
+
 describe("整局与过滤不变量", () => {
   /**
    * 三人局（两名真人加一个 AI）能打完的种子是一次性枚举出来的：
@@ -1617,165 +1878,6 @@ describe("整局与过滤不变量", () => {
    * +4 可出之前，摸进手牌的万能牌会一直留在手里，所以随机种子仍有一部分打不完）。
    */
   const WHOLE_MATCH_SEEDS = [9, 24];
-  // 心跳超时放大到 24 小时：整局由假时钟推进，不被心跳超时打断
-  const HEARTBEAT_NEVER_MS = 24 * 60 * 60 * 1000;
-
-  interface WholeMatchDrive {
-    server: TestServer;
-    clock: FakeClock;
-    host: FakeClient;
-    guest: FakeClient;
-    winnerId: string;
-    /** 每位真人的完整收件记录（JSON 行） */
-    logs: string[][];
-    /** 每位真人的视图部分（room 对象）里出现过的牌 id */
-    viewIds: Set<string>[];
-    /** 事件里公开过的牌：所有 played 的牌加开局弃牌堆顶 */
-    publicIds: Set<string>;
-    /** 每位真人按收到顺序排的事件 JSON 序列 */
-    eventLines: string[][];
-  }
-
-  /**
-   * 从开始对局一路驱动到「已结束」：真人发各自视图里 legalActions 的第一个动作，
-   * AI 靠推进时钟；沿途对每条收到的消息做过滤检查。
-   */
-  function driveWholeMatch(seed: number): WholeMatchDrive {
-    const room = createMatchRoom(seed, {
-      heartbeatTimeoutMs: HEARTBEAT_NEVER_MS,
-    });
-    const { server, clock, host, guest, hostPlayerId, guestPlayerId } = room;
-    const clients = [host, guest];
-    const logs: string[][] = [[], []];
-    const viewIds: Set<string>[] = [new Set(), new Set()];
-    const publicIds = new Set<string>();
-    const eventLines: string[][] = [[], []];
-    const views: (MatchView | undefined)[] = [room.hostView, room.guestView];
-    let winnerId = "";
-    let initialTopSeen = false;
-
-    /** 收走全部挂着的消息，记录并逐条检查；返回各自最新一份对局视图 */
-    const record = (): (MatchView | undefined)[] => {
-      const latest: (MatchView | undefined)[] = [undefined, undefined];
-      for (const [index, client] of clients.entries()) {
-        for (const message of client.receive()) {
-          logs[index].push(JSON.stringify(message));
-          if (message.type !== "room_snapshot") {
-            continue;
-          }
-          const match = message.room.match;
-          if (match === undefined) {
-            continue;
-          }
-          // 视图部分只允许出现自己的手牌、刚摸到的牌和弃牌堆顶
-          const allowed = new Set([
-            ...match.hand.map((card) => card.id),
-            match.discardTop.id,
-            ...(match.drawnCard !== undefined ? [match.drawnCard.id] : []),
-          ]);
-          const roomIds = cardIdsInText(JSON.stringify(message.room));
-          for (const id of roomIds) {
-            expect(allowed.has(id)).toBe(true);
-          }
-          for (const id of roomIds) {
-            viewIds[index].add(id);
-          }
-          if (!initialTopSeen) {
-            // 开局弃牌堆顶是公开信息（尚未有开局事件可下发的阶段）
-            publicIds.add(match.discardTop.id);
-            initialTopSeen = true;
-          }
-          // 事件只带公开信息：drew 只有张数，别人摸到的牌和摸牌堆永不出现
-          for (const event of message.events ?? []) {
-            if (event.type === "played") {
-              expect(Object.keys(event).sort()).toEqual([
-                "card",
-                "playerId",
-                "type",
-              ]);
-              publicIds.add(event.card.id);
-            } else if (event.type === "drew") {
-              expect(Object.keys(event).sort()).toEqual([
-                "count",
-                "playerId",
-                "type",
-              ]);
-              expect("card" in event).toBe(false);
-            } else if (event.type === "no_draw") {
-              expect(Object.keys(event).sort()).toEqual(["playerId", "type"]);
-            } else if (event.type === "finished") {
-              expect(Object.keys(event).sort()).toEqual([
-                "rankings",
-                "type",
-                "winnerId",
-              ]);
-              winnerId = event.winnerId;
-            } else {
-              // 其它公开事件（跳过、反转、开局、选颜色等）：不得携带任何牌的内容
-              expect("card" in event).toBe(false);
-              expect("cards" in event).toBe(false);
-              expect("hand" in event).toBe(false);
-            }
-            eventLines[index].push(JSON.stringify(event));
-          }
-          latest[index] = match;
-        }
-      }
-      return latest;
-    };
-
-    record();
-    let guard = 0;
-    while (views[0]?.phase !== "finished" && guard < 400) {
-      guard += 1;
-      const view = views[0];
-      if (view === undefined) {
-        throw new Error("房主的对局视图丢失");
-      }
-      const current = view.currentPlayerId;
-      const sendFirstAction = (index: number): void => {
-        const action = views[index]?.legalActions[0];
-        if (action === undefined) {
-          throw new Error("轮到真人但没有合法动作");
-        }
-        if (action.type === "play" || action.type === "play_drawn") {
-          clients[index]?.send({ type: action.type, cardId: action.cardId });
-        } else if (action.type === "draw") {
-          clients[index]?.send({ type: "draw" });
-        } else {
-          clients[index]?.send({ type: "keep_drawn" });
-        }
-      };
-      if (current === hostPlayerId) {
-        sendFirstAction(0);
-      } else if (current === guestPlayerId) {
-        sendFirstAction(1);
-      } else {
-        clock.advance(1500);
-      }
-      const latest = record();
-      for (const index of [0, 1]) {
-        views[index] = latest[index] ?? views[index];
-      }
-    }
-    if (views[0]?.phase !== "finished") {
-      throw new Error("对局没有在步数上限内走到已结束");
-    }
-    if (winnerId === "") {
-      throw new Error("整局打完却没有收到结束事件");
-    }
-    return {
-      server,
-      clock,
-      host,
-      guest,
-      winnerId,
-      logs,
-      viewIds,
-      publicIds,
-      eventLines,
-    };
-  }
 
   it.each(WHOLE_MATCH_SEEDS)(
     "整局（种子 %i）：两名真人加一个 AI 打到已结束，全程过滤不泄露",
@@ -1806,6 +1908,322 @@ describe("整局与过滤不变量", () => {
     },
   );
 });
+
+describe("结算与再来一局", () => {
+  it.each([9, 24])(
+    "整局（种子 %i）结束：房间切到结算，快照带结算数据且不含手牌内容，结束广播附带 finished 事件",
+    (seed) => {
+      const drive = driveWholeMatch(seed);
+      for (const room of drive.finalRooms) {
+        expect(room?.state).toBe("result");
+        const result = room?.match?.result;
+        if (result === undefined) {
+          throw new Error("结算快照没有结算数据");
+        }
+        // 结算数据只有获胜者和名次两个字段，不含任何手牌内容
+        expect(Object.keys(result).sort()).toEqual(["rankings", "winnerId"]);
+        expect(result.winnerId).toBe(drive.winnerId);
+        // 名次只有玩家 id 和剩余张数
+        for (const ranking of result.rankings) {
+          expect(Object.keys(ranking).sort()).toEqual([
+            "handCount",
+            "playerId",
+          ]);
+        }
+        // 三人局的名次表；按剩余张数升序，获胜者已出完手牌排第一
+        expect(result.rankings).toHaveLength(3);
+        const counts = result.rankings.map((ranking) => ranking.handCount);
+        expect(counts).toEqual([...counts].sort((a, b) => a - b));
+        expect(result.rankings[0]).toEqual({
+          playerId: drive.winnerId,
+          handCount: 0,
+        });
+      }
+      // 结束那一次的广播照常附带事件，最后一个是 finished
+      for (const events of drive.lastEvents) {
+        expect(events?.at(-1)?.type).toBe("finished");
+      }
+      drive.server.close();
+    },
+  );
+});
+describe("结算与再来一局", () => {
+  /** 自动行动延迟：1.5 秒，见 rooms.ts 的 AUTO_ACTION_DELAY_MS */
+  const AUTO_ACTION_DELAY_MS = 1500;
+
+  interface ResultDrive {
+    server: TestServer;
+    clock: FakeClock;
+    host: FakeClient;
+    /** 房主视角的最终（结算）快照 */
+    finalRoom: RoomSnapshot;
+  }
+
+  /**
+   * 小明开局就断线（座位保留、由自动行动托管），房主每次发自己视图里的
+   * 第一个合法动作、其余推进时钟，直到对局结束。
+   */
+  function driveToResultWithGuestGone(seed: number): ResultDrive {
+    const room = createMatchRoom(seed, {
+      heartbeatTimeoutMs: WHOLE_MATCH_HEARTBEAT_NEVER_MS,
+    });
+    const { server, clock, host, guest, hostPlayerId } = room;
+    guest.close();
+    let latest = snapshotOf(host.receive());
+    let view = latest.match;
+    if (view === undefined) {
+      throw new Error("对局中快照没有对局视图");
+    }
+    let guard = 0;
+    while (view.phase !== "finished" && guard < 400) {
+      guard += 1;
+      if (view.currentPlayerId === hostPlayerId) {
+        const action = view.legalActions[0];
+        if (action === undefined) {
+          throw new Error("轮到房主但没有合法动作");
+        }
+        if (action.type === "play" || action.type === "play_drawn") {
+          host.send({ type: action.type, cardId: action.cardId });
+        } else if (action.type === "draw") {
+          host.send({ type: "draw" });
+        } else {
+          host.send({ type: "keep_drawn" });
+        }
+      } else {
+        clock.advance(AUTO_ACTION_DELAY_MS);
+      }
+      latest = snapshotOf(host.receive());
+      const next = latest.match;
+      if (next === undefined) {
+        throw new Error("对局中快照没有对局视图");
+      }
+      view = next;
+    }
+    if (view.phase !== "finished") {
+      throw new Error("对局没有在步数上限内走到已结束");
+    }
+    return { server, clock, host, finalRoom: latest };
+  }
+
+  it("结算里房主再来一局：回到大厅，座位（含断线座位）与房规不变，快照不再有 match，之后能加 AI 再开局", () => {
+    // 种子 2：房主 + 断线托管的小明 + AI 能打完一局（一次性枚举，见 notes/handoff.md）
+    const { server, host, finalRoom } = driveToResultWithGuestGone(2);
+    expect(finalRoom.state).toBe("result");
+    // 种子流程前提：小明在对局中断线，座位保留
+    const guestSeat = finalRoom.seats.find((seat) => seat.nickname === "小明");
+    expect(guestSeat?.connected).toBe(false);
+
+    host.send({ type: "rematch" });
+    const room = snapshotOf(host.receive());
+    expect(room.state).toBe("lobby");
+    expect("match" in room).toBe(false);
+    // 座位与房规不变：断线的小明和 AI 座位都还在，仍然标为断线
+    expect(
+      room.seats.map((seat) => [seat.nickname, seat.isAi, seat.connected]),
+    ).toEqual(
+      finalRoom.seats.map((seat) => [seat.nickname, seat.isAi, seat.connected]),
+    );
+    expect(room.houseRules).toEqual(finalRoom.houseRules);
+    expect(room.hostPlayerId).toBe(finalRoom.hostPlayerId);
+
+    // 回到大厅之后能添加 AI、开始下一局
+    host.send({ type: "add_ai" });
+    const withAi = snapshotOf(host.receive());
+    expect(withAi.state).toBe("lobby");
+    expect(withAi.seats).toHaveLength(finalRoom.seats.length + 1);
+    host.send({ type: "start_match" });
+    const nextMatch = snapshotOf(host.receive());
+    expect(nextMatch.state).toBe("match");
+    expect(nextMatch.match).toBeDefined();
+    server.close();
+  });
+
+  it("结算里非房主发 rematch 收到 not_host；再来一局回到大厅后再发收到 not_in_result", () => {
+    const drive = driveWholeMatch(9);
+    // 结算里非房主发 rematch：拒绝且不下发新快照
+    drive.guest.send({ type: "rematch" });
+    expect(drive.guest.receive()).toEqual([
+      { type: "error", code: "not_host", message: "只有房主可以这样做" },
+    ]);
+    expect(drive.host.receive()).toEqual([]);
+
+    // 房主再来一局回到大厅后，再发 rematch 收到 not_in_result
+    drive.host.send({ type: "rematch" });
+    expect(snapshotOf(drive.host.receive()).state).toBe("lobby");
+    drive.guest.receive();
+    drive.host.send({ type: "rematch" });
+    expect(drive.host.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_in_result",
+        message: "只有对局结束后才能再来一局",
+      },
+    ]);
+    drive.server.close();
+  });
+
+  it("大厅和对局中房主发 rematch 都收到 not_in_result", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    host.receive();
+    host.send({ type: "rematch" });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_in_result",
+        message: "只有对局结束后才能再来一局",
+      },
+    ]);
+    // 对局中同样拒绝
+    host.send({ type: "add_ai" });
+    host.receive();
+    host.send({ type: "start_match" });
+    host.receive();
+    host.send({ type: "rematch" });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_in_result",
+        message: "只有对局结束后才能再来一局",
+      },
+    ]);
+    server.close();
+  });
+
+  /**
+   * 房主加 AI 的房间打到对局结束；种子 145（两个 AI）能打完。
+   * 房主每次发自己视图里的第一个合法动作，AI 靠推进时钟。
+   */
+  function driveSoloToResult(
+    seed: number,
+    aiCount: number,
+  ): {
+    server: TestServer;
+    clock: FakeClock;
+    host: FakeClient;
+    roomCode: string;
+    finalRoom: RoomSnapshot;
+  } {
+    const room = createSoloMatchRoom(seed, aiCount);
+    const { server, clock, host, roomCode, hostPlayerId, hostView } = room;
+    let latest: RoomSnapshot | undefined;
+    let view = hostView;
+    let guard = 0;
+    while (view.phase !== "finished" && guard < 400) {
+      guard += 1;
+      if (view.currentPlayerId === hostPlayerId) {
+        const action = view.legalActions[0];
+        if (action === undefined) {
+          throw new Error("轮到房主但没有合法动作");
+        }
+        if (action.type === "play" || action.type === "play_drawn") {
+          host.send({ type: action.type, cardId: action.cardId });
+        } else if (action.type === "draw") {
+          host.send({ type: "draw" });
+        } else {
+          host.send({ type: "keep_drawn" });
+        }
+      } else {
+        clock.advance(AUTO_ACTION_DELAY_MS);
+      }
+      latest = snapshotOf(host.receive());
+      const next = latest.match;
+      if (next === undefined) {
+        throw new Error("对局中快照没有对局视图");
+      }
+      view = next;
+    }
+    if (latest === undefined || view.phase !== "finished") {
+      throw new Error("对局没有在步数上限内走到已结束");
+    }
+    return { server, clock, host, roomCode, finalRoom: latest };
+  }
+
+  it("结算里非房主断线等同离开：座位释放，其余真人收到少一人的快照", () => {
+    const drive = driveWholeMatch(9);
+    drive.guest.close();
+    const room = snapshotOf(drive.host.receive());
+    expect(room.state).toBe("result");
+    expect(room.seats.map(nicknameOf)).toEqual(["房主", "AI1"]);
+    drive.server.close();
+  });
+
+  it("结算里非房主主动离开等同大厅离开：座位释放，离开者能立刻重新建房", () => {
+    const drive = driveWholeMatch(9);
+    drive.guest.send({ type: "leave_room" });
+    const room = snapshotOf(drive.host.receive());
+    expect(room.state).toBe("result");
+    expect(room.seats.map(nicknameOf)).toEqual(["房主", "AI1"]);
+    // 离开者的连接已解绑：能重新建房
+    drive.guest.send({ type: "create_room", nickname: "小明" });
+    expect(snapshotOf(drive.guest.receive()).state).toBe("lobby");
+    drive.server.close();
+  });
+
+  it("结算里房主断线：房主转给加入最早的真人", () => {
+    const drive = driveWholeMatch(9);
+    drive.host.close();
+    const room = snapshotOf(drive.guest.receive());
+    expect(room.state).toBe("result");
+    expect(room.seats.map(nicknameOf)).toEqual(["小明", "AI1"]);
+    expect(room.hostPlayerId).toBe(room.you.playerId);
+    drive.server.close();
+  });
+
+  it("结算里最后一名真人断线：房间删除，凭码加入收到 room_not_found", () => {
+    const { server, roomCode, finalRoom } = driveSoloToResult(145, 2);
+    expect(finalRoom.state).toBe("result");
+    server.close();
+    const stranger = server.connect();
+    stranger.send({ type: "join_room", roomCode, nickname: "路人" });
+    expect(stranger.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_not_found",
+        message: "房间码不存在，请检查后重试",
+      },
+    ]);
+  });
+
+  it("结算里 add_ai、remove_seat 收到 not_in_lobby，凭房间码加入收到 room_in_match", () => {
+    const drive = driveWholeMatch(9);
+    expect(drive.finalRooms[0]?.state).toBe("result");
+    drive.host.send({ type: "add_ai" });
+    expect(drive.host.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_in_lobby",
+        message: "只有在大厅里才能这样做",
+      },
+    ]);
+    const aiPlayerId =
+      drive.finalRooms[0]?.seats.find((seat) => seat.isAi)?.playerId ?? "";
+    drive.host.send({ type: "remove_seat", playerId: aiPlayerId });
+    expect(drive.host.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_in_lobby",
+        message: "只有在大厅里才能这样做",
+      },
+    ]);
+    const stranger = drive.server.connect();
+    stranger.send({
+      type: "join_room",
+      roomCode: drive.roomCode,
+      nickname: "路人",
+    });
+    expect(stranger.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_in_match",
+        message: "该房间正在对局，暂时无法加入",
+      },
+    ]);
+    drive.server.close();
+  });
+});
+
 describe("断线", () => {
   it("非房主断线等同离开：其余人收到少一人的快照，新连接可凭码再加入", () => {
     const server = createServer(7);

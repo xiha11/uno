@@ -107,6 +107,10 @@ describe("编码", () => {
     );
   });
 
+  it("再来一局消息编码为 JSON 文本", () => {
+    expect(encodeClientMessage({ type: "rematch" })).toBe('{"type":"rematch"}');
+  });
+
   it("带对局事件的快照编码为 JSON 文本", () => {
     const room: RoomSnapshot = {
       roomCode: "AB2D",
@@ -315,6 +319,21 @@ describe("解码客户端消息", () => {
       ok: true,
       message: { type: "keep_drawn" },
     });
+  });
+
+  it("再来一局消息解码成功，多余字段忽略", () => {
+    expect(decodeClientMessage('{"type":"rematch","extra":1}')).toEqual({
+      ok: true,
+      message: { type: "rematch" },
+    });
+  });
+
+  it.each([
+    ["再来一局 type 拼错", '{"type":"remach"}'],
+    ["再来一局 type 是数字", '{"type":42}'],
+    ["再来一局不是对象", '"rematch"'],
+  ])("再来一局非法输入（%s）返回失败", (_name, text) => {
+    expect(decodeClientMessage(text)).toEqual({ ok: false });
   });
 
   it.each([

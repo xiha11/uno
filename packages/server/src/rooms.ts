@@ -16,6 +16,7 @@ import {
   type RoomState,
   createMatch,
   getLegalActions,
+  getOpeningEvents,
   getView,
   submitAction,
 } from "@uno/shared";
@@ -47,6 +48,7 @@ const ROOM_FULL_TEXT = "房间已满（最多 8 个座位）";
 const NOT_HOST_TEXT = "只有房主可以这样做";
 const ROOM_EXPIRED_TEXT = "房间因长时间空闲已关闭";
 const NOT_IN_LOBBY_TEXT = "只有在大厅里才能这样做";
+const NOT_IN_RESULT_TEXT = "只有对局结束后才能再来一局";
 const NOT_ENOUGH_PLAYERS_TEXT = "至少需要 2 名玩家才能开始";
 const ROOM_IN_MATCH_TEXT = "该房间正在对局，暂时无法加入";
 const ALREADY_IN_ROOM_TEXT = "你已经在房间里了，请先离开当前房间";
@@ -81,7 +83,7 @@ interface Room {
   houseRules: HouseRules;
   /** AI 昵称序号：房间级计数器，只增不减，保证同一房间里 AI 不重名 */
   nextAiNumber: number;
-  /** 进行中的对局；房间状态是 "match" 时存在，成员与开局时的座位一一对应 */
+  /** 进行中的对局；房间状态是 "match" 或 "result" 时存在，成员与开局时的座位一一对应 */
   match?: Match;
   /** 空闲过期定时器的取消函数；每次状态变化重排 */
   cancelIdleTimer: () => void;
@@ -176,8 +178,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       houseRules: { ...room.houseRules },
       you: { playerId: viewer.playerId },
     };
-    if (room.state === "match" && room.match !== undefined) {
-      // 对局视图按收件人过滤：自己的手牌完整可见，别人只有张数
+    if (
+      (room.state === "match" || room.state === "result") &&
+      room.match !== undefined
+    ) {
+      // 对局视图按收件人过滤：自己的手牌完整可见，别人只有张数；结算里继续带（含 result）
       snapshot.match = getView(room.match, viewer.playerId);
     }
     return snapshot;
@@ -515,6 +520,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       return result;
     }
     room.match = result.match;
+    // 规则引擎进入已结束：房间切到结算，对局对象保留，快照继续带各人的结算视图
+    if (getView(result.match, playerId).phase === "finished") {
+      room.state = "result";
+    }
     appendEvents(room, result.events);
     touchRoom(room);
     broadcastSnapshot(room);
@@ -602,6 +611,36 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
   }
 
+  /** 再来一局：仅房主、仅结算；房间带着座位和房规回到大厅，对局清掉 */
+  function handleRematch(session: Session): void {
+    const room = sessionRooms.get(session);
+    if (room === undefined) {
+      // 不在房间里就不是房主
+      sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
+      return;
+    }
+    const host = room.members.find(
+      (current) => current.playerId === room.hostPlayerId,
+    );
+    if (host === undefined || host.session !== session) {
+      sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
+      return;
+    }
+    if (room.state !== "result") {
+      // 只有对局结束后才能再来一局
+      sendError(session, ERROR_CODES.NOT_IN_RESULT, NOT_IN_RESULT_TEXT);
+      return;
+    }
+    room.state = "lobby";
+    room.match = undefined;
+    // 对局的事件队列随对局一起清掉，下一局从开局事件重新开始
+    for (const member of room.members) {
+      member.pendingEvents = [];
+    }
+    touchRoom(room);
+    broadcastSnapshot(room);
+  }
+
   /** 开始对局：仅房主、仅大厅、至少 2 名玩家；对局对象存在房间上 */
   function handleStartMatch(session: Session): void {
     const room = sessionRooms.get(session);
@@ -639,9 +678,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     });
     room.state = "match";
     room.match = match;
+    // 开局事件（match_started 加首张效果）随开局那次广播下发
+    appendEvents(room, getOpeningEvents(match));
     touchRoom(room);
     broadcastSnapshot(room);
-    // 开始对局那一次暂不附带开局事件（getOpeningEvents 尚未从 @uno/shared 导出）
     scheduleAutoActionIfNeeded(room);
   }
 
@@ -665,6 +705,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
           return;
         case "start_match":
           handleStartMatch(session);
+          return;
+        case "rematch":
+          handleRematch(session);
           return;
         case "play":
         case "draw":
