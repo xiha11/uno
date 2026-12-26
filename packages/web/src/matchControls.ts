@@ -1,8 +1,10 @@
 import { playableCardIds, type Card, type MatchView } from "@uno/client-core";
 
 // 牌桌操作区的纯函数：我的手牌每张是什么状态、此刻该显示哪些操作。
-// 输入只有对局视图和「我是谁」，与连接状态无关——按钮和手牌点击的
-// 可用性（未连接时禁用）由组件按连接状态再加一层。
+// 输入是对局视图、「我是谁」和连接状态——对局视图里没有连接信息，而快照在
+// 断线期间会过期（服务器可能已把回合交给托管 AI），所以催我出牌的显示
+// （手牌高亮、回合标记、窗口提示）都带 connected：不是「已连接」时一律不催，
+// 让位给房间页顶部的连接状态提示；按钮点击的可用性（未连接时禁用）由组件再加一层。
 // 「哪些牌可以出」的计算在 client-core（playableCardIds），这里只做显示状态。
 
 /** 手牌卡面的显示状态：与 CardFace 的 state 取值一致 */
@@ -17,13 +19,19 @@ export type HandCardState = "playable" | "dimmed" | "normal";
  * 响应窗口且能跳牌（窗口可跳、legalActions 里有 play 动作）：能跳的牌
  * playable，其余 dimmed；其它情况（窗口里不能跳、不轮到我、叠加房规关闭、
  * 已结束等）全部正常。
+ * 连接状态不是「已连接」（options.connected 为 false）时一律不高亮：
+ * 本来会 playable 的牌按所在阶段的不可出样式显示（变暗或正常）——断线期间
+ * 快照可能已过期，不能看起来像还能出牌。
  */
 export function handCardStates(
   match: MatchView,
   meId: string,
-  options?: { stacking?: boolean },
+  options?: { stacking?: boolean; connected?: boolean },
 ): Map<string, HandCardState> {
   const states = new Map<string, HandCardState>();
+  // 本来会 playable 的牌此刻显示成什么：未连接时按不可出的样式显示
+  const playableState: HandCardState =
+    options?.connected === false ? "dimmed" : "playable";
   // 响应窗口（issue #16 跳牌）：规则引擎保证窗口里给我的 legalActions 只含
   // 我能跳的牌的 play（和抓 UNO），能跳就高亮这些牌、其余变暗；不能跳
   // （窗口不可跳或没有 play 动作）时手牌维持原样，不打扰等待
@@ -34,7 +42,7 @@ export function handCardStates(
       states.set(
         card.id,
         canJump && playable.has(card.id)
-          ? "playable"
+          ? playableState
           : canJump
             ? "dimmed"
             : "normal",
@@ -46,7 +54,7 @@ export function handCardStates(
   if (myTurn && match.phase === "awaiting_play") {
     const playable = playableCardIds(match);
     for (const card of match.hand) {
-      states.set(card.id, playable.has(card.id) ? "playable" : "dimmed");
+      states.set(card.id, playable.has(card.id) ? playableState : "dimmed");
     }
     return states;
   }
@@ -62,7 +70,7 @@ export function handCardStates(
   ) {
     const stackable = playableCardIds(match);
     for (const card of match.hand) {
-      states.set(card.id, stackable.has(card.id) ? "playable" : "dimmed");
+      states.set(card.id, stackable.has(card.id) ? playableState : "dimmed");
     }
     return states;
   }
@@ -70,8 +78,11 @@ export function handCardStates(
     myTurn && match.phase === "awaiting_play_drawn"
       ? match.drawnCard?.id
       : undefined;
+  // 等待出摸到的牌阶段没有「变暗」样式：未连接时刚摸到的那张按普通样式显示
+  const drawnState: HandCardState =
+    options?.connected === false ? "normal" : "playable";
   for (const card of match.hand) {
-    states.set(card.id, card.id === drawnCardId ? "playable" : "normal");
+    states.set(card.id, card.id === drawnCardId ? drawnState : "normal");
   }
   return states;
 }
@@ -160,6 +171,24 @@ export function challengeControl(
 }
 
 /**
+ * 当前玩家座位牌上的回合标记；不显示时是 undefined。
+ * 当前玩家是这个座位：轮到我是「轮到你出牌」（催促文案），轮到别人是「出牌中」。
+ * 连接状态不是「已连接」（connected 为 false）时不显示——断线期间快照可能
+ * 已过期（服务器可能已把回合交给托管 AI），催促文案让位给房间页顶部的
+ * 连接状态提示；回合计时同样不显示（见 MatchTable）。
+ */
+export function turnBadge(
+  match: MatchView,
+  seatPlayerId: string,
+  options: { meId: string; connected: boolean },
+): string | undefined {
+  if (!options.connected || match.currentPlayerId !== seatPlayerId) {
+    return undefined;
+  }
+  return seatPlayerId === options.meId ? "轮到你出牌" : "出牌中";
+}
+
+/**
  * 响应窗口期间操作区的等待提示；不该显示时是 undefined。
  * 只在可跳的窗口（responseWindow.jumpIn 为 true）里显示——跳牌房规关闭时
  * 界面没有任何变化（有 UNO 要报的响应窗口的报/抓 UNO 按钮由
@@ -168,11 +197,17 @@ export function challengeControl(
  * 窗口的出牌者；我是这次窗口的出牌者（是有 UNO 要报的响应窗口且还没报时
  * 预告报 UNO 按钮——7/0 换牌后的窗口 unoPending 为 false，报 UNO 永远
  * 不可用，不带后缀）。
+ * 连接状态不是「已连接」（connected 为 false）时不显示：「可以跳牌！点
+ * 高亮的牌抢先打出」同样属于催促文案，且此时手牌不再高亮。
  */
 export function responseWindowHint(
   match: MatchView,
   meId: string,
+  connected = true,
 ): string | undefined {
+  if (!connected) {
+    return undefined;
+  }
   if (match.phase !== "response_window") {
     return undefined;
   }
