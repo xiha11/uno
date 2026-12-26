@@ -58,6 +58,8 @@ export interface ProtocolServerOptions {
   clock?: Clock;
   /** 随机源：生成房间码、凭据、随机昵称；注入方式和 clock 一样 */
   random?: RandomSource;
+  /** AI 和托管断线真人的自动行动延迟；不传用 rooms.ts 的 AUTO_ACTION_DELAY_MS */
+  autoActionDelayMs?: number;
 }
 
 export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 30_000;
@@ -81,7 +83,11 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
 
   // 房间等业务模块只依赖会话接口。通路层负责心跳、限速和解码，
   // 解码成功的消息在 dispatchMessage 里按 type 分发出去。
-  const rooms = createRoomRegistry({ random, clock });
+  const rooms = createRoomRegistry({
+    random,
+    clock,
+    autoActionDelayMs: options.autoActionDelayMs,
+  });
 
   return {
     accept(connection: Connection): ConnectionHandler {

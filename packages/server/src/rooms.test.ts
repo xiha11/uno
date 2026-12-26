@@ -63,6 +63,111 @@ function cardIdsInText(text: string): string[] {
   return ids;
 }
 
+interface MatchRoom {
+  server: TestServer;
+  clock: FakeClock;
+  host: FakeClient;
+  guest: FakeClient;
+  hostPlayerId: string;
+  guestPlayerId: string;
+  aiPlayerId: string;
+  hostView: MatchView;
+  guestView: MatchView;
+}
+
+/** 建一个「房主 + 小明 + AI」的房间并开始对局，返回开局后的对局视图 */
+function createMatchRoom(seed: number): MatchRoom {
+  const clock = createFakeClock();
+  const server = createTestServer({
+    clock,
+    random: createFakeRandomSource(seed),
+  });
+  const host = server.connect();
+  host.send({ type: "create_room", nickname: "房主" });
+  const roomCode = snapshotOf(host.receive()).roomCode;
+  const guest = server.connect();
+  guest.send({ type: "join_room", roomCode, nickname: "小明" });
+  guest.receive();
+  host.receive();
+  host.send({ type: "add_ai" });
+  const aiPlayerId = snapshotOf(host.receive()).seats[2]?.playerId ?? "";
+  guest.receive();
+  host.send({ type: "start_match" });
+  const hostRoom = snapshotOf(host.receive());
+  const guestRoom = snapshotOf(guest.receive());
+  const hostView = hostRoom.match;
+  const guestView = guestRoom.match;
+  if (hostView === undefined || guestView === undefined) {
+    throw new Error("开局后没有对局视图");
+  }
+  return {
+    server,
+    clock,
+    host,
+    guest,
+    hostPlayerId: hostRoom.you.playerId,
+    guestPlayerId: guestRoom.you.playerId,
+    aiPlayerId,
+    hostView,
+    guestView,
+  };
+}
+
+interface SoloMatchRoom {
+  server: TestServer;
+  clock: FakeClock;
+  host: FakeClient;
+  hostPlayerId: string;
+  aiPlayerIds: string[];
+  hostView: MatchView;
+}
+
+/** 建一个「房主 + 多个 AI」的房间并开始对局；种子 145（两个 AI）能打完整局 */
+function createSoloMatchRoom(seed: number, aiCount: number): SoloMatchRoom {
+  const clock = createFakeClock();
+  const server = createTestServer({
+    clock,
+    random: createFakeRandomSource(seed),
+  });
+  const host = server.connect();
+  host.send({ type: "create_room", nickname: "房主" });
+  host.receive();
+  const aiPlayerIds: string[] = [];
+  for (let i = 0; i < aiCount; i += 1) {
+    host.send({ type: "add_ai" });
+    const seat = snapshotOf(host.receive()).seats.at(-1);
+    if (seat === undefined) {
+      throw new Error("添加 AI 后没有座位");
+    }
+    aiPlayerIds.push(seat.playerId);
+  }
+  host.send({ type: "start_match" });
+  const hostView = snapshotOf(host.receive()).match;
+  if (hostView === undefined) {
+    throw new Error("开局后没有对局视图");
+  }
+  return {
+    server,
+    clock,
+    host,
+    hostPlayerId: hostView.players.find((seat) => !seat.isAi)?.playerId ?? "",
+    aiPlayerIds,
+    hostView,
+  };
+}
+
+/** 取消息组里第一份带 events 的快照附带的对局事件；没有就返回 undefined */
+function eventsOf(messages: ServerMessage[]): MatchEvent[] | undefined {
+  const found = messages.find(
+    (message) =>
+      message.type === "room_snapshot" && message.events !== undefined,
+  );
+  if (found?.type !== "room_snapshot") {
+    return undefined;
+  }
+  return found.events;
+}
+
 describe("建房", () => {
   it("建房成功：先收到凭据再收到大厅快照，自己是唯一座位和房主", () => {
     const server = createServer(7);
@@ -1003,62 +1108,6 @@ describe("对局动作", () => {
   /** 种子 18：房主先手，摸一张摸到的牌正好能出 */
   const HOST_DRAW_PLAYABLE_SEED = 18;
 
-  interface MatchRoom {
-    server: TestServer;
-    host: FakeClient;
-    guest: FakeClient;
-    hostPlayerId: string;
-    guestPlayerId: string;
-    aiPlayerId: string;
-    hostView: MatchView;
-    guestView: MatchView;
-  }
-
-  /** 建一个「房主 + 小明 + AI」的房间并开始对局，返回开局后的对局视图 */
-  function createMatchRoom(seed: number): MatchRoom {
-    const server = createServer(seed);
-    const host = server.connect();
-    host.send({ type: "create_room", nickname: "房主" });
-    const roomCode = snapshotOf(host.receive()).roomCode;
-    const guest = server.connect();
-    guest.send({ type: "join_room", roomCode, nickname: "小明" });
-    guest.receive();
-    host.receive();
-    host.send({ type: "add_ai" });
-    const aiPlayerId = snapshotOf(host.receive()).seats[2]?.playerId ?? "";
-    guest.receive();
-    host.send({ type: "start_match" });
-    const hostRoom = snapshotOf(host.receive());
-    const guestRoom = snapshotOf(guest.receive());
-    const hostView = hostRoom.match;
-    const guestView = guestRoom.match;
-    if (hostView === undefined || guestView === undefined) {
-      throw new Error("开局后没有对局视图");
-    }
-    return {
-      server,
-      host,
-      guest,
-      hostPlayerId: hostRoom.you.playerId,
-      guestPlayerId: guestRoom.you.playerId,
-      aiPlayerId,
-      hostView,
-      guestView,
-    };
-  }
-
-  /** 取消息组里第一份带 events 的快照附带的对局事件；没有就返回 undefined */
-  function eventsOf(messages: ServerMessage[]): MatchEvent[] | undefined {
-    const found = messages.find(
-      (message) =>
-        message.type === "room_snapshot" && message.events !== undefined,
-    );
-    if (found?.type !== "room_snapshot") {
-      return undefined;
-    }
-    return found.events;
-  }
-
   it("轮到的真人出牌成功：两位真人都收到带事件的新快照，他的手牌少了那张", () => {
     const { server, host, guest, hostPlayerId, hostView } =
       createMatchRoom(HOST_FIRST_SEED);
@@ -1278,6 +1327,151 @@ describe("对局动作", () => {
         message: "现在不能这样操作",
       },
     ]);
+    server.close();
+  });
+});
+
+describe("自动行动", () => {
+  /** 种子 2：AI 先手 */
+  const AI_FIRST_SEED = 2;
+  /** 种子 1：房主先手且有牌可出 */
+  const HOST_FIRST_SEED = 1;
+  /** 种子 145：房主加两个 AI，AI 先手，房主每次挑第一个合法动作时能打完整局 */
+  const TWO_AI_SEED = 145;
+  /** 自动行动延迟：1.5 秒，见 rooms.ts 的 AUTO_ACTION_DELAY_MS */
+  const AUTO_ACTION_DELAY_MS = 1500;
+
+  it("轮到 AI：不到 1.5 秒没有任何变化，到 1.5 秒 AI 行动且真人收到新快照和事件", () => {
+    const { server, clock, host, guest, aiPlayerId, hostView } =
+      createMatchRoom(AI_FIRST_SEED);
+    // 种子前提：先手是 AI
+    expect(hostView.currentPlayerId).toBe(aiPlayerId);
+
+    clock.advance(AUTO_ACTION_DELAY_MS - 1);
+    expect(host.receive()).toEqual([]);
+    expect(guest.receive()).toEqual([]);
+
+    clock.advance(1);
+    const hostMessages = host.receive();
+    const hostRoom = snapshotOf(hostMessages);
+    const events = eventsOf(hostMessages);
+    const firstEvent = events?.[0];
+    if (firstEvent === undefined || !("playerId" in firstEvent)) {
+      throw new Error("AI 行动没有产生带玩家的事件");
+    }
+    expect(firstEvent.playerId).toBe(aiPlayerId);
+    // AI 行动后回合交出去了
+    expect(hostRoom.match?.currentPlayerId).not.toBe(aiPlayerId);
+    const guestMessages = guest.receive();
+    expect(eventsOf(guestMessages)).toEqual(events);
+    expect(snapshotOf(guestMessages).match?.currentPlayerId).not.toBe(
+      aiPlayerId,
+    );
+    server.close();
+  });
+
+  it("轮到在线真人时不排定时器：推进 1.5 秒没有任何变化", () => {
+    const { server, clock, host, guest, hostPlayerId, hostView } =
+      createMatchRoom(HOST_FIRST_SEED);
+    expect(hostView.currentPlayerId).toBe(hostPlayerId);
+    clock.advance(AUTO_ACTION_DELAY_MS);
+    expect(host.receive()).toEqual([]);
+    expect(guest.receive()).toEqual([]);
+    server.close();
+  });
+
+  it("连续多个 AI：每次状态变化恰好一次行动，直到有人出完手牌；结束后推进时钟不再有任何消息", () => {
+    const { server, clock, host, hostPlayerId, aiPlayerIds, hostView } =
+      createSoloMatchRoom(TWO_AI_SEED, 2);
+    // 种子前提：先手是 AI
+    expect(aiPlayerIds).toContain(hostView.currentPlayerId);
+
+    let latestView = hostView;
+    const allEvents: MatchEvent[] = [];
+    let finished = false;
+    let guard = 0;
+    while (guard < 400) {
+      guard += 1;
+      let messages: ServerMessage[];
+      if (latestView.currentPlayerId === hostPlayerId) {
+        // 房主是真人：用快照下发的第一个合法动作出牌
+        const action = latestView.legalActions[0];
+        if (action === undefined) {
+          throw new Error("种子前提不成立：轮到房主但没有合法动作");
+        }
+        if (action.type === "play" || action.type === "play_drawn") {
+          host.send({ type: action.type, cardId: action.cardId });
+        } else if (action.type === "draw") {
+          host.send({ type: "draw" });
+        } else {
+          host.send({ type: "keep_drawn" });
+        }
+        messages = host.receive();
+      } else {
+        clock.advance(AUTO_ACTION_DELAY_MS);
+        messages = host.receive();
+      }
+      // 每次状态变化只有一份新快照：同一次推进里不会被残留定时器触发两次
+      expect(messages).toHaveLength(1);
+      const room = snapshotOf(messages);
+      allEvents.push(...(eventsOf(messages) ?? []));
+      const nextView = room.match;
+      if (nextView === undefined) {
+        throw new Error("对局中快照没有对局视图");
+      }
+      latestView = nextView;
+      if (nextView.phase === "finished") {
+        finished = true;
+        break;
+      }
+    }
+    expect(finished).toBe(true);
+    // 结束事件带获胜者和名次
+    expect(allEvents.at(-1)?.type).toBe("finished");
+    // 对局结束后不再排定时器：大幅推进时钟没有任何新消息
+    clock.advance(60_000);
+    expect(host.receive()).toEqual([]);
+    server.close();
+  });
+
+  it("对局中断线的真人由自动行动接管，其他人的快照里他仍是断线", () => {
+    const { server, clock, host, guest, hostPlayerId, hostView } =
+      createMatchRoom(HOST_FIRST_SEED);
+    // 种子前提：先手是房主
+    expect(hostView.currentPlayerId).toBe(hostPlayerId);
+    const handCountBefore =
+      hostView.players.find((seat) => seat.playerId === hostPlayerId)
+        ?.handCount ?? 0;
+
+    host.close();
+    const afterClose = snapshotOf(guest.receive());
+    expect(afterClose.state).toBe("match");
+    const hostSeat = afterClose.seats.find(
+      (seat) => seat.playerId === hostPlayerId,
+    );
+    expect(hostSeat?.connected).toBe(false);
+    expect(afterClose.seats).toHaveLength(3);
+
+    clock.advance(AUTO_ACTION_DELAY_MS);
+    const guestMessages = guest.receive();
+    const room = snapshotOf(guestMessages);
+    const events = eventsOf(guestMessages);
+    const firstEvent = events?.[0];
+    if (firstEvent === undefined || !("playerId" in firstEvent)) {
+      throw new Error("托管行动没有产生带玩家的事件");
+    }
+    expect(firstEvent.playerId).toBe(hostPlayerId);
+    expect(room.match?.currentPlayerId).not.toBe(hostPlayerId);
+    const handCountAfter = room.match?.players.find(
+      (seat) => seat.playerId === hostPlayerId,
+    )?.handCount;
+    // 断线者确实动过手：打出一张（少一张）或摸进一张（多一张）
+    expect([handCountBefore - 1, handCountBefore + 1]).toContain(
+      handCountAfter,
+    );
+    // 座位还在，仍标记为断线
+    const seatAfter = room.seats.find((seat) => seat.playerId === hostPlayerId);
+    expect(seatAfter?.connected).toBe(false);
     server.close();
   });
 });
