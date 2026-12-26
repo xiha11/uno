@@ -1231,6 +1231,97 @@ describe("最后一张牌", () => {
       0,
     );
   });
+
+  /**
+   * 用「能出就出」策略驱动对局，直到 p1 手里恰好剩一张指定的无色牌且轮到 p1。
+   * 种子是一次性扫描出来的（已删），用例注释里写明对应的步数和牌。
+   */
+  function driveToLastWildCard(
+    seed: number,
+    kind: "wild" | "wild_draw_four",
+  ): { match: Match; cardId: string } {
+    let current = twoPlayerMatch(seed);
+    for (let step = 0; step < MAX_STEPS; step += 1) {
+      const view = getView(current, "p1");
+      if (view.phase === "finished") {
+        throw new Error(`种子 ${seed}：对局在等到最后一张无色牌之前就结束了`);
+      }
+      const hand = view.hand;
+      if (
+        view.currentPlayerId === "p1" &&
+        view.phase === "awaiting_play" &&
+        hand.length === 1 &&
+        hand[0]?.kind === kind
+      ) {
+        return { match: current, cardId: hand[0]!.id };
+      }
+      const playerId = view.currentPlayerId;
+      const result = submitAction(
+        current,
+        playerId,
+        firstAction(getLegalActions(current, playerId)),
+      );
+      if (!result.ok) {
+        throw new Error(`策略提交了非法动作 ${playerId}: ${result.reason}`);
+      }
+      current = result.match;
+    }
+    throw new Error("对局没有在步数上限内等到最后一张无色牌");
+  }
+
+  // 种子 22：21 步后 p1 手里只剩 wild-2 且轮到他。最后一张是万能牌时不用选颜色，
+  // 只有出牌和结束两个事件，不进入等待选择。
+  it("最后一张是万能牌时直接结束：不选颜色、不产生 color_chosen", () => {
+    const { match, cardId } = driveToLastWildCard(22, "wild");
+    const result = submitAction(match, "p1", { type: "play", cardId });
+    if (!result.ok) {
+      throw new Error(`合法动作被拒：${result.reason}`);
+    }
+    expect(result.events).toHaveLength(2);
+    expect(result.events[0]).toEqual({
+      type: "played",
+      playerId: "p1",
+      card: { id: cardId, kind: "wild" },
+    });
+    const finished = result.events[1];
+    if (finished?.type !== "finished") {
+      throw new Error("最后一个事件不是对局结束");
+    }
+    expect(finished.winnerId).toBe("p1");
+    const view = getView(result.match, "p1");
+    expect(view.phase).toBe("finished");
+    expect(view.currentColor).not.toBeNull();
+    expect(view.players.find((seat) => seat.playerId === "p1")?.handCount).toBe(
+      0,
+    );
+  });
+
+  // 种子 87：13 步后 p1 手里只剩 wild_draw_four-4 且轮到他。最后一张是 +4 时
+  // 同样直接结束，不选颜色、不进入等待摸牌回应。
+  it("最后一张是 +4 时直接结束：不选颜色、不需要下一位摸牌", () => {
+    const { match, cardId } = driveToLastWildCard(87, "wild_draw_four");
+    const result = submitAction(match, "p1", { type: "play", cardId });
+    if (!result.ok) {
+      throw new Error(`合法动作被拒：${result.reason}`);
+    }
+    expect(result.events).toHaveLength(2);
+    expect(result.events[0]).toEqual({
+      type: "played",
+      playerId: "p1",
+      card: { id: cardId, kind: "wild_draw_four" },
+    });
+    const finished = result.events[1];
+    if (finished?.type !== "finished") {
+      throw new Error("最后一个事件不是对局结束");
+    }
+    expect(finished.winnerId).toBe("p1");
+    const view = getView(result.match, "p1");
+    expect(view.phase).toBe("finished");
+    expect("pendingDraw" in view).toBe(false);
+    expect(view.players.find((seat) => seat.playerId === "p1")?.handCount).toBe(
+      0,
+    );
+  });
 });
 
 describe("确定性与一致性", () => {
