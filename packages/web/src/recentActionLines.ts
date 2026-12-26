@@ -45,7 +45,9 @@ export function appendRecentActionLines(
   nicknames: ReadonlyArray<NicknameEntry>,
   meId: string,
 ): RecentActionsUpdate {
-  const batchLines = batch.map((event) => describeEvent(event, nicknames, meId));
+  const batchLines = batch.map((event) =>
+    describeEvent(event, nicknames, meId),
+  );
   const keepLast = (rows: string[]): string[] =>
     rows.slice(-RECENT_ACTION_MAX_LINES);
   if (batch.some((event) => event.type === "match_started")) {

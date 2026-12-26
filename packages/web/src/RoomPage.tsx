@@ -31,7 +31,9 @@ import styles from "./Room.module.css";
 // 连接不在「已连接」时三个形态都显示一条状态提示（重连中 / 回到座位中），
 // 对服务器的操作按钮此时禁用（离开是本机动作，保持可用）。
 // 被拒的错误（如 not_host、not_enough_players、not_in_result）在此显示，清除时机
-// 沿用现有机制（路由变化、重新提交）；被踢/过期/重连清理的提示与回首页在 App 与首页。
+// 沿用现有机制（路由变化、重新提交）；对局中（match 形态）的被拒提示由牌桌
+// 操作区显示、几秒自动消失（前端修复五，见 MatchTable/matchErrorHint）；
+// 被踢/过期/重连清理的提示与回首页在 App 与首页。
 
 type CopyState = "idle" | "copied" | "failed";
 
@@ -108,7 +110,10 @@ export default function RoomPage() {
       </p>
     ) : undefined;
 
-  // 对局中：大厅信息收起，只留连接状态、牌桌和离开。
+  // 对局中：大厅信息收起，只留连接状态、牌桌和离开。服务器拒绝的提示由
+  // 牌桌操作区显示（前端修复五：几秒自动消失，不再挂在「离开」按钮下方、
+  // 不把页面顶出滚动条）；「对局数据尚未到达」时还没有操作区，错误照旧
+  // 显示在底部错误区块。
   // 结算状态但结算数据还没到（roomPageView 兜底成对局中）时，同样显示等待提示。
   if (view === "match") {
     return (
@@ -123,7 +128,10 @@ export default function RoomPage() {
             events={matchEvents}
           />
         ) : (
-          <p className={appStyles.note}>对局数据尚未到达，请稍候。</p>
+          <>
+            <p className={appStyles.note}>对局数据尚未到达，请稍候。</p>
+            <ErrorText />
+          </>
         )}
         <button
           type="button"
@@ -132,7 +140,6 @@ export default function RoomPage() {
         >
           离开
         </button>
-        <ErrorText />
       </section>
     );
   }

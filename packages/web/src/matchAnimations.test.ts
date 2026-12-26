@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Card, MatchEvent } from "@uno/client-core";
-import { dealInDirection, incomingEvents } from "./matchAnimations";
+import {
+  dealInDirection,
+  incomingEvents,
+  startsNewMatch,
+} from "./matchAnimations";
 
 const red5: Card = { id: "red-5-1", kind: "number", color: "red", value: 5 };
 const blue7: Card = { id: "blue-7-1", kind: "number", color: "blue", value: 7 };
@@ -68,6 +72,24 @@ describe("事件列表里刚到的部分", () => {
     incomingEvents(previous, current);
     expect(previous).toEqual([started]);
     expect(current).toEqual([started, drewOne]);
+  });
+});
+
+// 开始新对局（前端修复五）：批次里有开局事件时，上一局残留的东西
+// （被拒错误等）要清掉。判定与最近动作文案的清空（appendRecentActionLines）
+// 用同一个事实：match_started。
+describe("是不是开始新对局的批次", () => {
+  it("批次里有开局事件：是", () => {
+    expect(startsNewMatch([started])).toBe(true);
+    expect(startsNewMatch([playedRed5, started])).toBe(true);
+  });
+
+  it("普通批次（出牌、摸牌、跳过等）：不是", () => {
+    expect(startsNewMatch([playedRed5, drewOne])).toBe(false);
+  });
+
+  it("空批次：不是", () => {
+    expect(startsNewMatch([])).toBe(false);
   });
 });
 
