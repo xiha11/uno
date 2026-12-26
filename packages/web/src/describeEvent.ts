@@ -67,6 +67,16 @@ export function describeEvent(
       return `出牌方向反转，现在${directionText(event.direction)}`;
     case "color_chosen":
       return `${playerName(event.playerId, nicknames, meId)} 选择了 ${COLOR_NAMES[event.color]}`;
+    case "challenged":
+      return `${playerName(event.challengerId, nicknames, meId)} 质疑了 ${playerName(event.accusedId, nicknames, meId)}，质疑${event.success ? "成功" : "失败"}`;
+    case "wild_draw_four_returned":
+      return `${playerName(event.playerId, nicknames, meId)} 收回了 +4，当前颜色恢复为 ${COLOR_NAMES[event.color]}`;
+    case "uno_called":
+      return `${playerName(event.playerId, nicknames, meId)} 报了 UNO`;
+    case "uno_caught":
+      return `${playerName(event.byPlayerId, nicknames, meId)} 抓到 ${playerName(event.playerId, nicknames, meId)} 没报 UNO`;
+    case "uno_catch_failed":
+      return `${playerName(event.byPlayerId, nicknames, meId)} 想抓 ${playerName(event.targetPlayerId, nicknames, meId)}的 UNO，但对方已经报过了`;
     case "finished":
       return `${playerName(event.winnerId, nicknames, meId)} 获胜`;
     default:

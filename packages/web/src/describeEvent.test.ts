@@ -122,6 +122,121 @@ describe("对局事件的中文提示", () => {
     expect(describeEvent(event, nicknames, "p1")).toBe("未知玩家 被跳过");
   });
 
+  // 质疑与响应窗口的事件文案（issue #11、#13）。
+  it("质疑成功：质疑者是自己是「你」，被质疑者用昵称", () => {
+    const success: MatchEvent = {
+      type: "challenged",
+      challengerId: "p2",
+      accusedId: "p1",
+      success: true,
+    };
+    expect(describeEvent(success, nicknames, "p2")).toBe(
+      "你 质疑了 阿明，质疑成功",
+    );
+    expect(describeEvent(success, nicknames, "p1")).toBe(
+      "小丽 质疑了 你，质疑成功",
+    );
+  });
+
+  it("质疑失败：成败说法跟随事件，双方按人称替换", () => {
+    const failure: MatchEvent = {
+      type: "challenged",
+      challengerId: "p1",
+      accusedId: "p2",
+      success: false,
+    };
+    expect(describeEvent(failure, nicknames, "p2")).toBe(
+      "阿明 质疑了 你，质疑失败",
+    );
+    expect(describeEvent(failure, nicknames, "p1")).toBe(
+      "你 质疑了 小丽，质疑失败",
+    );
+  });
+
+  it("质疑双方都是别人：都用昵称", () => {
+    const event: MatchEvent = {
+      type: "challenged",
+      challengerId: "p1",
+      accusedId: "p2",
+      success: true,
+    };
+    expect(describeEvent(event, nicknames, "p1")).toBe(
+      "你 质疑了 小丽，质疑成功",
+    );
+  });
+
+  it("+4 被收回：谁收回、当前颜色恢复成什么，自己称「你」", () => {
+    const other: MatchEvent = {
+      type: "wild_draw_four_returned",
+      playerId: "p1",
+      color: "red",
+    };
+    const me: MatchEvent = {
+      type: "wild_draw_four_returned",
+      playerId: "p2",
+      color: "blue",
+    };
+    expect(describeEvent(other, nicknames, "p2")).toBe(
+      "阿明 收回了 +4，当前颜色恢复为 红色",
+    );
+    expect(describeEvent(me, nicknames, "p2")).toBe(
+      "你 收回了 +4，当前颜色恢复为 蓝色",
+    );
+  });
+
+  it("报 UNO：自己和别人两种人称", () => {
+    const other: MatchEvent = { type: "uno_called", playerId: "p1" };
+    const me: MatchEvent = { type: "uno_called", playerId: "p2" };
+    expect(describeEvent(other, nicknames, "p2")).toBe("阿明 报了 UNO");
+    expect(describeEvent(me, nicknames, "p2")).toBe("你 报了 UNO");
+  });
+
+  it("抓 UNO 成功：谁抓到谁没报，双方按人称替换", () => {
+    const otherVsOther: MatchEvent = {
+      type: "uno_caught",
+      playerId: "p1",
+      byPlayerId: "p2",
+    };
+    const caughtMe: MatchEvent = {
+      type: "uno_caught",
+      playerId: "p2",
+      byPlayerId: "p1",
+    };
+    const caughtByOther: MatchEvent = {
+      type: "uno_caught",
+      playerId: "p2",
+      byPlayerId: "p1",
+    };
+    expect(describeEvent(otherVsOther, nicknames, "p2")).toBe(
+      "你 抓到 阿明 没报 UNO",
+    );
+    expect(describeEvent(caughtMe, nicknames, "p1")).toBe(
+      "你 抓到 小丽 没报 UNO",
+    );
+    expect(describeEvent(caughtByOther, nicknames, "p2")).toBe(
+      "阿明 抓到 你 没报 UNO",
+    );
+  });
+
+  it("抓 UNO 抓错：谁想抓谁，对方已报过没有惩罚", () => {
+    const other: MatchEvent = {
+      type: "uno_catch_failed",
+      byPlayerId: "p1",
+      targetPlayerId: "p2",
+    };
+    const me: MatchEvent = {
+      type: "uno_catch_failed",
+      byPlayerId: "p2",
+      targetPlayerId: "p1",
+    };
+    expect(describeEvent(other, nicknames, "p2")).toBe(
+      "阿明 想抓 你的 UNO，但对方已经报过了",
+    );
+    expect(describeEvent(me, nicknames, "p2")).toBe(
+      "你 想抓 阿明的 UNO，但对方已经报过了",
+    );
+  });
+
   it("不认识的事件类型：返回通用提示「对局继续」，不抛错", () => {
     // 之后规则线会新增事件类型；协议宽松解码下旧客户端可能直接收到它们。
     const unknown = {
