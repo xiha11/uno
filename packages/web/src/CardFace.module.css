@@ -95,12 +95,38 @@
   padding: 1.7em 0.4em 0.5em;
 }
 
-.cornerShape {
+/* 左上角角标（issue #19 布局整理）：形状 + 数字/符号小图（万能牌是四色标记、
+   +4 是文字）。手牌重叠后每张只露出左边一截，角标必须落在那一截里 */
+.cornerMark {
   position: absolute;
-  top: 0.35em;
-  left: 0.35em;
+  top: 0.3em;
+  left: 0.4em;
+  display: flex;
+  align-items: center;
+  gap: 0.15em;
+}
+
+.cornerShape {
+  width: 0.95em;
+  height: 0.95em;
+  color: rgb(255 255 255 / 85%);
+}
+
+.cornerGlyph {
+  width: 0.95em;
+  height: 0.95em;
+  color: rgb(255 255 255 / 85%);
+}
+
+.cornerWildMark {
   width: 1.1em;
   height: 1.1em;
+}
+
+.cornerText {
+  font-size: 0.8em;
+  font-weight: 700;
+  line-height: 1;
   color: rgb(255 255 255 / 85%);
 }
 
@@ -138,25 +164,27 @@
   letter-spacing: 0.12em;
 }
 
+/* 万能牌四色标记与 +4 文字：2em/1.4em——加「当前颜色」标记后牌面总高收在卡框内，
+   不再向下溢出压住下方的「弃牌堆」标签（issue #19 布局整理，原 2.4em/1.6em 会溢出） */
 .wildMark {
-  width: 2.4em;
-  height: 2.4em;
+  width: 2em;
+  height: 2em;
 }
 
 .wildText {
-  font-size: 1.6em;
+  font-size: 1.4em;
   font-weight: 700;
   line-height: 1;
   text-shadow: 0 0.05em 0.12em rgb(0 0 0 / 30%);
 }
 
+/* 「当前颜色」标记：缩小到牌面之内（原尺寸在万能牌/+4 上会撑出卡框） */
 .chosenMark {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.2em;
-  margin-top: 0.2em;
-  font-size: 0.6em;
+  gap: 0.1em;
+  font-size: 0.55em;
   font-weight: 600;
 }
 
@@ -164,8 +192,8 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 2em;
-  height: 2em;
+  width: 1.5em;
+  height: 1.5em;
   color: var(--uno-card-ring-color);
   background-color: rgb(255 255 255 / 92%);
   border-radius: 50%;
