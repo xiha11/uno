@@ -1757,117 +1757,117 @@ function driveWholeMatch(seed: number): WholeMatchDrive {
         if (match === undefined) {
           continue;
         }
-          // 视图部分只允许出现自己的手牌、刚摸到的牌和弃牌堆顶
-          const allowed = new Set([
-            ...match.hand.map((card) => card.id),
-            match.discardTop.id,
-            ...(match.drawnCard !== undefined ? [match.drawnCard.id] : []),
-          ]);
-          const roomIds = cardIdsInText(JSON.stringify(message.room));
-          for (const id of roomIds) {
-            expect(allowed.has(id)).toBe(true);
-          }
-          for (const id of roomIds) {
-            viewIds[index].add(id);
-          }
-          if (!initialTopSeen) {
-            // 开局弃牌堆顶是公开信息（尚未有开局事件可下发的阶段）
-            publicIds.add(match.discardTop.id);
-            initialTopSeen = true;
-          }
-          // 事件只带公开信息：drew 只有张数，别人摸到的牌和摸牌堆永不出现
-          for (const event of message.events ?? []) {
-            if (event.type === "played") {
-              expect(Object.keys(event).sort()).toEqual([
-                "card",
-                "playerId",
-                "type",
-              ]);
-              publicIds.add(event.card.id);
-            } else if (event.type === "drew") {
-              expect(Object.keys(event).sort()).toEqual([
-                "count",
-                "playerId",
-                "type",
-              ]);
-              expect("card" in event).toBe(false);
-            } else if (event.type === "no_draw") {
-              expect(Object.keys(event).sort()).toEqual(["playerId", "type"]);
-            } else if (event.type === "finished") {
-              expect(Object.keys(event).sort()).toEqual([
-                "rankings",
-                "type",
-                "winnerId",
-              ]);
-              winnerId = event.winnerId;
-            } else {
-              // 其它公开事件（跳过、反转、开局、选颜色等）：不得携带任何牌的内容
-              expect("card" in event).toBe(false);
-              expect("cards" in event).toBe(false);
-              expect("hand" in event).toBe(false);
-            }
-            eventLines[index].push(JSON.stringify(event));
-          }
-          latest[index] = match;
+        // 视图部分只允许出现自己的手牌、刚摸到的牌和弃牌堆顶
+        const allowed = new Set([
+          ...match.hand.map((card) => card.id),
+          match.discardTop.id,
+          ...(match.drawnCard !== undefined ? [match.drawnCard.id] : []),
+        ]);
+        const roomIds = cardIdsInText(JSON.stringify(message.room));
+        for (const id of roomIds) {
+          expect(allowed.has(id)).toBe(true);
         }
+        for (const id of roomIds) {
+          viewIds[index].add(id);
+        }
+        if (!initialTopSeen) {
+          // 开局弃牌堆顶是公开信息（尚未有开局事件可下发的阶段）
+          publicIds.add(match.discardTop.id);
+          initialTopSeen = true;
+        }
+        // 事件只带公开信息：drew 只有张数，别人摸到的牌和摸牌堆永不出现
+        for (const event of message.events ?? []) {
+          if (event.type === "played") {
+            expect(Object.keys(event).sort()).toEqual([
+              "card",
+              "playerId",
+              "type",
+            ]);
+            publicIds.add(event.card.id);
+          } else if (event.type === "drew") {
+            expect(Object.keys(event).sort()).toEqual([
+              "count",
+              "playerId",
+              "type",
+            ]);
+            expect("card" in event).toBe(false);
+          } else if (event.type === "no_draw") {
+            expect(Object.keys(event).sort()).toEqual(["playerId", "type"]);
+          } else if (event.type === "finished") {
+            expect(Object.keys(event).sort()).toEqual([
+              "rankings",
+              "type",
+              "winnerId",
+            ]);
+            winnerId = event.winnerId;
+          } else {
+            // 其它公开事件（跳过、反转、开局、选颜色等）：不得携带任何牌的内容
+            expect("card" in event).toBe(false);
+            expect("cards" in event).toBe(false);
+            expect("hand" in event).toBe(false);
+          }
+          eventLines[index].push(JSON.stringify(event));
+        }
+        latest[index] = match;
       }
-      return latest;
-    };
+    }
+    return latest;
+  };
 
-    record();
-    let guard = 0;
-    while (views[0]?.phase !== "finished" && guard < 400) {
-      guard += 1;
-      const view = views[0];
-      if (view === undefined) {
-        throw new Error("房主的对局视图丢失");
+  record();
+  let guard = 0;
+  while (views[0]?.phase !== "finished" && guard < 400) {
+    guard += 1;
+    const view = views[0];
+    if (view === undefined) {
+      throw new Error("房主的对局视图丢失");
+    }
+    const current = view.currentPlayerId;
+    const sendFirstAction = (index: number): void => {
+      const action = views[index]?.legalActions[0];
+      if (action === undefined) {
+        throw new Error("轮到真人但没有合法动作");
       }
-      const current = view.currentPlayerId;
-      const sendFirstAction = (index: number): void => {
-        const action = views[index]?.legalActions[0];
-        if (action === undefined) {
-          throw new Error("轮到真人但没有合法动作");
-        }
-        if (action.type === "play" || action.type === "play_drawn") {
-          clients[index]?.send({ type: action.type, cardId: action.cardId });
-        } else if (action.type === "draw") {
-          clients[index]?.send({ type: "draw" });
-        } else {
-          clients[index]?.send({ type: "keep_drawn" });
-        }
-      };
-      if (current === hostPlayerId) {
-        sendFirstAction(0);
-      } else if (current === guestPlayerId) {
-        sendFirstAction(1);
+      if (action.type === "play" || action.type === "play_drawn") {
+        clients[index]?.send({ type: action.type, cardId: action.cardId });
+      } else if (action.type === "draw") {
+        clients[index]?.send({ type: "draw" });
       } else {
-        clock.advance(1500);
+        clients[index]?.send({ type: "keep_drawn" });
       }
-      const latest = record();
-      for (const index of [0, 1]) {
-        views[index] = latest[index] ?? views[index];
-      }
-    }
-    if (views[0]?.phase !== "finished") {
-      throw new Error("对局没有在步数上限内走到已结束");
-    }
-    if (winnerId === "") {
-      throw new Error("整局打完却没有收到结束事件");
-    }
-    return {
-      server,
-      clock,
-      host,
-      guest,
-      roomCode,
-      winnerId,
-      logs,
-      viewIds,
-      publicIds,
-      eventLines,
-      finalRooms,
-      lastEvents,
     };
+    if (current === hostPlayerId) {
+      sendFirstAction(0);
+    } else if (current === guestPlayerId) {
+      sendFirstAction(1);
+    } else {
+      clock.advance(1500);
+    }
+    const latest = record();
+    for (const index of [0, 1]) {
+      views[index] = latest[index] ?? views[index];
+    }
+  }
+  if (views[0]?.phase !== "finished") {
+    throw new Error("对局没有在步数上限内走到已结束");
+  }
+  if (winnerId === "") {
+    throw new Error("整局打完却没有收到结束事件");
+  }
+  return {
+    server,
+    clock,
+    host,
+    guest,
+    roomCode,
+    winnerId,
+    logs,
+    viewIds,
+    publicIds,
+    eventLines,
+    finalRooms,
+    lastEvents,
+  };
 }
 
 describe("整局与过滤不变量", () => {
@@ -2066,7 +2066,7 @@ describe("结算与再来一局", () => {
     const server = createServer(7);
     const host = server.connect();
     host.send({ type: "create_room", nickname: "房主" });
-    const roomCode = snapshotOf(host.receive()).roomCode;
+    host.receive();
     host.send({ type: "rematch" });
     expect(host.receive()).toEqual([
       {
