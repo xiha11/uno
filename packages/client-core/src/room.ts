@@ -1,18 +1,9 @@
-import type { ClientMessage, ErrorMessage, RoomSnapshot } from "@uno/shared";
+import type { ErrorMessage, RoomSnapshot } from "@uno/shared";
 import type { UnoClient } from "./client.js";
 import type { CredentialStorage } from "./storage.js";
 
-// 房间状态与动作：建房、加入、离开，凭据保存与大厅快照订阅。
+// 房间状态与动作：建房、加入、离开、移出座位，凭据保存与大厅快照订阅。
 // 建立在 UnoClient 的收发之上；本模块不感知平台，测试用假传输和假存储（见 testing.ts）。
-
-/**
- * 离开房间的消息。
- * shared 的协议表要到「#5 后端 b」才补上这个类型（两段并行开发），
- * 先在本包按最终线上形状声明；后端落地后应改为从 @uno/shared 导入并删除本声明。
- */
-export interface LeaveRoomMessage {
-  type: "leave_room";
-}
 
 export interface RoomClientOptions {
   /** 底层连接客户端；发送沿用其语义（未连接时丢弃） */
@@ -64,27 +55,23 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     }
   });
 
-  function send(message: ClientMessage | LeaveRoomMessage): void {
-    client.send(message);
-  }
-
   return {
     createRoom(nickname) {
-      send(
+      client.send(
         nickname === undefined
           ? { type: "create_room" }
           : { type: "create_room", nickname },
       );
     },
     joinRoom(roomCode, nickname) {
-      send(
+      client.send(
         nickname === undefined
           ? { type: "join_room", roomCode }
           : { type: "join_room", roomCode, nickname },
       );
     },
     leaveRoom() {
-      send({ type: "leave_room" });
+      client.send({ type: "leave_room" });
       credentialStorage.clear();
       // 未连接时 send 已丢弃消息，但本地状态照清：离开是玩家的明确意图
       if (room !== undefined) {
