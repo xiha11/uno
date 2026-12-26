@@ -1,0 +1,314 @@
+import { describe, expect, it } from "vitest";
+import type { RoomSnapshot, ServerMessage } from "@uno/shared";
+import {
+  createFakeClock,
+  createFakeRandomSource,
+  createTestServer,
+  type FakeClient,
+  type TestServer,
+} from "./testing.js";
+
+// 大厅协议测试：建房、加入、快照、凭据。全部走进程内服务器和假客户端。
+// 随机源注入固定种子，房间码和凭据可复现；时钟只用于心跳通路，不在断言里出现。
+
+// 房间码字符集来自规格：大写字母和数字去掉 0、O、1、I
+const ROOM_CODE_PATTERN = /^[A-HJ-NP-Z2-9]{4}$/;
+const RANDOM_NICKNAME_PATTERN = /^玩家\d{4}$/;
+const SIXTEEN_CHARS = "一二三四五六七八九十一二三四五六";
+const SEVENTEEN_CHARS = "一二三四五六七八九十一二三四五六七";
+
+function createServer(seed: number): TestServer {
+  return createTestServer({
+    clock: createFakeClock(),
+    random: createFakeRandomSource(seed),
+  });
+}
+
+function snapshotOf(messages: ServerMessage[]): RoomSnapshot {
+  const found = messages.find((message) => message.type === "room_snapshot");
+  if (found === undefined || found.type !== "room_snapshot") {
+    throw new Error("没有收到房间快照");
+  }
+  return found.room;
+}
+
+function credentialOf(messages: ServerMessage[]): string {
+  const found = messages.find((message) => message.type === "room_joined");
+  if (found === undefined || found.type !== "room_joined") {
+    throw new Error("没有收到重连凭据");
+  }
+  return found.credential;
+}
+
+describe("建房", () => {
+  it("建房成功：先收到凭据再收到大厅快照，自己是唯一座位和房主", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.send({ type: "create_room" });
+    const messages = client.receive();
+    expect(messages).toHaveLength(2);
+    const room = snapshotOf(messages);
+    expect(room.roomCode).toMatch(ROOM_CODE_PATTERN);
+    expect(room.state).toBe("lobby");
+    expect(room.houseRules).toEqual({
+      stacking: false,
+      sevenZero: false,
+      jumpIn: false,
+    });
+    expect(room.seats).toHaveLength(1);
+    expect(room.seats[0]).toEqual({
+      playerId: expect.any(String),
+      nickname: expect.any(String),
+      isAi: false,
+    });
+    expect(room.hostPlayerId).toBe(room.you.playerId);
+    expect(room.hostPlayerId).toBe(room.seats[0]?.playerId);
+    expect(credentialOf(messages)).toEqual(expect.any(String));
+    server.close();
+  });
+
+  it("同一注入随机源下房间码和凭据可复现", () => {
+    const first = createServer(7);
+    const firstClient = first.connect();
+    firstClient.send({ type: "create_room" });
+    const firstMessages = firstClient.receive();
+    const firstRoomCode = snapshotOf(firstMessages).roomCode;
+    const firstCredential = credentialOf(firstMessages);
+    first.close();
+
+    const second = createServer(7);
+    const secondClient = second.connect();
+    secondClient.send({ type: "create_room" });
+    const secondMessages = secondClient.receive();
+    expect(snapshotOf(secondMessages).roomCode).toBe(firstRoomCode);
+    expect(credentialOf(secondMessages)).toBe(firstCredential);
+    second.close();
+  });
+
+  it("两个真人的凭据不同，先后建的房间房间码也不同", () => {
+    const server = createServer(7);
+    const first = server.connect();
+    first.send({ type: "create_room" });
+    const firstMessages = first.receive();
+    const firstRoomCode = snapshotOf(firstMessages).roomCode;
+    const firstCredential = credentialOf(firstMessages);
+
+    const second = server.connect();
+    second.send({ type: "create_room" });
+    const secondMessages = second.receive();
+    expect(snapshotOf(secondMessages).roomCode).not.toBe(firstRoomCode);
+    expect(credentialOf(secondMessages)).not.toBe(firstCredential);
+    server.close();
+  });
+
+  it("昵称不填时用「玩家」加 4 位数字", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.send({ type: "create_room" });
+    expect(snapshotOf(client.receive()).seats[0]?.nickname).toMatch(
+      RANDOM_NICKNAME_PATTERN,
+    );
+    server.close();
+  });
+
+  it("昵称两侧空白被去掉；全空白的昵称同样用随机昵称", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.send({ type: "create_room", nickname: "  阿明  " });
+    expect(snapshotOf(client.receive()).seats[0]?.nickname).toBe("阿明");
+
+    const blank = server.connect();
+    blank.send({ type: "create_room", nickname: "   " });
+    expect(snapshotOf(blank.receive()).seats[0]?.nickname).toMatch(
+      RANDOM_NICKNAME_PATTERN,
+    );
+    server.close();
+  });
+
+  it("昵称正好 16 个字符被接受", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.send({ type: "create_room", nickname: SIXTEEN_CHARS });
+    expect(snapshotOf(client.receive()).seats[0]?.nickname).toBe(SIXTEEN_CHARS);
+    server.close();
+  });
+
+  it("昵称超过 16 个字符收到 invalid_message，不会进入房间", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.send({ type: "create_room", nickname: SEVENTEEN_CHARS });
+    expect(client.receive()).toEqual([
+      { type: "error", code: "invalid_message", message: expect.any(String) },
+    ]);
+    // 房间没有建出来：之后再建房，座位里没有之前那个超长昵称
+    client.send({ type: "create_room", nickname: "阿明" });
+    const room = snapshotOf(client.receive());
+    expect(room.seats).toHaveLength(1);
+    expect(room.seats[0]?.nickname).toBe("阿明");
+    server.close();
+  });
+
+  it("昵称类型不对收到 invalid_message，服务器不崩溃", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.sendRaw('{"type":"create_room","nickname":42}');
+    expect(client.receive()).toEqual([
+      { type: "error", code: "invalid_message", message: expect.any(String) },
+    ]);
+    client.send({ type: "create_room" });
+    expect(snapshotOf(client.receive()).roomCode).toMatch(ROOM_CODE_PATTERN);
+    server.close();
+  });
+});
+
+describe("加入", () => {
+  it("第二个真人凭码加入后，两人都收到座位一致的新快照", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    const guestMessages = guest.receive();
+    expect(guestMessages).toHaveLength(2);
+    expect(credentialOf(guestMessages)).toEqual(expect.any(String));
+    const guestRoom = snapshotOf(guestMessages);
+
+    const hostRoom = snapshotOf(host.receive());
+    expect(hostRoom.seats).toEqual(guestRoom.seats);
+    expect(hostRoom.seats.map((seat) => seat.nickname)).toEqual([
+      "房主",
+      "小明",
+    ]);
+    expect(guestRoom.roomCode).toBe(roomCode);
+    expect(guestRoom.hostPlayerId).toBe(guestRoom.seats[0]?.playerId);
+    expect(guestRoom.you.playerId).toBe(guestRoom.seats[1]?.playerId);
+    expect(hostRoom.you.playerId).toBe(hostRoom.seats[0]?.playerId);
+    server.close();
+  });
+
+  it("房间码大小写不敏感、首尾空白被忽略", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode: ` ${roomCode.toLowerCase()} ` });
+    const messages = guest.receive();
+    expect(messages).toHaveLength(2);
+    expect(snapshotOf(messages).roomCode).toBe(roomCode);
+    server.close();
+  });
+
+  it("不存在的房间码收到 room_not_found", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.send({ type: "join_room", roomCode: "AB2D" });
+    expect(client.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_not_found",
+        message: "房间码不存在，请检查后重试",
+      },
+    ]);
+    server.close();
+  });
+
+  it.each(["ABC", "AB0D", "ABOD", "A B2", "12", ""])(
+    "房间码格式不合法（%s）收到 invalid_message",
+    (roomCode) => {
+      const server = createServer(7);
+      const client = server.connect();
+      client.send({ type: "join_room", roomCode });
+      expect(client.receive()).toEqual([
+        { type: "error", code: "invalid_message", message: expect.any(String) },
+      ]);
+      server.close();
+    },
+  );
+
+  it("第 9 个真人加入收到 room_full，原有 8 人不会因此收到新快照", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const members: FakeClient[] = [host];
+    for (let i = 1; i < 8; i += 1) {
+      const joiner = server.connect();
+      joiner.send({ type: "join_room", roomCode });
+      members.push(joiner);
+      // 每次正常加入都会广播快照，先清空，只留第 9 人的结果待查
+      for (const member of members) {
+        member.receive();
+      }
+    }
+
+    const ninth = server.connect();
+    ninth.send({ type: "join_room", roomCode });
+    expect(ninth.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_full",
+        message: "房间已满（最多 8 个座位）",
+      },
+    ]);
+    for (const member of members) {
+      expect(member.receive()).toEqual([]);
+    }
+    server.close();
+  });
+
+  it("任何真人收到的全部消息里都不出现别人的凭据", () => {
+    const server = createServer(7);
+    const clients: FakeClient[] = [];
+    const logs: string[][] = [];
+    const credentials: string[] = [];
+
+    // 收走所有还挂着的消息，记进各自的完整收件记录
+    const record = (): void => {
+      for (const [index, client] of clients.entries()) {
+        for (const message of client.receive()) {
+          logs[index].push(JSON.stringify(message));
+        }
+      }
+    };
+
+    const host = server.connect();
+    clients.push(host);
+    logs.push([]);
+    host.send({ type: "create_room" });
+    const hostMessages = host.receive();
+    credentials.push(credentialOf(hostMessages));
+    for (const message of hostMessages) {
+      logs[0].push(JSON.stringify(message));
+    }
+    const roomCode = snapshotOf(hostMessages).roomCode;
+
+    for (let i = 0; i < 5; i += 1) {
+      const joiner = server.connect();
+      clients.push(joiner);
+      logs.push([]);
+      joiner.send({ type: "join_room", roomCode });
+      const joinerMessages = joiner.receive();
+      credentials.push(credentialOf(joinerMessages));
+      for (const message of joinerMessages) {
+        logs[clients.length - 1].push(JSON.stringify(message));
+      }
+      record();
+    }
+
+    // 每个人的完整记录里有自己的凭据，但绝没有别人的
+    for (let i = 0; i < logs.length; i += 1) {
+      const log = logs[i].join("\n");
+      expect(log).toContain(credentials[i]);
+      for (let j = 0; j < credentials.length; j += 1) {
+        if (j !== i) {
+          expect(log).not.toContain(credentials[j]);
+        }
+      }
+    }
+    server.close();
+  });
+});
