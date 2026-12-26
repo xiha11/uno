@@ -5,10 +5,13 @@ import {
   type ErrorMessageCode,
   type HouseRules,
   type JoinRoomMessage,
+  type Match,
   type RemoveSeatMessage,
   type RoomSeat,
   type RoomSnapshot,
   type RoomState,
+  createMatch,
+  getView,
 } from "@uno/shared";
 import type { Clock, Session } from "./connection.js";
 import type { RandomSource } from "./random.js";
@@ -34,15 +37,20 @@ const ROOM_NOT_FOUND_TEXT = "房间码不存在，请检查后重试";
 const ROOM_FULL_TEXT = "房间已满（最多 8 个座位）";
 const NOT_HOST_TEXT = "只有房主可以这样做";
 const ROOM_EXPIRED_TEXT = "房间因长时间空闲已关闭";
+const NOT_IN_LOBBY_TEXT = "只有在大厅里才能这样做";
+const NOT_ENOUGH_PLAYERS_TEXT = "至少需要 2 名玩家才能开始";
+const ROOM_IN_MATCH_TEXT = "该房间正在对局，暂时无法加入";
+/** 对局的随机种子取值空间：uint32，与规则引擎的种子归一化一致 */
+const MATCH_SEAT_SEED_EXCLUSIVE = 2 ** 32;
 
 interface RoomMember {
   playerId: string;
   nickname: string;
   isAi: boolean;
-  /** 匿名重连凭据；只发给本人，绝不出现在其他真人的消息里 */
+  /** 匿名重连凭据；只发给本人，绝不出现在其他真人的消息里；AI 没有凭据 */
   credential: string;
-  /** 真人当前绑定的连接；断线保留座位、重连挤位留给后半 */
-  session: Session;
+  /** 真人当前绑定的连接；AI 没有连接。对局中断线时置回 undefined（座位保留） */
+  session?: Session;
 }
 
 interface Room {
@@ -52,6 +60,10 @@ interface Room {
   /** 座位按加入顺序排列 */
   members: RoomMember[];
   houseRules: HouseRules;
+  /** AI 昵称序号：房间级计数器，只增不减，保证同一房间里 AI 不重名 */
+  nextAiNumber: number;
+  /** 进行中的对局；房间状态是 "match" 时存在，成员与开局时的座位一一对应 */
+  match?: Match;
   /** 空闲过期定时器的取消函数；每次状态变化重排 */
   cancelIdleTimer: () => void;
 }
@@ -127,7 +139,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   }
 
   function buildSnapshot(room: Room, viewer: RoomMember): RoomSnapshot {
-    return {
+    const snapshot: RoomSnapshot = {
       roomCode: room.code,
       state: room.state,
       hostPlayerId: room.hostPlayerId,
@@ -135,16 +147,22 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         playerId: member.playerId,
         nickname: member.nickname,
         isAi: member.isAi,
+        connected: member.isAi || member.session !== undefined,
       })),
       houseRules: { ...room.houseRules },
       you: { playerId: viewer.playerId },
     };
+    if (room.state === "match" && room.match !== undefined) {
+      // 对局视图按收件人过滤：自己的手牌完整可见，别人只有张数
+      snapshot.match = getView(room.match, viewer.playerId);
+    }
+    return snapshot;
   }
 
-  /** 状态变化后向房间里每位真人下发各自过滤后的快照 */
+  /** 状态变化后向房间里每位真人下发各自过滤后的快照；AI 没有连接，收不到 */
   function broadcastSnapshot(room: Room): void {
     for (const member of room.members) {
-      member.session.send({
+      member.session?.send({
         type: "room_snapshot",
         room: buildSnapshot(room, member),
       });
@@ -158,14 +176,16 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     room.cancelIdleTimer();
     rooms.delete(room.code);
     for (const member of room.members) {
-      sessionRooms.delete(member.session);
+      if (member.session !== undefined) {
+        sessionRooms.delete(member.session);
+      }
     }
   }
 
   /** 空闲过期：向仍在房间里的每位真人提示并删除房间（绑定随之解除） */
   function expireRoom(room: Room): void {
     for (const member of room.members) {
-      member.session.send({
+      member.session?.send({
         type: "error",
         code: ERROR_CODES.ROOM_EXPIRED,
         message: ROOM_EXPIRED_TEXT,
@@ -195,7 +215,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
     const wasHost = room.hostPlayerId === member.playerId;
     room.members.splice(index, 1);
-    sessionRooms.delete(member.session);
+    if (member.session !== undefined) {
+      sessionRooms.delete(member.session);
+    }
     if (!room.members.some((current) => !current.isAi)) {
       // 房间里没有真人了：房间删除，无人需要通知
       deleteRoom(room);
@@ -224,6 +246,18 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     removeMember(room, member);
   }
 
+  /** 对局中断线：座位保留、解除绑定，其余真人收到新快照；房间不因此删除 */
+  function handleDisconnectDuringMatch(session: Session, room: Room): void {
+    const member = room.members.find((current) => current.session === session);
+    if (member === undefined) {
+      return;
+    }
+    member.session = undefined;
+    sessionRooms.delete(session);
+    touchRoom(room);
+    broadcastSnapshot(room);
+  }
+
   function handleRemoveSeat(
     message: RemoveSeatMessage,
     session: Session,
@@ -242,7 +276,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       return;
     }
     if (room.state !== "lobby") {
-      // 只有大厅里可以调整座位；对局中这条分支暂时到不了
+      // 只有大厅里可以调整座位
+      sendError(session, ERROR_CODES.NOT_IN_LOBBY, NOT_IN_LOBBY_TEXT);
       return;
     }
     const target = room.members.find(
@@ -257,8 +292,53 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       removeMember(room, target);
       return;
     }
-    target.session.send({ type: "kicked" });
+    if (target.isAi) {
+      // AI 座位直接移除，没有人需要收 kicked
+      removeMember(room, target);
+      return;
+    }
+    target.session?.send({ type: "kicked" });
     removeMember(room, target);
+  }
+
+  /** AI 昵称：AI 加房间级递增序号，同一房间里不重名 */
+  function nextAiNickname(room: Room): string {
+    room.nextAiNumber += 1;
+    return `AI${room.nextAiNumber}`;
+  }
+
+  /** 添加 AI：仅房主、仅大厅、座位未满；AI 没有连接和凭据 */
+  function handleAddAi(session: Session): void {
+    const room = sessionRooms.get(session);
+    if (room === undefined) {
+      // 不在房间里就不是房主
+      sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
+      return;
+    }
+    const host = room.members.find(
+      (current) => current.playerId === room.hostPlayerId,
+    );
+    if (host === undefined || host.session !== session) {
+      sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
+      return;
+    }
+    if (room.state !== "lobby") {
+      sendError(session, ERROR_CODES.NOT_IN_LOBBY, NOT_IN_LOBBY_TEXT);
+      return;
+    }
+    if (room.members.length >= MAX_SEATS) {
+      sendError(session, ERROR_CODES.ROOM_FULL, ROOM_FULL_TEXT);
+      return;
+    }
+    const member: RoomMember = {
+      playerId: newPlayerId(),
+      nickname: nextAiNickname(room),
+      isAi: true,
+      credential: "",
+    };
+    room.members.push(member);
+    touchRoom(room);
+    broadcastSnapshot(room);
   }
 
   /** 房间码去掉首尾空白、转大写后必须是 4 个合法字符 */
@@ -296,6 +376,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       hostPlayerId: member.playerId,
       members: [member],
       houseRules: { stacking: false, sevenZero: false, jumpIn: false },
+      nextAiNumber: 0,
       cancelIdleTimer: () => {},
     };
     rooms.set(room.code, room);
@@ -321,6 +402,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       sendError(session, ERROR_CODES.ROOM_NOT_FOUND, ROOM_NOT_FOUND_TEXT);
       return;
     }
+    if (room.state !== "lobby") {
+      // 只有大厅里可以加入
+      sendError(session, ERROR_CODES.ROOM_IN_MATCH, ROOM_IN_MATCH_TEXT);
+      return;
+    }
     if (room.members.length >= MAX_SEATS) {
       sendError(session, ERROR_CODES.ROOM_FULL, ROOM_FULL_TEXT);
       return;
@@ -339,6 +425,47 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     broadcastSnapshot(room);
   }
 
+  /** 开始对局：仅房主、仅大厅、至少 2 名玩家；对局对象存在房间上 */
+  function handleStartMatch(session: Session): void {
+    const room = sessionRooms.get(session);
+    if (room === undefined) {
+      // 不在房间里就不是房主
+      sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
+      return;
+    }
+    const host = room.members.find(
+      (current) => current.playerId === room.hostPlayerId,
+    );
+    if (host === undefined || host.session !== session) {
+      sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
+      return;
+    }
+    if (room.state !== "lobby") {
+      sendError(session, ERROR_CODES.NOT_IN_LOBBY, NOT_IN_LOBBY_TEXT);
+      return;
+    }
+    if (room.members.length < 2) {
+      sendError(
+        session,
+        ERROR_CODES.NOT_ENOUGH_PLAYERS,
+        NOT_ENOUGH_PLAYERS_TEXT,
+      );
+      return;
+    }
+    const match = createMatch({
+      seed: random.nextInt(MATCH_SEAT_SEED_EXCLUSIVE),
+      houseRules: room.houseRules,
+      players: room.members.map((member) => ({
+        playerId: member.playerId,
+        isAi: member.isAi,
+      })),
+    });
+    room.state = "match";
+    room.match = match;
+    touchRoom(room);
+    broadcastSnapshot(room);
+  }
+
   return {
     handleMessage(message, session) {
       switch (message.type) {
@@ -354,10 +481,21 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         case "remove_seat":
           handleRemoveSeat(message, session);
           return;
-        // 开始对局等由后续任务接入
+        case "add_ai":
+          handleAddAi(session);
+          return;
+        case "start_match":
+          handleStartMatch(session);
+          return;
       }
     },
     handleClose(session) {
+      const room = sessionRooms.get(session);
+      if (room !== undefined && room.state === "match") {
+        // 对局中断线：座位保留到对局结束，重连挤位由后续任务接手
+        handleDisconnectDuringMatch(session, room);
+        return;
+      }
       handleLeaveRoom(session);
     },
   };

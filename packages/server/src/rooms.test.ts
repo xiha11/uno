@@ -45,6 +45,18 @@ function nicknameOf(seat: RoomSeat): string {
   return seat.nickname;
 }
 
+/** 从一条消息原文里提取所有牌 id（"id":"…" 形式的字段值） */
+function cardIdsInText(text: string): string[] {
+  const ids: string[] = [];
+  for (const match of text.matchAll(/"id":"([^"]+)"/g)) {
+    const id = match[1];
+    if (id !== undefined) {
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
 describe("建房", () => {
   it("建房成功：先收到凭据再收到大厅快照，自己是唯一座位和房主", () => {
     const server = createServer(7);
@@ -65,6 +77,7 @@ describe("建房", () => {
       playerId: expect.any(String),
       nickname: expect.any(String),
       isAi: false,
+      connected: true,
     });
     expect(room.hostPlayerId).toBe(room.you.playerId);
     expect(room.hostPlayerId).toBe(room.seats[0]?.playerId);
@@ -511,6 +524,371 @@ describe("移除座位", () => {
   });
 });
 
+describe("添加 AI", () => {
+  it("房主添加 AI：快照里多出 isAi、connected 为 true 的 AI 座位，昵称是 AI 加递增序号", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const room = snapshotOf(host.receive());
+    expect(room.seats[0]).toEqual({
+      playerId: expect.any(String),
+      nickname: "房主",
+      isAi: false,
+      connected: true,
+    });
+
+    host.send({ type: "add_ai" });
+    const roomWithAi = snapshotOf(host.receive());
+    expect(roomWithAi.seats).toHaveLength(2);
+    expect(roomWithAi.seats[1]).toEqual({
+      playerId: expect.any(String),
+      nickname: "AI1",
+      isAi: true,
+      connected: true,
+    });
+
+    host.send({ type: "add_ai" });
+    const roomWithTwo = snapshotOf(host.receive());
+    expect(roomWithTwo.seats[2]).toEqual({
+      playerId: expect.any(String),
+      nickname: "AI2",
+      isAi: true,
+      connected: true,
+    });
+    server.close();
+  });
+
+  it("移除 AI 后序号继续递增，同一个房间里 AI 不重名", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    host.receive();
+
+    host.send({ type: "add_ai" });
+    const firstAiPlayerId = snapshotOf(host.receive()).seats[1]?.playerId;
+    host.send({ type: "remove_seat", playerId: firstAiPlayerId ?? "" });
+    expect(snapshotOf(host.receive()).seats.map(nicknameOf)).toEqual(["房主"]);
+
+    host.send({ type: "add_ai" });
+    expect(snapshotOf(host.receive()).seats.map(nicknameOf)).toEqual([
+      "房主",
+      "AI2",
+    ]);
+    server.close();
+  });
+
+  it("加满 8 个座位后再添加收到 room_full，其余座位不收到新快照", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    for (let i = 2; i <= 8; i += 1) {
+      host.send({ type: "add_ai" });
+      expect(snapshotOf(host.receive()).seats).toHaveLength(i);
+    }
+
+    host.send({ type: "add_ai" });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_full",
+        message: "房间已满（最多 8 个座位）",
+      },
+    ]);
+
+    // 已满的房间里别人也加不进来
+    const joiner = server.connect();
+    joiner.send({ type: "join_room", roomCode });
+    expect(joiner.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_full",
+        message: "房间已满（最多 8 个座位）",
+      },
+    ]);
+    server.close();
+  });
+
+  it("非房主添加 AI 收到 not_host，座位不变", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+
+    guest.send({ type: "add_ai" });
+    expect(guest.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_host",
+        message: "只有房主可以这样做",
+      },
+    ]);
+    expect(host.receive()).toEqual([]);
+    server.close();
+  });
+
+  it("不在任何房间里时添加 AI 收到 not_host", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.send({ type: "add_ai" });
+    expect(client.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_host",
+        message: "只有房主可以这样做",
+      },
+    ]);
+    server.close();
+  });
+
+  it("房主移除 AI：直接移除，快照里少了它", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    host.receive();
+    host.send({ type: "add_ai" });
+    const aiPlayerId = snapshotOf(host.receive()).seats[1]?.playerId;
+
+    host.send({ type: "remove_seat", playerId: aiPlayerId ?? "" });
+    const room = snapshotOf(host.receive());
+    expect(room.seats.map(nicknameOf)).toEqual(["房主"]);
+    expect(room.seats.map((seat) => seat.playerId)).not.toContain(aiPlayerId);
+    server.close();
+  });
+});
+
+describe("开始对局", () => {
+  it("房主开始对局：房间状态变为 match，真人收到带自己手牌的对局快照", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    host.receive();
+    host.send({ type: "add_ai" });
+    host.receive();
+
+    host.send({ type: "start_match" });
+    const room = snapshotOf(host.receive());
+    expect(room.state).toBe("match");
+    const view = room.match;
+    expect(view).toBeDefined();
+    if (view === undefined) {
+      return;
+    }
+    expect(view.phase).toBe("awaiting_play");
+    expect(view.hand).toHaveLength(7);
+    expect(view.players).toHaveLength(2);
+    expect(view.players.map((player) => player.handCount)).toEqual([7, 7]);
+    expect(view.players.map((player) => player.isAi)).toEqual([false, true]);
+    expect(view.players.map((player) => player.playerId)).toContain(
+      view.currentPlayerId,
+    );
+    // 108 张减去两人 14 张手牌和 1 张弃牌堆顶
+    expect(view.drawPileCount).toBe(93);
+    expect(view.discardTop.id).toEqual(expect.any(String));
+    // 首张不会是万能牌或 +4：这两种开局会重洗重翻
+    expect(view.discardTop.kind).not.toBe("wild");
+    expect(view.discardTop.kind).not.toBe("wild_draw_four");
+    // 当前颜色就是弃牌堆顶的颜色
+    if (
+      view.discardTop.kind === "number" ||
+      view.discardTop.kind === "skip" ||
+      view.discardTop.kind === "reverse" ||
+      view.discardTop.kind === "draw_two"
+    ) {
+      expect(view.currentColor).toBe(view.discardTop.color);
+    }
+    server.close();
+  });
+
+  it("两名真人加 AI 开局：每个真人的全部消息原文里只出现自己的手牌和弃牌堆顶", () => {
+    const server = createServer(7);
+    const clients: FakeClient[] = [];
+    const logs: string[][] = [];
+    // 收走所有还挂着的消息，记进各自的完整收件记录
+    const record = (): void => {
+      for (const [index, client] of clients.entries()) {
+        for (const message of client.receive()) {
+          logs[index].push(JSON.stringify(message));
+        }
+      }
+    };
+
+    const host = server.connect();
+    clients.push(host);
+    logs.push([]);
+    host.send({ type: "create_room", nickname: "房主" });
+    const hostMessages = host.receive();
+    const roomCode = snapshotOf(hostMessages).roomCode;
+    for (const message of hostMessages) {
+      logs[0].push(JSON.stringify(message));
+    }
+
+    const guest = server.connect();
+    clients.push(guest);
+    logs.push([]);
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    const guestMessages = guest.receive();
+    for (const message of guestMessages) {
+      logs[1].push(JSON.stringify(message));
+    }
+    record();
+
+    host.send({ type: "add_ai" });
+    record();
+    host.send({ type: "start_match" });
+    record();
+
+    // 各自完整收件记录里出现过的牌 id 集合
+    const seenIds = logs.map((log) => {
+      const snapshotLines = log.filter((line) =>
+        line.includes('"type":"room_snapshot"'),
+      );
+      const lastLine = snapshotLines.at(-1);
+      expect(lastLine).toBeDefined();
+      if (lastLine === undefined) {
+        throw new Error("没有收到房间快照");
+      }
+      const parsed: unknown = JSON.parse(lastLine);
+      const room = (parsed as { room: RoomSnapshot }).room;
+      const view = room.match;
+      expect(view).toBeDefined();
+      if (view === undefined) {
+        throw new Error("最新快照里没有对局视图");
+      }
+      // 自己的手牌是 7 张
+      expect(view.hand).toHaveLength(7);
+      const seen = new Set(log.flatMap((line) => cardIdsInText(line)));
+      const allowed = new Set([
+        ...view.hand.map((card) => card.id),
+        view.discardTop.id,
+      ]);
+      // 消息里出现过的牌 id 都在自己允许的集合里：没有别人的手牌，也没有摸牌堆
+      for (const id of seen) {
+        expect(allowed.has(id)).toBe(true);
+      }
+      // 自己的手牌和弃牌堆顶确实出现在消息里（守卫提取逻辑本身）
+      for (const id of allowed) {
+        expect(seen.has(id)).toBe(true);
+      }
+      return { seen, discardTopId: view.discardTop.id };
+    });
+
+    // 独立判据：两名真人的消息里（去掉公开的弃牌堆顶）不能有同一张牌。
+    // 一张牌只会在一个地方：某人的手牌、摸牌堆或弃牌堆顶。
+    for (let i = 0; i < seenIds.length; i += 1) {
+      for (let j = i + 1; j < seenIds.length; j += 1) {
+        const first = seenIds[i];
+        const second = seenIds[j];
+        if (first === undefined || second === undefined) {
+          continue;
+        }
+        for (const id of first.seen) {
+          if (id !== first.discardTopId) {
+            expect(second.seen.has(id)).toBe(false);
+          }
+        }
+      }
+    }
+    server.close();
+  });
+
+  it("只有房主一人时开始对局收到 not_enough_players，房间还在大厅", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    host.receive();
+
+    host.send({ type: "start_match" });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_enough_players",
+        message: "至少需要 2 名玩家才能开始",
+      },
+    ]);
+    host.send({ type: "add_ai" });
+    expect(snapshotOf(host.receive()).state).toBe("lobby");
+    server.close();
+  });
+
+  it("非房主开始对局收到 not_host", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+
+    guest.send({ type: "start_match" });
+    expect(guest.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_host",
+        message: "只有房主可以这样做",
+      },
+    ]);
+    expect(host.receive()).toEqual([]);
+    server.close();
+  });
+
+  it("对局进行中凭房间码加入收到 room_in_match", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    host.send({ type: "add_ai" });
+    host.receive();
+    host.send({ type: "start_match" });
+    host.receive();
+
+    const joiner = server.connect();
+    joiner.send({ type: "join_room", roomCode, nickname: "小明" });
+    expect(joiner.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_in_match",
+        message: "该房间正在对局，暂时无法加入",
+      },
+    ]);
+    server.close();
+  });
+
+  it("对局进行中 add_ai、remove_seat 收到 not_in_lobby", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    host.receive();
+    host.send({ type: "add_ai" });
+    const aiPlayerId = snapshotOf(host.receive()).seats[1]?.playerId;
+    host.send({ type: "start_match" });
+    host.receive();
+
+    host.send({ type: "add_ai" });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_in_lobby",
+        message: "只有在大厅里才能这样做",
+      },
+    ]);
+    host.send({ type: "remove_seat", playerId: aiPlayerId ?? "" });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_in_lobby",
+        message: "只有在大厅里才能这样做",
+      },
+    ]);
+    server.close();
+  });
+});
+
 describe("断线", () => {
   it("非房主断线等同离开：其余人收到少一人的快照，新连接可凭码再加入", () => {
     const server = createServer(7);
@@ -554,6 +932,91 @@ describe("断线", () => {
     expect(guestRoom.seats.map(nicknameOf)).toEqual(["甲"]);
     expect(guestRoom.hostPlayerId).toBe(guestRoom.seats[0]?.playerId);
     expect(guestRoom.you.playerId).toBe(guestRoom.hostPlayerId);
+    server.close();
+  });
+});
+
+describe("对局中断线", () => {
+  it("对局中真人断线：座位保留、connected 变 false，其余真人收到新快照", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+    host.send({ type: "add_ai" });
+    host.receive();
+    host.send({ type: "start_match" });
+    const before = snapshotOf(host.receive());
+    expect(before.state).toBe("match");
+    expect(before.seats.map((seat) => seat.connected)).toEqual([
+      true,
+      true,
+      true,
+    ]);
+
+    guest.close();
+    const after = snapshotOf(host.receive());
+    expect(after.state).toBe("match");
+    expect(after.seats).toHaveLength(3);
+    expect(after.seats.map((seat) => seat.connected)).toEqual([
+      true,
+      false,
+      true,
+    ]);
+    // 座位和对局视图的座位都还在：人数没有变
+    expect(after.seats.map(nicknameOf)).toEqual(before.seats.map(nicknameOf));
+    expect(after.match?.players).toHaveLength(3);
+    expect(after.match?.players.map((player) => player.handCount)).toEqual(
+      before.match?.players.map((player) => player.handCount),
+    );
+    server.close();
+  });
+
+  it("对局中所有真人都断线：房间保留，凭码加入收到 room_in_match 而不是 room_not_found", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    host.send({ type: "add_ai" });
+    host.receive();
+    host.send({ type: "add_ai" });
+    host.receive();
+    host.send({ type: "start_match" });
+    host.receive();
+
+    host.close();
+    const joiner = server.connect();
+    joiner.send({ type: "join_room", roomCode, nickname: "小明" });
+    expect(joiner.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_in_match",
+        message: "该房间正在对局，暂时无法加入",
+      },
+    ]);
+    server.close();
+  });
+
+  it("大厅里断线仍然等同离开，AI 座位不受影响", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    host.send({ type: "add_ai" });
+    host.receive();
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+
+    guest.close();
+    const room = snapshotOf(host.receive());
+    expect(room.state).toBe("lobby");
+    expect(room.seats.map(nicknameOf)).toEqual(["房主", "AI1"]);
+    expect(room.seats.map((seat) => seat.connected)).toEqual([true, true]);
     server.close();
   });
 });

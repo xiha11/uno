@@ -2,6 +2,8 @@
 // 信封用 type 字段判别；新增消息类型只需给对应方向的联合加一个成员，
 // 再在下方校验表里加一条对应的校验函数。
 
+import type { MatchView } from "./match.js";
+
 /** 服务器发给客户端的错误代码，保持稳定，客户端据此分支 */
 export const ERROR_CODES = {
   /** 消息结构不合法 */
@@ -16,6 +18,12 @@ export const ERROR_CODES = {
   NOT_HOST: "not_host",
   /** 房间因长时间空闲已关闭 */
   ROOM_EXPIRED: "room_expired",
+  /** 只有在大厅里才能这样做 */
+  NOT_IN_LOBBY: "not_in_lobby",
+  /** 至少需要 2 名玩家才能开始 */
+  NOT_ENOUGH_PLAYERS: "not_enough_players",
+  /** 房间正在对局，暂时无法加入 */
+  ROOM_IN_MATCH: "room_in_match",
 } as const;
 
 export type ErrorMessageCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
@@ -49,12 +57,22 @@ export interface RemoveSeatMessage {
   playerId: string;
 }
 
+export interface AddAiMessage {
+  type: "add_ai";
+}
+
+export interface StartMatchMessage {
+  type: "start_match";
+}
+
 export type ClientMessage =
   | HeartbeatMessage
   | CreateRoomMessage
   | JoinRoomMessage
   | LeaveRoomMessage
-  | RemoveSeatMessage;
+  | RemoveSeatMessage
+  | AddAiMessage
+  | StartMatchMessage;
 
 // 服务器到客户端 ---------------------------------------------------------------
 
@@ -89,6 +107,8 @@ export interface RoomSeat {
   playerId: string;
   nickname: string;
   isAi: boolean;
+  /** 当前是否有活动连接；AI 恒为 true */
+  connected: boolean;
 }
 
 /** 发给每位真人的大厅快照：按本人过滤（you 指向自己），不含任何凭据 */
@@ -102,6 +122,8 @@ export interface RoomSnapshot {
   houseRules: HouseRules;
   /** 收到这份快照的真人自己 */
   you: { playerId: string };
+  /** 对局视图：房间状态是 "match" 时存在，内容按收件人过滤 */
+  match?: MatchView;
 }
 
 export interface RoomJoinedMessage {
@@ -228,15 +250,28 @@ function seatParser(value: unknown): RoomSeat | undefined {
   if (!isRecord(value)) {
     return undefined;
   }
-  const { playerId, nickname, isAi } = value;
+  const { playerId, nickname, isAi, connected } = value;
   if (
     typeof playerId !== "string" ||
     typeof nickname !== "string" ||
-    typeof isAi !== "boolean"
+    typeof isAi !== "boolean" ||
+    typeof connected !== "boolean"
   ) {
     return undefined;
   }
-  return { playerId, nickname, isAi };
+  return { playerId, nickname, isAi, connected };
+}
+
+/**
+ * 对局视图的宽松校验：只要求非空对象且不是数组，不逐字段校验，
+ * 内容原样放行。规则线之后还会给 MatchView 加字段，协议层不跟着改。
+ */
+function matchViewParser(value: unknown): MatchView | undefined {
+  if (!isRecord(value) || Object.keys(value).length === 0) {
+    return undefined;
+  }
+  // 放行未知字段，所以经 unknown 收窄：协议契约层面的事，同 state 的处理
+  return value as unknown as MatchView;
 }
 
 function roomSnapshotParser(
@@ -246,7 +281,7 @@ function roomSnapshotParser(
   if (!isRecord(room)) {
     return undefined;
   }
-  const { roomCode, state, hostPlayerId, seats, houseRules, you } = room;
+  const { roomCode, state, hostPlayerId, seats, houseRules, you, match } = room;
   if (
     typeof roomCode !== "string" ||
     typeof state !== "string" ||
@@ -269,22 +304,27 @@ function roomSnapshotParser(
     }
     parsedSeats.push(parsedSeat);
   }
-  return {
-    type: "room_snapshot",
-    room: {
-      roomCode,
-      // state 已在 ROOM_STATES 里校验，收窄是协议契约层面的事
-      state: state as RoomState,
-      hostPlayerId,
-      seats: parsedSeats,
-      houseRules: {
-        stacking: houseRules.stacking,
-        sevenZero: houseRules.sevenZero,
-        jumpIn: houseRules.jumpIn,
-      },
-      you: { playerId: you.playerId },
+  const snapshotRoom: RoomSnapshot = {
+    roomCode,
+    // state 已在 ROOM_STATES 里校验，收窄是协议契约层面的事
+    state: state as RoomState,
+    hostPlayerId,
+    seats: parsedSeats,
+    houseRules: {
+      stacking: houseRules.stacking,
+      sevenZero: houseRules.sevenZero,
+      jumpIn: houseRules.jumpIn,
     },
+    you: { playerId: you.playerId },
   };
+  if (match !== undefined) {
+    const parsedMatch = matchViewParser(match);
+    if (parsedMatch === undefined) {
+      return undefined;
+    }
+    snapshotRoom.match = parsedMatch;
+  }
+  return { type: "room_snapshot", room: snapshotRoom };
 }
 
 // 每个方向一张表：type 字面量 → 校验并构造消息。加类型即加条目。
@@ -302,6 +342,14 @@ function removeSeatParser(
   return { type: "remove_seat", playerId };
 }
 
+function addAiParser(): AddAiMessage {
+  return { type: "add_ai" };
+}
+
+function startMatchParser(): StartMatchMessage {
+  return { type: "start_match" };
+}
+
 function kickedParser(): KickedMessage {
   return { type: "kicked" };
 }
@@ -312,6 +360,8 @@ const CLIENT_PARSERS: Record<string, Parser<ClientMessage>> = {
   join_room: joinRoomParser,
   leave_room: leaveRoomParser,
   remove_seat: removeSeatParser,
+  add_ai: addAiParser,
+  start_match: startMatchParser,
 };
 
 const SERVER_PARSERS: Record<string, Parser<ServerMessage>> = {
