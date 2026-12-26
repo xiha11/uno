@@ -4720,7 +4720,7 @@ describe("叠加", () => {
     server.close();
   });
 
-  it("用 +4 去接 +2 被拒（illegal_action）：状态不变，之后照常接受摸 2 张", () => {
+  it("被 +2 指到的真人用 stack 接上一张 +4：先进入选颜色，选完累计 6、可质疑", () => {
     const room = createStackingRoom(PLUS4_VS_DRAW_TWO_SEED);
     const { server, host, guest, hostPlayerId, guestPlayerId, hostView } = room;
     // 种子前提：房主先手，第一张能出的牌是 +2
@@ -4741,7 +4741,8 @@ describe("叠加", () => {
       throw new Error("对局中快照没有对局视图");
     }
     expect(guestView.phase).toBe("awaiting_draw_response");
-    // 种子前提：小明手里有 +4 没有 +2——没有能叠加的牌
+    expect(guestView.pendingDraw).toEqual({ count: 2, canChallenge: false });
+    // 种子前提：小明手里有 +4 没有 +2——顶牌是 +2，这张 +4 能接上
     expect(guestView.hand.some((card) => card.kind === "wild_draw_four")).toBe(
       true,
     );
@@ -4752,29 +4753,41 @@ describe("叠加", () => {
     if (plusFour === undefined) {
       throw new Error("种子前提不成立：小明手里没有 +4");
     }
+    const stack = guestView.legalActions.find(
+      (action) => action.type === "stack" && action.cardId === plusFour.id,
+    );
+    if (stack?.type !== "stack") {
+      throw new Error("种子前提不成立：+4 不在合法动作里");
+    }
 
     guest.send({ type: "stack", cardId: plusFour.id });
-    expect(guest.receive()).toEqual([
-      {
-        type: "error",
-        code: "illegal_action",
-        message: "这张牌现在不能出",
-      },
-    ]);
-    // 状态不变：房主没有收到新快照，小明仍处在等待摸牌回应且能接受
-    expect(host.receive()).toEqual([]);
-    guest.send({ type: "accept_draw" });
     const guestMessages = guest.receive();
+    // 叠加 +4 不直接累计：先进入选颜色
     expect(eventsOf(guestMessages)).toEqual([
-      { type: "drew", playerId: guestPlayerId, count: 2 },
+      { type: "played", playerId: guestPlayerId, card: plusFour },
     ]);
-    const afterAccept = snapshotOf(guestMessages);
-    expect(afterAccept.match?.phase).toBe("awaiting_play");
-    expect(afterAccept.match?.currentPlayerId).toBe(hostPlayerId);
-    expect(
-      afterAccept.match?.players.find((seat) => seat.playerId === guestPlayerId)
-        ?.handCount,
-    ).toBe(guestView.hand.length + 2);
+    const choice = snapshotOf(guestMessages);
+    expect(choice.match?.phase).toBe("awaiting_choice");
+    expect(choice.match?.pendingChoice).toEqual({ kind: "color" });
+    expect(choice.match?.currentColor).toBe(null);
+    expect(snapshotOf(host.receive()).match?.phase).toBe("awaiting_choice");
+
+    // 小明选颜色：选完累计 2 + 4 = 6，轮到房主回应，且这张 +4 可质疑
+    guest.send({ type: "choose_color", color: "blue" });
+    const afterChoice = snapshotOf(guest.receive());
+    expect(afterChoice.match?.phase).toBe("awaiting_draw_response");
+    expect(afterChoice.match?.currentPlayerId).toBe(hostPlayerId);
+    expect(afterChoice.match?.currentColor).toBe("blue");
+    expect(afterChoice.match?.discardTop).toEqual(plusFour);
+    expect(afterChoice.match?.pendingDraw).toEqual({
+      count: 6,
+      canChallenge: false,
+    });
+    const hostAfterChoice = snapshotOf(host.receive());
+    expect(hostAfterChoice.match?.pendingDraw).toEqual({
+      count: 6,
+      canChallenge: true,
+    });
     server.close();
   });
 
