@@ -3,25 +3,50 @@ import {
   type Color,
   type ErrorMessage,
   type HouseRules,
+  type KickedMessage,
   type MatchEvent,
   type RoomSnapshot,
 } from "@uno/shared";
 import { realClock, type Clock, type UnoClient } from "./client.js";
 import { createClockSync } from "./clockSync.js";
-import type { CredentialStorage } from "./storage.js";
+import type { CredentialStorage, RoomStorage } from "./storage.js";
 
 // 房间状态与动作：建房、加入、离开、移出座位，凭据保存与大厅快照订阅；
+// 凭据重连（连接建立时凭持久化的房间和凭据找回座位）与房间链路的连接状态；
 // 以及回合计时（快照的 serverTime/turnDeadline → 时钟同步 → 剩余时间的每秒更新）。
 // 建立在 UnoClient 的收发之上；本模块不感知平台，测试用假传输和假存储（见 testing.ts）。
 
 /** 回合剩余时间的通知间隔 */
 const TURN_TICK_MS = 1000;
 
+/**
+ * 房间链路的连接状态（比底层连接状态更靠近房间语义）：
+ * offline 还没连上或连接已关、reconnecting 断线正在重试、
+ * recovering 连接已恢复且已发出 reconnect（在等服务器回快照）、connected 就绪。
+ */
+export type RoomLinkState =
+  "offline" | "reconnecting" | "recovering" | "connected";
+
+/** 连接建立时是否发 reconnect：本地（内存或持久化）还有房间和凭据、且不是主动离开过 */
+export function shouldReconnect(input: {
+  room: RoomSnapshot | undefined;
+  credential: string | undefined;
+  detached: boolean;
+}): boolean {
+  return (
+    input.room !== undefined &&
+    input.credential !== undefined &&
+    !input.detached
+  );
+}
+
 export interface RoomClientOptions {
   /** 底层连接客户端；发送沿用其语义（未连接时丢弃） */
   client: UnoClient;
   /** 平台凭据存储；收到 room_joined 时写入，离开时清除 */
   credentialStorage: CredentialStorage;
+  /** 平台房间存储；采纳快照时写入，离开/被移出/凭据失效时清除。不传则不持久化，刷新后无法找回座位 */
+  roomStorage?: RoomStorage;
   /** 时钟同步与每秒更新用的时钟；默认真实时钟 */
   clock?: Clock;
 }
@@ -99,22 +124,28 @@ export interface RoomClient {
   onTurnTick(listener: (remainingMs: number | null) => void): () => void;
   /** 订阅房间状态变化（含离开或被移出时变为 undefined），返回取消订阅函数 */
   onRoomChange(listener: (room: RoomSnapshot | undefined) => void): () => void;
-  /** 订阅被房主移出（kicked）；与主动离开区分开，界面据此提示并回首页 */
-  onKicked(listener: () => void): () => void;
+  /** 订阅被要求离开房间（kicked）：reason 区分 removed（房主移出）与 replaced（座位被新连接接管） */
+  onKicked(listener: (reason: KickedMessage["reason"]) => void): () => void;
   /** 订阅房间空闲过期（room_expired）；凭据与房间状态已被清除，界面据此提示并回首页 */
   onRoomExpired(listener: () => void): () => void;
   /**
-   * 订阅「重连成功但本地房间状态已被清除」；过渡行为：服务器在断线期间可能已把本玩家
-   * 移出房间（断线等同离开），凭据重连落地前，重连成功后一律清本地状态回首页。
+   * 订阅「凭据重连被拒（room_not_found）」：本地持久化的房间和凭据已失效
+   * （座位已随断线被移出、房间已删除），凭据与房间状态已被清除，
+   * 界面据此提示「你已不在房间中」并回首页。
    * 主动离开（leaveRoom）后的重连不通知本通道——离开是玩家的明确意图，不是「房间丢失」
    */
   onRoomLost(listener: () => void): () => void;
   /** 订阅服务器拒绝等错误消息（房间码不存在、房间已满等），返回取消订阅函数 */
   onError(listener: (error: ErrorMessage) => void): () => void;
+  /** 房间链路的连接状态（见 RoomLinkState）；连接建立时由本模块自动发 reconnect */
+  getLinkState(): RoomLinkState;
+  /** 订阅房间链路连接状态变化，返回取消订阅函数 */
+  onLinkStateChange(listener: (state: RoomLinkState) => void): () => void;
 }
 
 export function createRoomClient(options: RoomClientOptions): RoomClient {
   const { client, credentialStorage } = options;
+  const roomStorage = options.roomStorage;
   const clock = options.clock ?? realClock;
   // 时钟同步：快照消息的 serverTime 喂给它，剩余时间用它换算（超时判定在服务器）
   const clockSync = createClockSync({ clock });
@@ -123,21 +154,65 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   let turnDeadline: number | null = null;
   let cancelTurnTick: (() => void) | undefined;
   // 主动离开的闩：离开后到服务器处理 leave_room 之前发出的快照可能迟到，
-  // 不能把已离开的房间放回来（见 room_snapshot 处理器）；重新加入时解除
+  // 不能把已离开的房间放回来（见 room_snapshot 处理器）；重新加入时解除。
+  // 也挡住连接建立时的凭据重连——离开是玩家的明确意图
   let detached = false;
+  // 凭据重连已发出、在等服务器回话（room_joined+快照 或 room_not_found）
+  let recovering = false;
+  let linkState: RoomLinkState = "offline";
   const roomListeners = new Set<(next: RoomSnapshot | undefined) => void>();
   const matchEventListeners = new Set<(events: MatchEvent[]) => void>();
   const errorListeners = new Set<(error: ErrorMessage) => void>();
-  const kickedListeners = new Set<() => void>();
+  const kickedListeners = new Set<(reason: KickedMessage["reason"]) => void>();
   const expiredListeners = new Set<() => void>();
   const roomLostListeners = new Set<() => void>();
   const turnListeners = new Set<(remainingMs: number | null) => void>();
+  const linkListeners = new Set<(state: RoomLinkState) => void>();
 
   function notifyRoom(next: RoomSnapshot | undefined): void {
     for (const listener of roomListeners) {
       listener(next);
     }
   }
+
+  function setLinkState(next: RoomLinkState): void {
+    if (next === linkState) {
+      return;
+    }
+    linkState = next;
+    for (const listener of linkListeners) {
+      listener(next);
+    }
+  }
+
+  // 连接建立（首次连接与断线后的重连都算）：本地还有房间和凭据、且不是主动
+  // 离开过时，凭凭据找回座位。每次连接建立只发一次，失败不重试——再次断开
+  // 又恢复时会重新判定再发
+  client.onStatusChange((status) => {
+    if (status === "connected") {
+      // 判定用的房间状态：内存里还有就用它，否则看持久化的（刷新后内存为空）
+      const knownRoom = room ?? roomStorage?.read();
+      const credential = credentialStorage.read();
+      if (
+        credential !== undefined &&
+        shouldReconnect({ room: knownRoom, credential, detached })
+      ) {
+        recovering = true;
+        client.send({ type: "reconnect", credential });
+        setLinkState("recovering");
+        return;
+      }
+      recovering = false;
+      setLinkState("connected");
+      return;
+    }
+    if (status === "reconnecting") {
+      setLinkState("reconnecting");
+      return;
+    }
+    // connecting / disconnected：还没连上或连接已关
+    setLinkState("offline");
+  });
 
   function remainingTurnMs(): number | null {
     return clockSync.remainingMs(turnDeadline);
@@ -180,10 +255,12 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     }
   }
 
-  // 房间终结类通知的共用清理：凭据失效、快照清空并通知（快照原本就为空时不重复通知），
-  // 对局事件一并作废（界面随房间状态消失，不需要单独通知事件订阅者）
+  // 房间终结类通知的共用清理：凭据与持久化的房间一并失效、快照清空并通知
+  // （快照原本就为空时不重复通知），对局事件也作废（界面随房间状态消失，
+  // 不需要单独通知事件订阅者）
   function forgetRoom(): void {
     credentialStorage.clear();
+    roomStorage?.clear();
     matchEvents = [];
     clearTurn();
     if (room !== undefined) {
@@ -220,6 +297,11 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     notifyTurn();
     room = message.room;
     notifyRoom(room);
+    // 采纳的快照持久化：刷新后凭它判断这个标签页还有没有房间（凭据重连用）
+    roomStorage?.write(message.room);
+    // 快照到手即链路就绪（凭据重连取回快照后回到已连接）
+    recovering = false;
+    setLinkState("connected");
     // 快照附带的对局事件存下来（每次只有自上次快照以来的新事件，这里累积成完整列表）；
     // 批次里有开局事件说明新对局开始，旧对局的事件作废
     const batch = message.events;
@@ -239,7 +321,21 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     // 房间空闲过期不是请求被拒，是房间终结通知：单独处理，不进通用错误通道
     if (message.code === ERROR_CODES.ROOM_EXPIRED) {
       forgetRoom();
+      recovering = false;
+      setLinkState("connected");
       for (const listener of expiredListeners) {
+        listener();
+      }
+      return;
+    }
+    if (recovering && message.code === ERROR_CODES.ROOM_NOT_FOUND) {
+      // 凭据重连被拒：座位已随断线被移出、房间已删除或座位已被接管。
+      // 清掉本地房间与凭据，走「房间丢失」通道让界面回首页提示；
+      // 不进通用错误通道（玩家并没有填错房间码）
+      forgetRoom();
+      recovering = false;
+      setLinkState("connected");
+      for (const listener of roomLostListeners) {
         listener();
       }
       return;
@@ -249,23 +345,12 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     }
   });
 
-  client.onMessageType("kicked", () => {
-    // 被移出后凭据失效：清掉，之后可以凭房间码再次加入
+  client.onMessageType("kicked", (message) => {
+    // 被移出或被接管后凭据失效：清掉，之后可以凭房间码再次加入
     forgetRoom();
+    recovering = false;
     for (const listener of kickedListeners) {
-      listener();
-    }
-  });
-
-  client.onReconnected(() => {
-    // 断线重连后服务器端的座位已随断线离开（凭据重连是后续任务）：
-    // 手里还有房间状态就清掉并通知界面回首页；首次连接时本来就没有房间状态
-    if (room === undefined) {
-      return;
-    }
-    forgetRoom();
-    for (const listener of roomLostListeners) {
-      listener();
+      listener(message.reason);
     }
   });
 
@@ -289,6 +374,7 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
       // 立刻挂上离开闩：之后到达的（在途）快照一律忽略，见 room_snapshot 处理器
       detached = true;
       credentialStorage.clear();
+      roomStorage?.clear();
       matchEvents = [];
       clearTurn();
       // 未连接时 send 已丢弃消息，但本地状态照清：离开是玩家的明确意图
@@ -371,6 +457,13 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
       kickedListeners.add(listener);
       return () => {
         kickedListeners.delete(listener);
+      };
+    },
+    getLinkState: () => linkState,
+    onLinkStateChange(listener) {
+      linkListeners.add(listener);
+      return () => {
+        linkListeners.delete(listener);
       };
     },
     onRoomExpired(listener) {

@@ -2,9 +2,11 @@ import type { Color, MatchEvent } from "@uno/client-core";
 import { cardFaceLabel } from "./cardFaceLabel";
 
 // 昵称来源的形状：房间快照的 seats 就满足（RoomSeat 多出的字段不影响）。
+// takeover 可选带上：牌桌据此显示「托管中」徽章。
 export interface NicknameEntry {
   playerId: string;
   nickname: string;
+  takeover?: boolean;
 }
 
 // 昵称来源里的昵称，查不到叫「未知玩家」（与牌桌一致）。

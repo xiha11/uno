@@ -1,13 +1,31 @@
 import { describe, expect, it } from "vitest";
 import type { ErrorMessage, MatchEvent, RoomSnapshot } from "@uno/shared";
 import { createUnoClient } from "./client.js";
-import { createRoomClient } from "./room.js";
-import type { CredentialStorage } from "./storage.js";
+import {
+  createRoomClient,
+  shouldReconnect,
+  type RoomLinkState,
+} from "./room.js";
+import type { CredentialStorage, RoomStorage } from "./storage.js";
 import { createFakeClock, FakeTransport } from "./testing.js";
 
 // 测试用假存储：内存里记一个凭据值。
 function createMemoryCredentialStorage(): CredentialStorage {
   let value: string | undefined;
+  return {
+    read: () => value,
+    write(next) {
+      value = next;
+    },
+    clear() {
+      value = undefined;
+    },
+  };
+}
+
+// 测试用假房间存储：内存里记一份房间快照。
+function createMemoryRoomStorage(): RoomStorage {
+  let value: RoomSnapshot | undefined;
   return {
     read: () => value,
     write(next) {
@@ -48,10 +66,16 @@ function setup(startAt = 0) {
     backoff: { random: () => 1 },
   });
   const credentialStorage = createMemoryCredentialStorage();
-  const rooms = createRoomClient({ client, credentialStorage, clock });
+  const roomStorage = createMemoryRoomStorage();
+  const rooms = createRoomClient({
+    client,
+    credentialStorage,
+    roomStorage,
+    clock,
+  });
   client.start();
   transport.fireOpen();
-  return { clock, transport, client, rooms, credentialStorage };
+  return { clock, transport, client, rooms, credentialStorage, roomStorage };
 }
 
 /** 带时间字段的快照消息：serverTime/turnDeadline 在消息上、不在 room 里 */
@@ -364,56 +388,219 @@ describe("凭据与房间状态", () => {
     expect(credentialStorage.read()).toBe("cred-1");
     const updates: Array<RoomSnapshot | undefined> = [];
     rooms.onRoomChange((room) => updates.push(room));
-    const kicks: Array<undefined> = [];
-    rooms.onKicked(() => kicks.push(undefined));
+    const kicks: Array<"removed" | "replaced"> = [];
+    rooms.onKicked((reason) => kicks.push(reason));
 
     transport.fireText('{"type":"kicked","reason":"removed"}');
     expect(credentialStorage.read()).toBeUndefined();
     expect(rooms.getRoom()).toBeUndefined();
     expect(updates).toEqual([undefined]);
-    expect(kicks).toHaveLength(1);
+    expect(kicks).toEqual(["removed"]);
   });
 });
 
-describe("重连后的过渡行为", () => {
-  it("重连成功后凭据和房间状态被清除，订阅者和丢失通道都被通知", () => {
-    const { transport, rooms, credentialStorage, client } = setup();
-    transport.fireText('{"type":"room_joined","credential":"cred-1"}');
-    transport.fireText(
-      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":true,"takeover":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
-    );
-    const updates: Array<RoomSnapshot | undefined> = [];
-    rooms.onRoomChange((room) => updates.push(room));
-    const losses: Array<undefined> = [];
-    rooms.onRoomLost(() => losses.push(undefined));
+describe("凭据重连与连接状态", () => {
+  // 大厅快照消息文本：字段值来自「服务器实际下发什么」的协议测试（rooms.test.ts）
+  const lobbyText = `{"type":"room_snapshot","room":${JSON.stringify(lobbySnapshot())}}`;
 
-    transport.fireClose();
-    expect(client.getStatus()).toBe("reconnecting");
+  // 用同一份存储另起一个会话：模拟刷新（内存状态清空、持久化保留）
+  function reattach(previous: {
+    credentialStorage: CredentialStorage;
+    roomStorage: RoomStorage;
+  }) {
+    const { credentialStorage, roomStorage } = previous;
+    const clock = createFakeClock();
+    const transport = new FakeTransport(clock);
+    const client = createUnoClient({
+      transport,
+      clock,
+      backoff: { random: () => 1 },
+    });
+    const rooms = createRoomClient({
+      client,
+      credentialStorage,
+      roomStorage,
+      clock,
+    });
+    client.start();
     transport.fireOpen();
-    expect(client.getStatus()).toBe("connected");
-    expect(credentialStorage.read()).toBeUndefined();
-    expect(rooms.getRoom()).toBeUndefined();
-    expect(updates).toEqual([undefined]);
-    expect(losses).toHaveLength(1);
+    return { clock, transport, client, rooms, credentialStorage, roomStorage };
+  }
+
+  it("刷新后连接建立：持久化的房间和凭据都在，发出 reconnect 并进入回到座位状态", () => {
+    const first = setup();
+    first.transport.fireText('{"type":"room_joined","credential":"cred-1"}');
+    first.transport.fireText(lobbyText);
+
+    const second = reattach(first);
+    expect(second.rooms.getRoom()).toBeUndefined(); // 内存状态随刷新清空
+    expect(second.transport.sent).toEqual([
+      '{"type":"reconnect","credential":"cred-1"}',
+    ]);
+    expect(second.rooms.getLinkState()).toBe("recovering");
   });
 
-  it("首次连接成功后写入的凭据保留（重连清理只在断线重连时发生）", () => {
-    const { transport, rooms, credentialStorage } = setup();
-    transport.fireText('{"type":"room_joined","credential":"cred-1"}');
-    expect(credentialStorage.read()).toBe("cred-1");
-    expect(rooms.getRoom()).toBeUndefined();
+  it("连接建立时本地没有房间也不发 reconnect，状态是已连接", () => {
+    const { transport, rooms } = setup();
+    expect(transport.sent).toEqual([]);
+    expect(rooms.getLinkState()).toBe("connected");
   });
 
-  it("重连成功但手里没有房间状态时，不动凭据也不通知丢失通道", () => {
-    const { transport, rooms, credentialStorage } = setup();
-    transport.fireText('{"type":"room_joined","credential":"cred-1"}');
+  it("只有凭据没有房间时不发 reconnect，凭据保留、不通知房间丢失", () => {
+    const first = setup();
+    first.transport.fireText('{"type":"room_joined","credential":"cred-1"}');
     const losses: Array<undefined> = [];
-    rooms.onRoomLost(() => losses.push(undefined));
 
-    transport.fireClose();
-    transport.fireOpen();
-    expect(credentialStorage.read()).toBe("cred-1");
+    const second = reattach(first);
+    second.rooms.onRoomLost(() => losses.push(undefined));
+    expect(second.transport.sent).toEqual([]);
+    expect(second.rooms.getLinkState()).toBe("connected");
+    expect(second.credentialStorage.read()).toBe("cred-1");
     expect(losses).toHaveLength(0);
+  });
+
+  it("主动离开后连接恢复不发 reconnect（凭据已被离开清掉）", () => {
+    const { transport, rooms } = setup();
+    transport.fireText('{"type":"room_joined","credential":"cred-1"}');
+    transport.fireText(lobbyText);
+    rooms.leaveRoom();
+    expect(transport.sent).toEqual(['{"type":"leave_room"}']);
+
+    transport.fireClose();
+    transport.fireOpen();
+    expect(transport.sent).toEqual(['{"type":"leave_room"}']); // 没有补发 reconnect
+    expect(rooms.getLinkState()).toBe("connected");
+  });
+
+  it("reconnect 后收到 room_joined 和快照：房间恢复、快照被采纳、状态回到已连接", () => {
+    const first = setup();
+    first.transport.fireText('{"type":"room_joined","credential":"cred-1"}');
+    first.transport.fireText(lobbyText);
+    const second = reattach(first);
+    const states: RoomLinkState[] = [];
+    second.rooms.onLinkStateChange((state) => states.push(state));
+
+    second.transport.fireText('{"type":"room_joined","credential":"cred-1"}');
+    second.transport.fireText(lobbyText);
+    expect(second.rooms.getRoom()).toEqual(lobbySnapshot());
+    expect(second.rooms.getLinkState()).toBe("connected");
+    expect(states).toEqual(["connected"]);
+  });
+
+  it("reconnect 后收到 room_not_found：房间和凭据清空、通知房间丢失、不进通用错误通道", () => {
+    const first = setup();
+    first.transport.fireText('{"type":"room_joined","credential":"cred-1"}');
+    first.transport.fireText(lobbyText);
+    const second = reattach(first);
+    const losses: Array<undefined> = [];
+    second.rooms.onRoomLost(() => losses.push(undefined));
+    const errors: ErrorMessage[] = [];
+    second.rooms.onError((error) => errors.push(error));
+
+    second.transport.fireText(
+      '{"type":"error","code":"room_not_found","message":"你已不在房间中"}',
+    );
+    expect(second.rooms.getRoom()).toBeUndefined();
+    expect(second.credentialStorage.read()).toBeUndefined();
+    expect(second.roomStorage.read()).toBeUndefined();
+    expect(losses).toHaveLength(1);
+    expect(errors).toEqual([]);
+    expect(second.rooms.getLinkState()).toBe("connected");
+  });
+
+  it("reconnect 后房间已过期：房间清空、过期通道被通知、状态回到已连接", () => {
+    const first = setup();
+    first.transport.fireText('{"type":"room_joined","credential":"cred-1"}');
+    first.transport.fireText(lobbyText);
+    const second = reattach(first);
+    const expirations: Array<undefined> = [];
+    second.rooms.onRoomExpired(() => expirations.push(undefined));
+
+    second.transport.fireText(
+      '{"type":"error","code":"room_expired","message":"房间因长时间空闲已关闭"}',
+    );
+    expect(second.rooms.getRoom()).toBeUndefined();
+    expect(second.credentialStorage.read()).toBeUndefined();
+    expect(expirations).toHaveLength(1);
+    expect(second.rooms.getLinkState()).toBe("connected");
+  });
+
+  it("连接断开状态是重连中；恢复并发出 reconnect 后是回到座位中；快照到达后是已连接", () => {
+    const { transport, rooms } = setup();
+    transport.fireText('{"type":"room_joined","credential":"cred-1"}');
+    transport.fireText(lobbyText);
+    const states: RoomLinkState[] = [];
+    rooms.onLinkStateChange((state) => states.push(state));
+
+    transport.fireClose();
+    expect(rooms.getLinkState()).toBe("reconnecting");
+    transport.fireOpen();
+    expect(transport.sent).toEqual([
+      '{"type":"reconnect","credential":"cred-1"}',
+    ]);
+    expect(rooms.getLinkState()).toBe("recovering");
+    expect(rooms.getRoom()).toEqual(lobbySnapshot()); // 等快照期间保留旧状态
+    transport.fireText(lobbyText);
+    expect(rooms.getLinkState()).toBe("connected");
+    expect(states).toEqual(["reconnecting", "recovering", "connected"]);
+  });
+
+  it("被挤下线（replaced）：回调带上原因，房间、凭据与持久化的房间都清掉", () => {
+    const { transport, rooms, credentialStorage, roomStorage } = setup();
+    transport.fireText('{"type":"room_joined","credential":"cred-1"}');
+    transport.fireText(lobbyText);
+    const kicks: Array<"removed" | "replaced"> = [];
+    rooms.onKicked((reason) => kicks.push(reason));
+
+    transport.fireText('{"type":"kicked","reason":"replaced"}');
+    expect(kicks).toEqual(["replaced"]);
+    expect(rooms.getRoom()).toBeUndefined();
+    expect(credentialStorage.read()).toBeUndefined();
+    expect(roomStorage.read()).toBeUndefined();
+  });
+
+  it("主动离开后持久化的房间和凭据都清掉", () => {
+    const { transport, rooms, credentialStorage, roomStorage } = setup();
+    transport.fireText('{"type":"room_joined","credential":"cred-1"}');
+    transport.fireText(lobbyText);
+    expect(roomStorage.read()).toEqual(lobbySnapshot());
+
+    rooms.leaveRoom();
+    expect(credentialStorage.read()).toBeUndefined();
+    expect(roomStorage.read()).toBeUndefined();
+  });
+});
+
+describe("shouldReconnect", () => {
+  it("本地有房间和凭据、且不是主动离开过才发 reconnect", () => {
+    expect(
+      shouldReconnect({
+        room: lobbySnapshot(),
+        credential: "cred-1",
+        detached: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldReconnect({
+        room: lobbySnapshot(),
+        credential: undefined,
+        detached: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldReconnect({
+        room: undefined,
+        credential: "cred-1",
+        detached: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldReconnect({
+        room: lobbySnapshot(),
+        credential: "cred-1",
+        detached: true,
+      }),
+    ).toBe(false);
   });
 });
 
@@ -421,7 +608,7 @@ describe("主动离开后的迟到快照", () => {
   // 对局中离开：服务器按「断线离场」处理，处理 leave_room 前发出的最后一份
   // 快照（例如自己的 accept_draw 触发的广播）可能在客户端离开之后才到达。
   // 迟到的快照不能把已离开的房间放回来——否则之后一次普通的断线重连会被
-  // 误判成「重连后房间丢失」，首页出现「连接已恢复，但你已不在房间中」。
+  // 误判成「房间丢失」，首页出现「网络已重新连上，但你已不在房间中」。
   const snapshotText =
     '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":true,"takeover":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}';
 
@@ -445,7 +632,7 @@ describe("主动离开后的迟到快照", () => {
     expect(updates).toEqual([]);
   });
 
-  it("主动离开之后重连成功，不通知房间丢失（首页不出现「连接已恢复，但你已不在房间中」）", () => {
+  it("主动离开之后重连成功，不通知房间丢失（首页不出现「网络已重新连上，但你已不在房间中」）", () => {
     const { transport, rooms } = joinAndLeave();
     transport.fireText(snapshotText); // 迟到的快照
     const losses: Array<undefined> = [];

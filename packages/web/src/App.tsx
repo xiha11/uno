@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { unoClient } from "./unoClient";
+import { shouldReconnect } from "@uno/client-core";
+import { roomStorage, credentialStorage, unoClient } from "./unoClient";
 import { navigateToHash } from "./hashNavigate";
 import { HOME_HASH, parseHash, ROOM_HASH, type Route } from "./router";
 import { useRoomStore } from "./roomStore";
@@ -42,6 +43,22 @@ export default function App() {
     unoClient.start();
   }, []);
 
+  // 刷新恢复：这个标签页里还持久化着房间和凭据时，直接回到房间页。
+  // reconnect 由核心层在连接建立时自动发；取回快照后房间页就有数据了，
+  // 找不回座位（凭据失效）会经「房间丢失」通道回首页提示
+  useEffect(() => {
+    if (
+      shouldReconnect({
+        room: roomStorage.read(),
+        credential: credentialStorage.read(),
+        // 刷新后「主动离开」的标记必然是初始值（离开时连持久化都清掉了）
+        detached: false,
+      })
+    ) {
+      navigateToHash(ROOM_HASH);
+    }
+  }, []);
+
   useEffect(() => {
     if (room !== undefined && route.page !== "room") {
       navigateToHash(ROOM_HASH);
@@ -59,7 +76,7 @@ export default function App() {
     clearError();
     // 提示只在首页停留；由上述导航触发的那次路由变化落在首页，不清掉提示
     if (route.page !== "home") {
-      setKicked(false);
+      setKicked(undefined);
       setRoomExpired(false);
       setRoomLost(false);
     }

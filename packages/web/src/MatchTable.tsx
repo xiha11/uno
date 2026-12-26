@@ -20,7 +20,6 @@ import {
 } from "./matchControls";
 import { unoBadgeSeats } from "./unoBadge";
 import { turnCountdown } from "./turnCountdown";
-import { useConnectionStore } from "./connectionStore";
 import { useRoomStore } from "./roomStore";
 import { roomClient } from "./unoClient";
 import appStyles from "./App.module.css";
@@ -173,8 +172,8 @@ export default function MatchTable({
   nicknames,
   events,
 }: MatchTableProps) {
-  const status = useConnectionStore((state) => state.status);
-  const connected = status === "connected";
+  // 链路就绪（已连接且不在「回到座位」途中）才允许对局操作；状态提示在房间页
+  const connected = useRoomStore((state) => state.linkState) === "connected";
   // 叠加房规（issue #14）：开关来自房间快照的 houseRules（视图里没有这份信息），
   // 关闭时手牌高亮与提示都不出现叠加相关的内容
   const stacking = useRoomStore(
@@ -364,6 +363,13 @@ export default function MatchTable({
   const nicknameById = new Map(
     nicknames.map((entry) => [entry.playerId, entry.nickname]),
   );
+  // 托管中的玩家（issue #17）：座位牌上显示「托管中」（真人断线由 AI 代替决策，
+  // 重连后消失；快照的 seats 带标记，AI 座位恒为 false）
+  const takeoverIds = new Set(
+    nicknames
+      .filter((entry) => entry.takeover === true)
+      .map((entry) => entry.playerId),
+  );
   // 当前颜色是 null 表示有人在选颜色（万能牌/+4 已打出、颜色未定），界面显示「待选择」
   const currentColor = match.currentColor;
   const positions = computeSeatPositions(
@@ -417,6 +423,11 @@ export default function MatchTable({
                 {/* 只剩一张牌的玩家（含我）：文字加感叹号，不只靠颜色区分（issue #13） */}
                 {unoBadges.has(seat.playerId) && (
                   <span className={styles.unoBadge}>UNO!</span>
+                )}
+                {/* 托管中（issue #17）：真人断线由 AI 代替决策；徽章样式沿用
+                    待摸徽章的警示配色（.drawPendingBadge） */}
+                {takeoverIds.has(seat.playerId) && (
+                  <span className={styles.drawPendingBadge}>托管中</span>
                 )}
                 {isCurrent && (
                   <span className={styles.turnBadge}>
