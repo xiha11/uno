@@ -31,7 +31,11 @@ export interface RoomClient {
   createRoom(nickname?: string): void;
   /** 凭房间码加入；房间码原样发出，归一化是界面和服务器的职责 */
   joinRoom(roomCode: string, nickname?: string): void;
-  /** 请求离开房间；无论连接与否都清除本机凭据和房间状态 */
+  /**
+   * 请求离开房间；无论连接与否都清除本机凭据和房间状态。
+   * 离开后迟到的房间快照（服务器处理 leave_room 前已在途的那份）会被忽略，
+   * 不会把已离开的房间放回来；重新建房或加入成功后恢复采纳
+   */
   leaveRoom(): void;
   /** 房主移出一个座位（对真人是移出房间）；服务器校验房主身份，非房主收到错误 */
   removeSeat(playerId: string): void;
@@ -90,7 +94,8 @@ export interface RoomClient {
   onRoomExpired(listener: () => void): () => void;
   /**
    * 订阅「重连成功但本地房间状态已被清除」；过渡行为：服务器在断线期间可能已把本玩家
-   * 移出房间（断线等同离开），凭据重连落地前，重连成功后一律清本地状态回首页
+   * 移出房间（断线等同离开），凭据重连落地前，重连成功后一律清本地状态回首页。
+   * 主动离开（leaveRoom）后的重连不通知本通道——离开是玩家的明确意图，不是「房间丢失」
    */
   onRoomLost(listener: () => void): () => void;
   /** 订阅服务器拒绝等错误消息（房间码不存在、房间已满等），返回取消订阅函数 */
@@ -106,6 +111,9 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   let matchEvents: MatchEvent[] = [];
   let turnDeadline: number | null = null;
   let cancelTurnTick: (() => void) | undefined;
+  // 主动离开的闩：离开后到服务器处理 leave_room 之前发出的快照可能迟到，
+  // 不能把已离开的房间放回来（见 room_snapshot 处理器）；重新加入时解除
+  let detached = false;
   const roomListeners = new Set<(next: RoomSnapshot | undefined) => void>();
   const matchEventListeners = new Set<(events: MatchEvent[]) => void>();
   const errorListeners = new Set<(error: ErrorMessage) => void>();
@@ -174,11 +182,19 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   }
 
   client.onMessageType("room_joined", (message) => {
-    // 凭据只发给本人，保存到平台存储供后续重连任务使用
+    // 凭据只发给本人，保存到平台存储供后续重连任务使用；
+    // 建房/加入成功也解除离开闩，之后到达的快照照常采纳
+    detached = false;
     credentialStorage.write(message.credential);
   });
 
   client.onMessageType("room_snapshot", (message) => {
+    // 主动离开后服务器按「断线离场」处理，处理 leave_room 前发出的最后一份
+    // 快照可能迟到：忽略它，不把已离开的房间放回来（否则之后一次普通的
+    // 断线重连会被误判成「重连后房间丢失」，界面误报「你已不在房间中」）
+    if (detached) {
+      return;
+    }
     // 时间字段在消息上、不在 room 里：serverTime 校准时钟，turnDeadline 存起来
     // 供剩余时间换算；计时中起每秒更新，清空（轮到 AI、大厅、对局结束）即停
     if (message.serverTime !== undefined) {
@@ -259,6 +275,8 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     },
     leaveRoom() {
       client.send({ type: "leave_room" });
+      // 立刻挂上离开闩：之后到达的（在途）快照一律忽略，见 room_snapshot 处理器
+      detached = true;
       credentialStorage.clear();
       matchEvents = [];
       clearTurn();

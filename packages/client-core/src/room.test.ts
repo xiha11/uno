@@ -379,6 +379,55 @@ describe("重连后的过渡行为", () => {
   });
 });
 
+describe("主动离开后的迟到快照", () => {
+  // 对局中离开：服务器按「断线离场」处理，处理 leave_room 前发出的最后一份
+  // 快照（例如自己的 accept_draw 触发的广播）可能在客户端离开之后才到达。
+  // 迟到的快照不能把已离开的房间放回来——否则之后一次普通的断线重连会被
+  // 误判成「重连后房间丢失」，首页出现「连接已恢复，但你已不在房间中」。
+  const snapshotText =
+    '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":true}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}';
+
+  function joinAndLeave() {
+    const session = setup();
+    session.transport.fireText('{"type":"room_joined","credential":"cred-1"}');
+    session.transport.fireText(snapshotText);
+    expect(session.rooms.getRoom()).toBeDefined();
+    session.rooms.leaveRoom();
+    expect(session.rooms.getRoom()).toBeUndefined();
+    return session;
+  }
+
+  it("离开后到达的迟到快照被忽略：房间状态不会被放回来", () => {
+    const { transport, rooms } = joinAndLeave();
+    const updates: Array<RoomSnapshot | undefined> = [];
+    rooms.onRoomChange((room) => updates.push(room));
+
+    transport.fireText(snapshotText);
+    expect(rooms.getRoom()).toBeUndefined();
+    expect(updates).toEqual([]);
+  });
+
+  it("主动离开之后重连成功，不通知房间丢失（首页不出现「连接已恢复，但你已不在房间中」）", () => {
+    const { transport, rooms } = joinAndLeave();
+    transport.fireText(snapshotText); // 迟到的快照
+    const losses: Array<undefined> = [];
+    rooms.onRoomLost(() => losses.push(undefined));
+
+    transport.fireClose();
+    transport.fireOpen();
+    expect(rooms.getRoom()).toBeUndefined();
+    expect(losses).toHaveLength(0);
+  });
+
+  it("离开后重新建房或加入：room_joined 之后快照照常被采纳", () => {
+    const { transport, rooms } = joinAndLeave();
+    transport.fireText('{"type":"room_joined","credential":"cred-2"}');
+    transport.fireText(snapshotText);
+    expect(rooms.getRoom()).toBeDefined();
+    expect(rooms.getRoom()?.roomCode).toBe("AB2D");
+  });
+});
+
 describe("错误消息", () => {
   it("收到 error 时订阅者拿到完整消息（码和中文说明）", () => {
     const { transport, rooms } = setup();
