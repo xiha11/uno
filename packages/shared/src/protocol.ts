@@ -110,6 +110,11 @@ export interface AcceptDrawMessage {
   type: "accept_draw";
 }
 
+/** 质疑：回应由 +4 造成的「等待摸牌回应」，且必须是第一个动作 */
+export interface ChallengeMessage {
+  type: "challenge";
+}
+
 export type ClientMessage =
   | HeartbeatMessage
   | CreateRoomMessage
@@ -124,7 +129,8 @@ export type ClientMessage =
   | PlayDrawnMessage
   | KeepDrawnMessage
   | ChooseColorMessage
-  | AcceptDrawMessage;
+  | AcceptDrawMessage
+  | ChallengeMessage;
 
 // 服务器到客户端 ---------------------------------------------------------------
 
@@ -465,6 +471,10 @@ function acceptDrawParser(): AcceptDrawMessage {
   return { type: "accept_draw" };
 }
 
+function challengeParser(): ChallengeMessage {
+  return { type: "challenge" };
+}
+
 function kickedParser(): KickedMessage {
   return { type: "kicked" };
 }
@@ -484,6 +494,7 @@ const CLIENT_PARSERS = new Map<string, Parser<ClientMessage>>([
   ["keep_drawn", keepDrawnParser],
   ["choose_color", chooseColorParser],
   ["accept_draw", acceptDrawParser],
+  ["challenge", challengeParser],
 ]);
 
 const SERVER_PARSERS = new Map<string, Parser<ServerMessage>>([

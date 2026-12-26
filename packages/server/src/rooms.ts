@@ -813,6 +813,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         case "keep_drawn":
         case "choose_color":
         case "accept_draw":
+        case "challenge":
           handleMatchAction(session, message);
           return;
       }
