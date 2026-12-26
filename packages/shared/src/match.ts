@@ -20,6 +20,38 @@ export type MatchPhase =
 /** 出牌方向：forward 沿座位顺序传递，backward 逆座位顺序 */
 export type PlayDirection = "forward" | "backward";
 
+/** 玩家提交的动作 */
+export type MatchAction =
+  | { type: "play"; cardId: string } // 出一张手牌
+  | { type: "draw" } // 摸一张
+  | { type: "play_drawn"; cardId: string } // 出刚摸到的那张
+  | { type: "keep_drawn" }; // 放弃出刚摸到的牌
+
+/** 动作被拒的原因 */
+export type IllegalActionReason =
+  | "not_your_turn" // 还没轮到这名玩家
+  | "wrong_phase" // 对局不处于这个动作对应的阶段
+  | "illegal_card" // 这张牌现在不能出（不是数字牌，或颜色数字都不匹配）
+  | "unknown_card"; // 这张牌不在该玩家的手牌里
+
+/** 结算名次里的一项：玩家的剩余手牌数；不包含手牌内容 */
+export interface MatchRanking {
+  playerId: string;
+  handCount: number;
+}
+
+/** 对局里发生的事：界面只靠事件和自己的视图就能展示对局经过 */
+export type MatchEvent =
+  | { type: "played"; playerId: string; card: Card } // 一张牌落地
+  | { type: "drew"; playerId: string; count: number } // 摸到了 count 张牌（不含牌的内容）
+  | { type: "no_draw"; playerId: string } // 摸牌堆和弃牌堆都空，没有摸到牌，回合结束
+  | { type: "finished"; winnerId: string; rankings: MatchRanking[] }; // 对局结束：获胜者和按剩余张数升序的名次
+
+/** 提交动作的结果：非法动作返回原因，不抛异常 */
+export type MatchResult =
+  | { ok: true; match: Match; events: MatchEvent[] }
+  | { ok: false; reason: IllegalActionReason };
+
 /** 视图里的一个座位：只给出张数，不含手牌内容 */
 export interface MatchSeat {
   playerId: string;
@@ -43,6 +75,10 @@ export interface MatchView {
   hand: Card[];
   /** 全部座位，按座位顺序排列 */
   players: MatchSeat[];
+  /** 该玩家此刻可以提交的动作；不轮到他时是空数组 */
+  legalActions: MatchAction[];
+  /** 处在「等待出摸到的牌」阶段且轮到他时，是他刚摸到的那张牌；其它情况下这个字段不存在 */
+  drawnCard?: Card;
 }
 
 /** 对局的内部状态；只通过本模块的公共函数访问 */
@@ -61,6 +97,8 @@ interface MatchState {
   currentPlayerIndex: number;
   direction: PlayDirection;
   currentColor: Color;
+  /** 等待出摸到的牌阶段里刚摸到的那张牌；其它阶段是 null */
+  drawnCard: Card | null;
 }
 
 /** 对局状态的不透明类型：调用方只通过公共函数访问，字段随时可能调整 */
@@ -182,28 +220,45 @@ export function createMatch(options: {
     currentPlayerIndex: startDraw.value,
     direction,
     currentColor,
+    drawnCard: null,
   };
   return { [stateKey]: state };
 }
 
-/**
- * 按玩家过滤的只读视图：hand 和 players 都是新建的数组，牌也是副本，
- * 调用方改视图不会影响对局状态；playerId 不在座位列表里时抛错。
- */
-export function getView(match: Match, playerId: string): MatchView {
-  const state = match[stateKey];
+/** 取座位下标；playerId 不在座位列表里时抛错（与 getView 同样的做法） */
+function seatIndexOf(state: MatchState, playerId: string): number {
   const index = state.players.findIndex(
     (player) => player.playerId === playerId,
   );
   if (index < 0) {
     throw new Error(`玩家不在对局的座位列表里：${playerId}`);
   }
+  return index;
+}
+
+/** 堆顶的牌；空堆是不可达状态，防御性抛错 */
+function topOf(pile: ReadonlyArray<Card>): Card {
+  const card = pile[pile.length - 1];
+  if (card === undefined) {
+    throw new Error("牌堆为空");
+  }
+  return card;
+}
+
+/**
+ * 按玩家过滤的只读视图：hand 和 players 都是新建的数组，牌也是副本，
+ * 调用方改视图不会影响对局状态；playerId 不在座位列表里时抛错。
+ * drawnCard 只在「等待出摸到的牌」阶段且轮到收视图的玩家本人时存在。
+ */
+export function getView(match: Match, playerId: string): MatchView {
+  const state = match[stateKey];
+  const index = seatIndexOf(state, playerId);
   const currentPlayer = state.players[state.currentPlayerIndex];
-  const discardTop = state.discardPile[state.discardPile.length - 1];
-  if (currentPlayer === undefined || discardTop === undefined) {
+  const discardTop = topOf(state.discardPile);
+  if (currentPlayer === undefined) {
     throw new Error("对局状态不完整");
   }
-  return {
+  const view: MatchView = {
     phase: state.phase,
     currentPlayerId: currentPlayer.playerId,
     direction: state.direction,
@@ -216,5 +271,318 @@ export function getView(match: Match, playerId: string): MatchView {
       isAi: player.isAi,
       handCount: (state.hands[seat] ?? []).length,
     })),
+    legalActions: getLegalActions(match, playerId),
+  };
+  if (
+    state.phase === "awaiting_play_drawn" &&
+    index === state.currentPlayerIndex &&
+    state.drawnCard !== null
+  ) {
+    view.drawnCard = { ...state.drawnCard };
+  }
+  return view;
+}
+
+/** 这张数字牌现在能不能出：与当前颜色同色，或与弃牌堆顶的数字相同 */
+function canPlayNumber(
+  card: Card,
+  currentColor: Color,
+  discardTop: Card,
+): boolean {
+  return (
+    card.kind === "number" &&
+    (card.color === currentColor ||
+      (discardTop.kind === "number" && card.value === discardTop.value))
+  );
+}
+
+/**
+ * 查询该玩家此刻可以提交的动作。
+ * 不轮到他、或对局不处于等待他行动的阶段时，返回空数组。
+ * 顺序固定：等待出牌阶段先按手牌排序后的顺序列出能出的牌，最后是摸牌；
+ * 等待出摸到的牌阶段先出刚摸到的那张，再是放弃。
+ */
+export function getLegalActions(match: Match, playerId: string): MatchAction[] {
+  const state = match[stateKey];
+  const index = seatIndexOf(state, playerId);
+  if (index !== state.currentPlayerIndex) {
+    return [];
+  }
+  if (state.phase === "awaiting_play") {
+    const discardTop = topOf(state.discardPile);
+    const actions: MatchAction[] = sortHand(state.hands[index] ?? [])
+      .filter((card) => canPlayNumber(card, state.currentColor, discardTop))
+      .map((card) => ({ type: "play", cardId: card.id }));
+    actions.push({ type: "draw" });
+    return actions;
+  }
+  if (state.phase === "awaiting_play_drawn") {
+    const drawn = state.drawnCard;
+    if (drawn === null) {
+      throw new Error("对局状态不完整");
+    }
+    return [{ type: "play_drawn", cardId: drawn.id }, { type: "keep_drawn" }];
+  }
+  return [];
+}
+
+/** 沿座位顺序和出牌方向把回合传给下一位 */
+function advanceTurn(state: MatchState): number {
+  const count = state.players.length;
+  return state.direction === "forward"
+    ? (state.currentPlayerIndex + 1) % count
+    : (state.currentPlayerIndex - 1 + count) % count;
+}
+
+/** 组装一个新对局状态（所有数组都是新的，不与旧状态共享） */
+function nextState(
+  state: MatchState,
+  changes: Partial<MatchState> & {
+    hands: Card[][];
+    drawPile: Card[];
+    discardPile: Card[];
+  },
+): Match {
+  return { [stateKey]: { ...state, drawnCard: null, ...changes } };
+}
+
+/** 手牌数升序的名次；张数相同时按座位顺序（sort 是稳定排序） */
+function rankingsOf(
+  state: MatchState,
+  hands: ReadonlyArray<Card[]>,
+): MatchRanking[] {
+  return state.players
+    .map((player, seat) => ({
+      playerId: player.playerId,
+      handCount: (hands[seat] ?? []).length,
+    }))
+    .sort((left, right) => left.handCount - right.handCount);
+}
+
+/** 出一张手里的数字牌：落地、换当前颜色、轮到下一位；手牌出完则对局结束 */
+function playFromHand(
+  state: MatchState,
+  index: number,
+  cardId: string,
+): MatchResult {
+  const hands = state.hands.map((hand) => [...hand]);
+  const hand = hands[index] ?? [];
+  const position = hand.findIndex((card) => card.id === cardId);
+  if (position < 0) {
+    return { ok: false, reason: "unknown_card" };
+  }
+  const card = hand[position]!;
+  // 本段只有数字牌能出；canPlayNumber 再核对颜色和数字
+  if (
+    card.kind !== "number" ||
+    !canPlayNumber(card, state.currentColor, topOf(state.discardPile))
+  ) {
+    return { ok: false, reason: "illegal_card" };
+  }
+  hand.splice(position, 1);
+  const discardPile = [...state.discardPile, { ...card }];
+  const playerId = state.players[index]?.playerId ?? "";
+  const events: MatchEvent[] = [
+    { type: "played", playerId, card: { ...card } },
+  ];
+  if (hand.length === 0) {
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "finished",
+        hands,
+        drawPile: [...state.drawPile],
+        discardPile,
+      }),
+      events: [
+        ...events,
+        {
+          type: "finished",
+          winnerId: playerId,
+          rankings: rankingsOf(state, hands),
+        },
+      ],
+    };
+  }
+  return {
+    ok: true,
+    match: nextState(state, {
+      phase: "awaiting_play",
+      hands,
+      drawPile: [...state.drawPile],
+      discardPile,
+      currentPlayerIndex: advanceTurn(state),
+      currentColor: card.color,
+    }),
+    events,
+  };
+}
+
+/**
+ * 提交一个动作：返回新对局和发生的事件；非法动作返回拒绝原因，不抛异常，
+ * 也不修改传入的对局。playerId 不在座位列表里时抛错（与 getView 同样的做法）。
+ */
+export function submitAction(
+  match: Match,
+  playerId: string,
+  action: MatchAction,
+): MatchResult {
+  const state = match[stateKey];
+  const index = seatIndexOf(state, playerId);
+  if (
+    state.phase !== "awaiting_play" &&
+    state.phase !== "awaiting_play_drawn"
+  ) {
+    return { ok: false, reason: "wrong_phase" };
+  }
+  if (index !== state.currentPlayerIndex) {
+    return { ok: false, reason: "not_your_turn" };
+  }
+  if (state.phase === "awaiting_play") {
+    if (action.type === "play") {
+      return playFromHand(state, index, action.cardId);
+    }
+    if (action.type === "draw") {
+      return drawFromPile(state, index);
+    }
+    return { ok: false, reason: "wrong_phase" };
+  }
+  if (action.type === "play_drawn") {
+    return playDrawnCard(state, index, action.cardId);
+  }
+  if (action.type === "keep_drawn") {
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "awaiting_play",
+        hands: state.hands.map((hand) => [...hand]),
+        drawPile: [...state.drawPile],
+        discardPile: [...state.discardPile],
+        currentPlayerIndex: advanceTurn(state),
+      }),
+      events: [],
+    };
+  }
+  return { ok: false, reason: "wrong_phase" };
+}
+
+/** 摸一张：摸牌堆空时先重洗弃牌堆（保留顶牌）；两堆都空时摸牌不生效，回合结束 */
+function drawFromPile(state: MatchState, index: number): MatchResult {
+  let rng = state.rng;
+  let drawPile = [...state.drawPile];
+  let discardPile = [...state.discardPile];
+  if (drawPile.length === 0) {
+    const top = topOf(discardPile);
+    const reshuffled = shuffle(discardPile.slice(0, -1), rng);
+    rng = reshuffled.rng;
+    drawPile = reshuffled.cards;
+    discardPile = [top];
+  }
+  const card = drawPile.pop();
+  const playerId = state.players[index]?.playerId ?? "";
+  const hands = state.hands.map((hand) => [...hand]);
+  if (card === undefined) {
+    // 两堆都空：摸牌不生效，回合直接结束
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "awaiting_play",
+        hands,
+        drawPile,
+        discardPile,
+        rng,
+        currentPlayerIndex: advanceTurn(state),
+      }),
+      events: [{ type: "no_draw", playerId }],
+    };
+  }
+  (hands[index] ?? []).push({ ...card });
+  const events: MatchEvent[] = [{ type: "drew", playerId, count: 1 }];
+  if (canPlayNumber(card, state.currentColor, topOf(discardPile))) {
+    // 摸到的牌能出：进入等待出摸到的牌阶段，仍轮到他
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "awaiting_play_drawn",
+        hands,
+        drawPile,
+        discardPile,
+        rng,
+        drawnCard: { ...card },
+      }),
+      events,
+    };
+  }
+  // 摸到的牌不能出：回合直接结束
+  return {
+    ok: true,
+    match: nextState(state, {
+      phase: "awaiting_play",
+      hands,
+      drawPile,
+      discardPile,
+      rng,
+      currentPlayerIndex: advanceTurn(state),
+    }),
+    events,
+  };
+}
+
+/** 出刚摸到的那张牌：cardId 不是它时拒绝；落地后轮到下一位 */
+function playDrawnCard(
+  state: MatchState,
+  index: number,
+  cardId: string,
+): MatchResult {
+  const drawn = state.drawnCard;
+  if (drawn === null || drawn.kind !== "number") {
+    // 能进入这个阶段的摸到的牌一定是数字牌（摸到别的牌回合直接结束）
+    throw new Error("对局状态不完整");
+  }
+  if (drawn.id !== cardId) {
+    return { ok: false, reason: "illegal_card" };
+  }
+  const hands = state.hands.map((hand) => [...hand]);
+  const hand = hands[index] ?? [];
+  const position = hand.findIndex((card) => card.id === drawn.id);
+  if (position < 0) {
+    throw new Error("对局状态不完整");
+  }
+  hand.splice(position, 1);
+  const playerId = state.players[index]?.playerId ?? "";
+  const discardPile = [...state.discardPile, { ...drawn }];
+  const events: MatchEvent[] = [
+    { type: "played", playerId, card: { ...drawn } },
+  ];
+  if (hand.length === 0) {
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "finished",
+        hands,
+        drawPile: [...state.drawPile],
+        discardPile,
+      }),
+      events: [
+        ...events,
+        {
+          type: "finished",
+          winnerId: playerId,
+          rankings: rankingsOf(state, hands),
+        },
+      ],
+    };
+  }
+  return {
+    ok: true,
+    match: nextState(state, {
+      phase: "awaiting_play",
+      hands,
+      drawPile: [...state.drawPile],
+      discardPile,
+      currentPlayerIndex: advanceTurn(state),
+      currentColor: drawn.color,
+    }),
+    events,
   };
 }

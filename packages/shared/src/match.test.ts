@@ -88,6 +88,7 @@ describe("创建对局", () => {
         "discardTop",
         "drawPileCount",
         "hand",
+        "legalActions",
         "phase",
         "players",
       ].sort(),

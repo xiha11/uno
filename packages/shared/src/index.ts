@@ -1,13 +1,20 @@
 export { COLORS, type Card, type Color, createDeck } from "./cards.js";
 export { sortHand } from "./hand.js";
 export {
+  type IllegalActionReason,
   type Match,
+  type MatchAction,
+  type MatchEvent,
   type MatchPhase,
+  type MatchRanking,
+  type MatchResult,
   type MatchSeat,
   type MatchView,
   type PlayDirection,
   createMatch,
+  getLegalActions,
   getView,
+  submitAction,
 } from "./match.js";
 export {
   ERROR_CODES,
