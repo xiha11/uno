@@ -193,6 +193,10 @@ export interface RoomJoinedMessage {
 export interface RoomSnapshotMessage {
   type: "room_snapshot";
   room: RoomSnapshot;
+  /** 服务器当前时间戳（毫秒）。服务器每条快照都带，客户端用它校准时钟 */
+  serverTime?: number;
+  /** 当前回合的截止时间戳（服务器时间）；不计时的时候是 null。服务器每条快照都带 */
+  turnDeadline?: number | null;
   /**
    * 自上次给这个真人发快照以来发生的对局事件；没有对局或没有新事件时字段不存在。
    * 事件本身是公共信息（摸牌只带张数），不按收件人过滤。
@@ -258,6 +262,11 @@ function errorParser(value: Record<string, unknown>): ErrorMessage | undefined {
 /** 可选字符串字段：缺省合法；存在但不是字符串时结构不合法 */
 function isOptionalString(value: unknown): value is string | undefined {
   return value === undefined || typeof value === "string";
+}
+
+/** 有限数字：时间戳只能是有限数，Infinity、NaN、字符串都不要 */
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
 }
 
 function createRoomParser(
@@ -391,6 +400,20 @@ function roomSnapshotParser(
     type: "room_snapshot",
     room: snapshotRoom,
   };
+  // 时间字段：存在时必须是有限数字（turnDeadline 还可以是 null 表示不计时）；
+  // 缺失放行——解码端对没有这两个字段的旧格式快照保持兼容
+  if (value.serverTime !== undefined) {
+    if (!isFiniteNumber(value.serverTime)) {
+      return undefined;
+    }
+    message.serverTime = value.serverTime;
+  }
+  if (value.turnDeadline !== undefined) {
+    if (value.turnDeadline !== null && !isFiniteNumber(value.turnDeadline)) {
+      return undefined;
+    }
+    message.turnDeadline = value.turnDeadline;
+  }
   // 事件列表宽松校验：是数组即放行，不逐项校验（规则线之后还会增加事件类型）
   if (value.events !== undefined) {
     if (!Array.isArray(value.events)) {
