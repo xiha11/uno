@@ -30,6 +30,8 @@ export interface RoomClient {
   addAi(): void;
   /** 房主开始对局；服务器校验房主、大厅状态与人数，被拒收到错误 */
   startMatch(): void;
+  /** 房主在结算时发起再来一局；服务器校验房主与结算状态，被拒收到错误 */
+  rematch(): void;
   /** 出一张手牌；服务器校验回合与合法性，被拒收到错误（illegal_action） */
   play(cardId: string): void;
   /** 摸一张牌；摸到能出的牌后服务器进入「等待出摸到的牌」阶段 */
@@ -180,6 +182,9 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     },
     startMatch() {
       client.send({ type: "start_match" });
+    },
+    rematch() {
+      client.send({ type: "rematch" });
     },
     play(cardId) {
       client.send({ type: "play", cardId });
