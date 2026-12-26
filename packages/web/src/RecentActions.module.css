@@ -1,0 +1,9 @@
+/* 最近动作提示（issue #19）：牌桌顶部一条，颜色用全局 CSS 变量。 */
+.recentAction {
+  margin: 0;
+  padding: var(--uno-space-sm) var(--uno-space-md);
+  font-size: 1rem;
+  letter-spacing: 0.02em;
+  background-color: var(--uno-color-panel);
+  border-radius: 0.375rem;
+}
