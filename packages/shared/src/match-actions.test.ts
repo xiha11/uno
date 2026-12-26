@@ -951,6 +951,72 @@ describe("摸牌", () => {
     expect(view.currentPlayerId).toBe("p2");
     expect(view.players.map((seat) => seat.handCount)).toEqual([8, 7]);
   });
+
+  // 种子 77：p1 先手，弃牌堆顶 yellow-7-2，摸牌堆顶是 wild-4——万能牌恒可出。
+  it("摸到万能牌时可以出：出后进入等待选择，选色后轮到下一位", () => {
+    const match = twoPlayerMatch(77);
+    const drawn = submitAction(match, "p1", { type: "draw" });
+    if (!drawn.ok) {
+      throw new Error(`摸牌被拒：${drawn.reason}`);
+    }
+    const view = getView(drawn.match, "p1");
+    expect(view.phase).toBe("awaiting_play_drawn");
+    expect(view.drawnCard).toEqual({ id: "wild-4", kind: "wild" });
+    expect(view.legalActions).toEqual([
+      { type: "play_drawn", cardId: "wild-4" },
+      { type: "keep_drawn" },
+    ]);
+    const played = submitAction(drawn.match, "p1", {
+      type: "play_drawn",
+      cardId: "wild-4",
+    });
+    if (!played.ok) {
+      throw new Error(`合法动作被拒：${played.reason}`);
+    }
+    expect(played.events).toEqual([
+      { type: "played", playerId: "p1", card: { id: "wild-4", kind: "wild" } },
+    ]);
+    const choice = getView(played.match, "p1");
+    expect(choice.phase).toBe("awaiting_choice");
+    expect(choice.currentPlayerId).toBe("p1");
+    expect(choice.currentColor).toBe(null);
+    const chosen = submitAction(played.match, "p1", {
+      type: "choose_color",
+      color: "yellow",
+    });
+    if (!chosen.ok) {
+      throw new Error(`合法动作被拒：${chosen.reason}`);
+    }
+    const after = getView(chosen.match, "p1");
+    expect(after.phase).toBe("awaiting_play");
+    expect(after.currentColor).toBe("yellow");
+    expect(after.currentPlayerId).toBe("p2");
+    expect(after.players.map((seat) => seat.handCount)).toEqual([7, 7]);
+  });
+
+  // 种子 15：p1 先手，弃牌堆顶 red-reverse-1，摸牌堆顶是 wild_draw_four-4。
+  it("摸到 +4 时也可以放弃：轮到下一位，手牌保留", () => {
+    const match = twoPlayerMatch(15);
+    const drawn = submitAction(match, "p1", { type: "draw" });
+    if (!drawn.ok) {
+      throw new Error(`摸牌被拒：${drawn.reason}`);
+    }
+    const view = getView(drawn.match, "p1");
+    expect(view.phase).toBe("awaiting_play_drawn");
+    expect(view.drawnCard).toEqual({
+      id: "wild_draw_four-4",
+      kind: "wild_draw_four",
+    });
+    const result = submitAction(drawn.match, "p1", { type: "keep_drawn" });
+    if (!result.ok) {
+      throw new Error(`放弃被拒：${result.reason}`);
+    }
+    expect(result.events).toEqual([]);
+    const after = getView(result.match, "p1");
+    expect(after.phase).toBe("awaiting_play");
+    expect(after.currentPlayerId).toBe("p2");
+    expect(after.players.map((seat) => seat.handCount)).toEqual([8, 7]);
+  });
 });
 
 // 下面是整局驱动的辅助：只走公共接口（getLegalActions + submitAction）。
