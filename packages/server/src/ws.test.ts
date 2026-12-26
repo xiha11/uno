@@ -70,4 +70,34 @@ describe("WebSocket 端点", () => {
       /Unexpected server response/,
     );
   });
+
+  it("type 为原型成员名的畸形消息被拒绝，服务器进程仍在、连接可用", async () => {
+    await startServer();
+    const socket = await openSocket("/ws");
+    for (const type of [
+      "__proto__",
+      "constructor",
+      "toString",
+      "valueOf",
+      "hasOwnProperty",
+    ]) {
+      socket.send(JSON.stringify({ type }));
+      expect(JSON.parse(await nextMessage(socket))).toMatchObject({
+        type: "error",
+        code: "invalid_message",
+      });
+    }
+    // 服务器没有崩溃：同一条连接和新的连接都还能正常心跳
+    socket.send('{"type":"heartbeat"}');
+    expect(JSON.parse(await nextMessage(socket))).toEqual({
+      type: "heartbeat_ack",
+    });
+    socket.close();
+    const another = await openSocket("/ws");
+    another.send('{"type":"heartbeat"}');
+    expect(JSON.parse(await nextMessage(another))).toEqual({
+      type: "heartbeat_ack",
+    });
+    another.close();
+  });
 });

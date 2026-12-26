@@ -133,6 +133,18 @@ describe("解码客户端消息", () => {
     expect(decodeClientMessage(text)).toEqual({ ok: false });
   });
 
+  // type 是原型成员名时不能查到 Object.prototype 上的成员，更不能把查到的东西
+  // 当解析器调用：这里曾经会让 constructor / toString 「解码成功」或直接抛异常
+  it.each([
+    ["type 是 __proto__", '{"type":"__proto__"}'],
+    ["type 是 constructor", '{"type":"constructor"}'],
+    ["type 是 toString", '{"type":"toString"}'],
+    ["type 是 valueOf", '{"type":"valueOf"}'],
+    ["type 是 hasOwnProperty", '{"type":"hasOwnProperty"}'],
+  ])("type 为原型成员名（%s）返回失败且不抛异常", (_name, text) => {
+    expect(decodeClientMessage(text)).toEqual({ ok: false });
+  });
+
   it("不带昵称的建房消息解码成功", () => {
     expect(decodeClientMessage('{"type":"create_room"}')).toEqual({
       ok: true,
@@ -255,6 +267,17 @@ describe("解码服务器消息", () => {
       '{"type":"error","code":"rate_limited","message":2}',
     ],
   ])("非法输入（%s）返回失败", (_name, text) => {
+    expect(decodeServerMessage(text)).toEqual({ ok: false });
+  });
+
+  // 同客户端方向：type 为原型成员名不能查到 Object.prototype 上的成员
+  it.each([
+    ["type 是 __proto__", '{"type":"__proto__"}'],
+    ["type 是 constructor", '{"type":"constructor"}'],
+    ["type 是 toString", '{"type":"toString"}'],
+    ["type 是 valueOf", '{"type":"valueOf"}'],
+    ["type 是 hasOwnProperty", '{"type":"hasOwnProperty"}'],
+  ])("type 为原型成员名（%s）返回失败且不抛异常", (_name, text) => {
     expect(decodeServerMessage(text)).toEqual({ ok: false });
   });
 

@@ -71,6 +71,12 @@ describe("非法消息", () => {
     "42",
     '["heartbeat"]',
     '{"type":"error","code":"x"}',
+    // type 是原型成员名：查解析表不能走到 Object.prototype 上
+    '{"type":"__proto__"}',
+    '{"type":"constructor"}',
+    '{"type":"toString"}',
+    '{"type":"valueOf"}',
+    '{"type":"hasOwnProperty"}',
   ])("非法或未知消息 %s 被拒绝并回错误，服务器不崩溃", (text) => {
     const test = createTestServer();
     const client = test.connect();

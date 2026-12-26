@@ -1,7 +1,9 @@
 import type { Server as HttpServer } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
+import { ERROR_CODES, encodeServerMessage } from "@uno/shared";
 import {
   createProtocolServer,
+  INVALID_MESSAGE_TEXT,
   type Connection,
   type ProtocolServerOptions,
 } from "./connection.js";
@@ -25,7 +27,24 @@ export function attachWebSocketServer(
     };
     const handler = protocolServer.accept(connection);
     socket.on("message", (data) => {
-      handler.onMessage(data.toString());
+      // 任何异常都按非法消息处理并关闭这条连接，绝不让异常冒出监听器
+      // （异常冒出去就是未处理异常，整个进程跟着退出）。
+      try {
+        handler.onMessage(data.toString());
+      } catch {
+        try {
+          socket.send(
+            encodeServerMessage({
+              type: "error",
+              code: ERROR_CODES.INVALID_MESSAGE,
+              message: INVALID_MESSAGE_TEXT,
+            }),
+          );
+        } catch {
+          // 回错误也失败时只关闭连接
+        }
+        socket.close();
+      }
     });
     socket.on("close", () => {
       handler.onClose();
