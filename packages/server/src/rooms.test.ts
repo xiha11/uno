@@ -359,4 +359,41 @@ describe("离开", () => {
     expect(client.receive()).toEqual([]);
     server.close();
   });
+
+  it("房主离开后房主转给加入最早的真人，原房主再加入是普通成员（不转回）", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+
+    const first = server.connect();
+    first.send({ type: "join_room", roomCode, nickname: "甲" });
+    first.receive();
+    const second = server.connect();
+    second.send({ type: "join_room", roomCode, nickname: "乙" });
+    second.receive();
+    first.receive();
+    const hostPlayerId = snapshotOf(host.receive()).hostPlayerId;
+
+    host.send({ type: "leave_room" });
+    const firstRoom = snapshotOf(first.receive());
+    expect(firstRoom.hostPlayerId).not.toBe(hostPlayerId);
+    expect(firstRoom.hostPlayerId).toBe(firstRoom.seats[0]?.playerId);
+    expect(firstRoom.seats.map(nicknameOf)).toEqual(["甲", "乙"]);
+    expect(snapshotOf(second.receive()).hostPlayerId).toBe(
+      firstRoom.hostPlayerId,
+    );
+
+    // 原房主凭码再加入：普通成员排末尾，房主没有转回给他
+    host.send({ type: "join_room", roomCode, nickname: "回来的房主" });
+    const rejoinedRoom = snapshotOf(host.receive());
+    expect(rejoinedRoom.seats.map(nicknameOf)).toEqual([
+      "甲",
+      "乙",
+      "回来的房主",
+    ]);
+    expect(rejoinedRoom.you.playerId).toBe(rejoinedRoom.seats[2]?.playerId);
+    expect(rejoinedRoom.hostPlayerId).toBe(rejoinedRoom.seats[0]?.playerId);
+    server.close();
+  });
 });
