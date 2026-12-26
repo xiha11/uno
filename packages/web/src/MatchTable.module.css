@@ -33,21 +33,36 @@
 }
 
 /* 座位牌紧凑化（issue #19 布局整理）：桌区高度比原来矮，牌子收窄留出桌沿空间，
-   2 到 8 个座位沿椭圆互不重叠（椭圆半径不变，见 tableSeats.ts） */
+   2 到 8 个座位沿椭圆互不重叠（椭圆半径不变，见 tableSeats.ts）。
+   标记折行（前端修复六）：座位牌的标记（UNO!、轮到你出牌、回合计时、待摸 N 张、
+   托管中）原来纵向一行一个，带满时牌子长到 6 行，顶沿盖住摸牌堆的牌背和标签、
+   名字被埋在牌后。改为横向排、放不下折行：名字与手牌数各占一行（flex-basis
+   100%），标记两枚并排、更多再折——带满 4 枚标记时牌子最多 4 行，高度收在
+   12rem 上限之内，中心锚点不动、顶沿不再够到摸牌堆 */
 .seat {
   position: absolute;
   transform: translate(-50%, -50%);
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.125rem;
+  justify-content: center;
+  column-gap: 0.375rem;
+  row-gap: 0.125rem;
   min-width: 7rem;
+  max-width: 12rem;
   padding: 0.25rem 0.5rem;
   background-color: var(--uno-color-panel);
   border: 1px dashed rgb(255 255 255 / 35%);
   border-radius: 0.375rem;
   /* 对局开始（牌桌随快照挂载）时所有座位牌同时淡入；只播一次，无延迟 */
   animation: seat-in 0.35s ease-out backwards;
+}
+
+/* 名字与手牌数各占一整行（标记在它们下方横向排） */
+.seatName,
+.seatHandCount {
+  flex-basis: 100%;
 }
 
 @keyframes seat-in {
@@ -372,6 +387,15 @@
   font-size: 0.875rem;
   font-weight: 600;
   color: var(--uno-color-text);
+}
+
+/* 窗口提示出现时，后面那个空的本地提示占位不再占一行（前端修复六）：窗口
+   期间操作区叠了按钮、窗口提示、空占位三行（约 94px），超过 .actionArea 的
+   4.5rem 最小高度，把「离开」顶出 720 的视口。空占位与窗口提示同高
+   （min-height 1.5rem），隐藏它不改变操作区常驻的高度；占位真的有内容
+   （本地提示、服务器拒绝）时照常显示。叠加接不上的说明（.windowHint）同理 */
+.windowHint ~ .actionHint:empty {
+  display: none;
 }
 
 /* 我的手牌（issue #19 布局整理）：一行排开、居中，不出横向滚动条。
