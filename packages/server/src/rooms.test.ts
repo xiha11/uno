@@ -677,4 +677,86 @@ describe("房间删除与空闲过期", () => {
     expect(guest.receive()).toEqual(expectedExpiry);
     server.close();
   });
+
+  it("离开再加入、被踢再加入的全程，任何真人收到的消息里都不出现别人的凭据", () => {
+    const server = createServer(7);
+    const clients: FakeClient[] = [];
+    const logs: string[][] = [];
+    const credentials: string[][] = [];
+
+    // 收走所有还挂着的消息，记进各自的完整收件记录
+    const record = (): void => {
+      for (const [index, client] of clients.entries()) {
+        for (const message of client.receive()) {
+          logs[index].push(JSON.stringify(message));
+        }
+      }
+    };
+
+    const host = server.connect();
+    clients.push(host);
+    logs.push([]);
+    credentials.push([]);
+    host.send({ type: "create_room", nickname: "房主" });
+    const hostMessages = host.receive();
+    credentials[0].push(credentialOf(hostMessages));
+    for (const message of hostMessages) {
+      logs[0].push(JSON.stringify(message));
+    }
+    const roomCode = snapshotOf(hostMessages).roomCode;
+
+    const guest = server.connect();
+    clients.push(guest);
+    logs.push([]);
+    credentials.push([]);
+    let guestPlayerId = "";
+    const joinAsGuest = (): string => {
+      guest.send({ type: "join_room", roomCode, nickname: "小明" });
+      const messages = guest.receive();
+      const credential = credentialOf(messages);
+      guestPlayerId = snapshotOf(messages).you.playerId;
+      credentials[1].push(credential);
+      for (const message of messages) {
+        logs[1].push(JSON.stringify(message));
+      }
+      record();
+      return credential;
+    };
+
+    const firstCredential = joinAsGuest();
+
+    // 离开后凭码再加入：新凭据
+    guest.send({ type: "leave_room" });
+    record();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    const rejoinedMessages = guest.receive();
+    const rejoinedCredential = credentialOf(rejoinedMessages);
+    expect(rejoinedCredential).not.toBe(firstCredential);
+    credentials[1].push(rejoinedCredential);
+    for (const message of rejoinedMessages) {
+      logs[1].push(JSON.stringify(message));
+    }
+    record();
+
+    // 被踢后再加入：又是一份新凭据
+    host.send({ type: "remove_seat", playerId: guestPlayerId ?? "" });
+    record();
+    joinAsGuest();
+
+    // 每个人的完整记录里有自己的全部凭据，但绝没有别人的
+    for (let i = 0; i < logs.length; i += 1) {
+      const log = logs[i].join("\n");
+      for (const credential of credentials[i]) {
+        expect(log).toContain(credential);
+      }
+      for (let j = 0; j < credentials.length; j += 1) {
+        if (j !== i) {
+          for (const credential of credentials[j]) {
+            expect(log).not.toContain(credential);
+          }
+        }
+      }
+    }
+    server.close();
+  });
 });
