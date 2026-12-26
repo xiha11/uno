@@ -5,6 +5,7 @@ import {
   type ErrorMessageCode,
   type HouseRules,
   type JoinRoomMessage,
+  type RemoveSeatMessage,
   type RoomSeat,
   type RoomSnapshot,
   type RoomState,
@@ -29,6 +30,8 @@ const RANDOM_NICKNAME_PREFIX = "玩家";
 const INVALID_MESSAGE_TEXT = "消息格式不正确，已被拒绝";
 const ROOM_NOT_FOUND_TEXT = "房间码不存在，请检查后重试";
 const ROOM_FULL_TEXT = "房间已满（最多 8 个座位）";
+const NOT_HOST_TEXT = "只有房主可以这样做";
+const ROOM_EXPIRED_TEXT = "房间因长时间空闲已关闭";
 
 interface RoomMember {
   playerId: string;
@@ -191,6 +194,43 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     removeMember(room, member);
   }
 
+  function handleRemoveSeat(
+    message: RemoveSeatMessage,
+    session: Session,
+  ): void {
+    const room = sessionRooms.get(session);
+    if (room === undefined) {
+      // 不在房间里就不是房主
+      sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
+      return;
+    }
+    const host = room.members.find(
+      (current) => current.playerId === room.hostPlayerId,
+    );
+    if (host === undefined || host.session !== session) {
+      sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
+      return;
+    }
+    if (room.state !== "lobby") {
+      // 只有大厅里可以调整座位；对局中这条分支暂时到不了
+      return;
+    }
+    const target = room.members.find(
+      (current) => current.playerId === message.playerId,
+    );
+    if (target === undefined) {
+      // 目标座位不存在：忽略
+      return;
+    }
+    if (target.session === session) {
+      // 房主对自己调用等同主动离开：不发 kicked
+      removeMember(room, target);
+      return;
+    }
+    target.session.send({ type: "kicked" });
+    removeMember(room, target);
+  }
+
   /** 房间码去掉首尾空白、转大写后必须是 4 个合法字符 */
   function isRoomCodeFormat(code: string): boolean {
     if (code.length !== ROOM_CODE_LENGTH) {
@@ -278,7 +318,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         case "leave_room":
           handleLeaveRoom(session);
           return;
-        // 踢人、房主转移、开始对局等由后续任务接入
+        case "remove_seat":
+          handleRemoveSeat(message, session);
+          return;
+        // 开始对局等由后续任务接入
       }
     },
   };
