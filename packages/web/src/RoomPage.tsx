@@ -64,8 +64,7 @@ export default function RoomPage() {
   const clearError = useRoomStore((state) => state.clearError);
   const pendingSubmit = useRoomStore((state) => state.pendingSubmit);
   const setPendingSubmit = useRoomStore((state) => state.setPendingSubmit);
-  const connected =
-    useConnectionStore((state) => state.status) === "connected";
+  const connected = useConnectionStore((state) => state.status) === "connected";
   const [copyState, setCopyState] = useState<CopyState>("idle");
 
   useEffect(() => {

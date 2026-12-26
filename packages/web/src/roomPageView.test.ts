@@ -49,9 +49,9 @@ describe("房间页渲染哪一态", () => {
 
   it("对局中状态渲染牌桌，对局数据还没到也渲染牌桌（页面显示等待提示）", () => {
     expect(roomPageView(room({ state: "match" }))).toBe("match");
-    expect(
-      roomPageView(room({ state: "match", match: matchView({}) })),
-    ).toBe("match");
+    expect(roomPageView(room({ state: "match", match: matchView({}) }))).toBe(
+      "match",
+    );
   });
 
   it("结算状态且结算数据到了：渲染结算页", () => {
