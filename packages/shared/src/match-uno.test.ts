@@ -69,11 +69,13 @@ function driveToPenultimatePlay(
       }
     }
     const playerId = view.currentPlayerId;
-    const result = submitAction(
-      current,
-      playerId,
-      firstAction(getLegalActions(current, playerId)),
-    );
+    const actions = getLegalActions(current, playerId);
+    // 跳牌房规开启时窗口在报 UNO 之后保持打开：打出者没有可做的动作了，
+    // 让窗口到期（没报没抓算安全），驱动才能继续走向倒数第二张
+    const result =
+      actions.length === 0
+        ? expireResponseWindow(current)
+        : submitAction(current, playerId, firstAction(actions));
     if (!result.ok) {
       throw new Error(`策略提交了非法动作 ${playerId}: ${result.reason}`);
     }
@@ -108,7 +110,11 @@ describe("响应窗口的打开", () => {
       p2HandCount,
     );
     // 窗口信息：打出者是 p1，还没报 UNO
-    expect(view.responseWindow).toEqual({ playerId: "p1", unoCalled: false });
+    expect(view.responseWindow).toEqual({
+      playerId: "p1",
+      unoCalled: false,
+      jumpIn: false,
+    });
     // 合法动作：打出者报 UNO，其他人抓打出者
     expect(getLegalActions(result.match, "p1")).toEqual([{ type: "call_uno" }]);
     expect(getLegalActions(result.match, "p2")).toEqual([
@@ -137,7 +143,7 @@ describe("响应窗口的打开", () => {
     expect(getView(played.match, "p1")).toEqual(before);
   });
 
-  it("responseWindow 只有 playerId 和 unoCalled 两个规定字段", () => {
+  it("responseWindow 只有 playerId、unoCalled 和 jumpIn 三个规定字段", () => {
     const { match, cardId } = driveToPenultimatePlay(7, "number");
     const played = submitAction(match, "p1", { type: "play", cardId });
     if (!played.ok) {
@@ -145,6 +151,7 @@ describe("响应窗口的打开", () => {
     }
     const view = getView(played.match, "p2");
     expect(Object.keys(view.responseWindow ?? {}).sort()).toEqual([
+      "jumpIn",
       "playerId",
       "unoCalled",
     ]);
@@ -363,7 +370,11 @@ describe("报 UNO", () => {
     const window = getView(chosen.match, "p1");
     expect(window.phase).toBe("response_window");
     expect(window.currentColor).toBe("red");
-    expect(window.responseWindow).toEqual({ playerId: "p1", unoCalled: false });
+    expect(window.responseWindow).toEqual({
+      playerId: "p1",
+      unoCalled: false,
+      jumpIn: false,
+    });
     const result = submitAction(chosen.match, "p1", { type: "call_uno" });
     if (!result.ok) {
       throw new Error(`合法动作被拒：${result.reason}`);
@@ -392,7 +403,11 @@ describe("报 UNO", () => {
     const view = getView(first.match, "p1");
     // 跳牌房规开启：窗口保持打开，打出者已报过、没有合法动作
     expect(view.phase).toBe("response_window");
-    expect(view.responseWindow).toEqual({ playerId: "p1", unoCalled: true });
+    expect(view.responseWindow).toEqual({
+      playerId: "p1",
+      unoCalled: true,
+      jumpIn: true,
+    });
     expect(getLegalActions(first.match, "p1")).toEqual([]);
     expect(getLegalActions(first.match, "p2")).toEqual([
       { type: "catch_uno", targetPlayerId: "p1" },
@@ -468,7 +483,11 @@ describe("抓 UNO", () => {
     const view = getView(result.match, "p1");
     // 没有任何惩罚：手牌、摸牌堆、阶段都不变，窗口仍然打开
     expect(view.phase).toBe("response_window");
-    expect(view.responseWindow).toEqual({ playerId: "p1", unoCalled: true });
+    expect(view.responseWindow).toEqual({
+      playerId: "p1",
+      unoCalled: true,
+      jumpIn: true,
+    });
     expect(view.players).toEqual(before.players);
     expect(view.drawPileCount).toBe(before.drawPileCount);
     // 抓 UNO 之后 p2 还能再抓（但同样失败），窗口等报 UNO 之外的途径关闭
@@ -796,6 +815,7 @@ describe("整局回归：响应窗口", () => {
           for (const view of stepViews) {
             if (view.phase === "response_window") {
               expect(Object.keys(view.responseWindow ?? {}).sort()).toEqual([
+                "jumpIn",
                 "playerId",
                 "unoCalled",
               ]);

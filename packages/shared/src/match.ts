@@ -110,6 +110,8 @@ export interface ResponseWindow {
   playerId: string;
   /** 打出者是否已经在窗口内报了 UNO */
   unoCalled: boolean;
+  /** 这个窗口能不能用来跳牌（跳牌房规开启，且窗口对应的牌是数字牌或功能牌） */
+  jumpIn: boolean;
 }
 
 /** 按玩家过滤的只读视图：自己的手牌完整可见，别人的只有张数，摸牌堆只有张数 */
@@ -460,10 +462,13 @@ export function getView(match: Match, playerId: string): MatchView {
     };
   }
   if (state.phase === "response_window" && state.responseWindow !== null) {
-    // 所有玩家都能看到打出者和报 UNO 与否；不含任何牌的内容
+    // 所有玩家都能看到打出者、报 UNO 与否和能不能跳牌；不含任何牌的内容
     view.responseWindow = {
       playerId: state.players[state.responseWindow.actorIndex]?.playerId ?? "",
       unoCalled: state.responseWindow.unoCalled,
+      jumpIn:
+        state.houseRules.jumpIn &&
+        isNumberOrActionCard(state.responseWindow.card),
     };
   }
   if (state.phase === "finished" && state.result !== null) {
@@ -525,6 +530,34 @@ function canPlayCard(
   return discardTop.kind === card.kind;
 }
 
+/** 数字牌或功能牌（跳牌房规只为这两种牌开窗口，万能牌和 +4 落地后不开） */
+function isNumberOrActionCard(card: Card): boolean {
+  return (
+    card.kind === "number" ||
+    card.kind === "skip" ||
+    card.kind === "reverse" ||
+    card.kind === "draw_two"
+  );
+}
+
+/**
+ * 这张牌能不能用来跳弃牌堆顶：与顶牌完全相同——数字牌同色同数字，
+ * 功能牌同色同种类；万能牌和 +4 不能用来跳。
+ */
+function matchesTopForJump(card: Card, top: Card): boolean {
+  if (card.kind === "wild" || card.kind === "wild_draw_four") {
+    return false;
+  }
+  if (card.kind === "number") {
+    return (
+      top.kind === "number" &&
+      card.value === top.value &&
+      card.color === top.color
+    );
+  }
+  return top.kind === card.kind && card.color === top.color;
+}
+
 /**
  * 自动选颜色：选该玩家手里数量最多的颜色；平局时按红、黄、绿、蓝的固定顺序
  * 取先者；手里没有带颜色的牌（只有万能牌/+4 或没有手牌）时取红色。
@@ -562,8 +595,9 @@ export function getLegalActions(match: Match, playerId: string): MatchAction[] {
   const state = match[stateKey];
   const index = seatIndexOf(state, playerId);
   if (state.phase === "response_window") {
-    // 响应窗口：打出者报 UNO（只能一次），其他每个人都可以抓打出者；
-    // 没有任何出牌、摸牌动作。轮次仍在打出者，但动作按窗口规则分配。
+    // 响应窗口：打出者报 UNO（只能一次），其他每个人可以抓打出者；
+    // 跳牌房规开启且窗口对应的牌是数字牌/功能牌时，其他每个人还能列出
+    // 手里与弃牌堆顶完全相同的牌（跳牌）。窗口的出牌者本人不能跳自己刚打出的牌。
     const window = state.responseWindow;
     if (window === null) {
       throw new Error("对局状态不完整");
@@ -571,8 +605,18 @@ export function getLegalActions(match: Match, playerId: string): MatchAction[] {
     if (index === window.actorIndex) {
       return window.unoCalled ? [] : [{ type: "call_uno" }];
     }
+    const actions: MatchAction[] = [];
+    if (state.houseRules.jumpIn && isNumberOrActionCard(window.card)) {
+      const discardTop = topOf(state.discardPile);
+      for (const card of sortHand(state.hands[index] ?? [])) {
+        if (matchesTopForJump(card, discardTop)) {
+          actions.push({ type: "play", cardId: card.id });
+        }
+      }
+    }
     const actorId = state.players[window.actorIndex]?.playerId ?? "";
-    return [{ type: "catch_uno", targetPlayerId: actorId }];
+    actions.push({ type: "catch_uno", targetPlayerId: actorId });
+    return actions;
   }
   if (index !== state.currentPlayerIndex) {
     return [];
@@ -794,10 +838,11 @@ function resolveActionCard(
 }
 
 /**
- * 打出倒数第二张牌后打开响应窗口：牌已上弃牌堆顶、当前颜色已更新，
- * 阶段变为「响应窗口」，打出者仍轮到（下一位不能行动）。窗口里可以报 UNO、
- * 抓 UNO（跳牌房规开启时还有跳牌，见后续任务），窗口关闭后才结算这张牌的效果
- * （待结算的内容记录在 window 里）。
+ * 打开响应窗口：牌已上弃牌堆顶、当前颜色已更新，阶段变为「响应窗口」，
+ * 出牌者仍轮到（下一位不能行动）。窗口里可以报 UNO、抓 UNO，跳牌房规开启
+ * 且窗口对应的牌是数字牌/功能牌时还能跳牌；窗口关闭后才结算这张牌的效果
+ * （待结算的内容记录在 window 里）。window.actorIndex 是出牌者的座位下标
+ * （跳牌时是跳入者，普通打出时与轮到的座位相同）。
  */
 function openResponseWindow(
   state: MatchState,
@@ -806,7 +851,7 @@ function openResponseWindow(
   discardPile: Card[],
   window: PendingWindow,
 ): MatchResult {
-  const playerId = state.players[state.currentPlayerIndex]?.playerId ?? "";
+  const playerId = state.players[window.actorIndex]?.playerId ?? "";
   // 走到这里的是数字牌和功能牌（万能牌/+4 的窗口在 chooseColor 里打开），
   // 都带颜色；无色牌不会出现在这个分支
   const nextColor = "color" in card ? card.color : state.currentColor;
@@ -817,6 +862,8 @@ function openResponseWindow(
       hands,
       drawPile: [...state.drawPile],
       discardPile,
+      // 窗口的出牌者仍轮到（下一位不能行动）；跳牌时轮次转到跳入者
+      currentPlayerIndex: window.actorIndex,
       currentColor: nextColor,
       responseWindow: window,
     }),
@@ -831,6 +878,9 @@ function openResponseWindow(
  * 进入等待摸牌回应——质疑成功时出牌者收回这张牌并摸 4 张，对局才能继续。
  * 打出的是倒数第二张时先打开响应窗口（见 openResponseWindow），效果等窗口
  * 关闭后才结算；万能牌/+4 先等选颜色，选完才开窗口（见 chooseColor）。
+ * 跳牌房规开启时，数字牌/功能牌落地后也打开响应窗口（不管有没有人能跳，
+ * 避免泄露信息；万能牌和 +4 不开跳牌窗口）；开局翻出的首张不走这里。
+ * actorIndex 是打出者的座位下标（跳牌时与轮到的座位不同，普通出牌可省略）。
  * stackDrawCount 是叠加房规下已经累计的张数（叠加动作出牌时传入；普通出牌是 0）：
  * 叠加的 +2 落地后不再让下一位摸牌，而是让下一位带着累计 stackDrawCount + 2
  * 进入等待摸牌回应；叠加的 +4 进入等待选择，选完颜色后按 stackDrawCount + 4 累计。
@@ -840,16 +890,21 @@ function landCard(
   card: Card,
   hands: Card[][],
   stackDrawCount: number,
+  actorIndex: number = state.currentPlayerIndex,
 ): MatchResult {
-  const playerId = state.players[state.currentPlayerIndex]?.playerId ?? "";
+  const playerId = state.players[actorIndex]?.playerId ?? "";
   const discardPile = [...state.discardPile, { ...card }];
   const events: MatchEvent[] = [
     { type: "played", playerId, card: { ...card } },
   ];
-  const handIsEmpty = (hands[state.currentPlayerIndex] ?? []).length === 0;
-  // 打出了倒数第二张（手牌正好剩 1 张）：先打开响应窗口，效果等窗口关闭后结算
+  const actorHand = hands[actorIndex] ?? [];
+  const handIsEmpty = actorHand.length === 0;
+  // 打出了倒数第二张（手牌正好剩 1 张），或跳牌开启且落地的是数字牌/功能牌：
+  // 先打开响应窗口，效果等窗口关闭后结算
   const opensWindow =
-    !handIsEmpty && (hands[state.currentPlayerIndex] ?? []).length === 1;
+    !handIsEmpty &&
+    (actorHand.length === 1 ||
+      (state.houseRules.jumpIn && isNumberOrActionCard(card)));
   if (handIsEmpty && card.kind !== "wild_draw_four") {
     return {
       ok: true,
@@ -877,7 +932,7 @@ function landCard(
     if (opensWindow) {
       return openResponseWindow(state, card, hands, discardPile, {
         card: { ...card },
-        actorIndex: state.currentPlayerIndex,
+        actorIndex,
         unoCalled: false,
         drawFour: null,
         stackDrawCount,
@@ -890,7 +945,11 @@ function landCard(
         hands,
         drawPile: [...state.drawPile],
         discardPile,
-        currentPlayerIndex: advanceTurn(state),
+        currentPlayerIndex: stepFrom(
+          state.direction,
+          state.players.length,
+          actorIndex,
+        ),
         currentColor: card.color,
       }),
       events,
@@ -908,7 +967,7 @@ function landCard(
       card.kind === "wild_draw_four" &&
       previousColor !== null &&
       (handIsEmpty ||
-        (hands[state.currentPlayerIndex] ?? []).some(
+        actorHand.some(
           (inHand) =>
             inHand.kind !== "wild" &&
             inHand.kind !== "wild_draw_four" &&
@@ -924,7 +983,7 @@ function landCard(
         currentColor: null,
         pendingChoice: {
           card: { ...card },
-          actorIndex: state.currentPlayerIndex,
+          actorIndex,
           advanceAfterChoice: true,
           previousColor,
           challengeable,
@@ -945,7 +1004,7 @@ function landCard(
   if (opensWindow) {
     return openResponseWindow(state, card, hands, discardPile, {
       card: { ...card },
-      actorIndex: state.currentPlayerIndex,
+      actorIndex,
       unoCalled: false,
       drawFour: null,
       stackDrawCount,
@@ -956,20 +1015,7 @@ function landCard(
     // stackDrawCount + 2 张进入等待摸牌回应（+2 不能被质疑）。普通打出的 +2
     // 的 stackDrawCount 是 0（累计 2），叠加的 +2 带着之前的累计。首张翻出的
     // +2 不走这里：没有出牌者，直接结算，见 createMatch。
-    if (opensWindow) {
-      return openResponseWindow(state, card, hands, discardPile, {
-        card: { ...card },
-        actorIndex: state.currentPlayerIndex,
-        unoCalled: false,
-        drawFour: null,
-        stackDrawCount,
-      });
-    }
-    const victim = stepFrom(
-      state.direction,
-      state.players.length,
-      state.currentPlayerIndex,
-    );
+    const victim = stepFrom(state.direction, state.players.length, actorIndex);
     return {
       ok: true,
       match: nextState(state, {
@@ -988,7 +1034,7 @@ function landCard(
     card,
     state.players,
     state.direction,
-    state.currentPlayerIndex,
+    actorIndex,
     hands,
     [...state.drawPile],
     discardPile,
@@ -1065,6 +1111,46 @@ function stackCard(
 }
 
 /**
+ * 跳牌（响应窗口阶段、跳牌房规开启时）：打出一张与弃牌堆顶完全相同的牌
+ * （数字牌同色同数字，功能牌同色同种类；万能牌和 +4 不能用来跳）。
+ * 只有窗口出牌者以外的玩家可以跳（不能跳自己刚打出的牌）；这张牌必须在他手里。
+ * 拒绝原因：窗口不能跳（跳牌关闭，或窗口对应的是万能牌/+4）时 wrong_phase；
+ * 窗口的出牌者本人 not_your_turn（先于牌面校验——跳的是「别人的窗口」）；
+ * 牌不在手里 unknown_card；与顶牌不完全相同 illegal_card。
+ * 跳入后牌落地、为这张新顶牌重新打开响应窗口（出牌者变成跳入者）；
+ * 跳入者的最后一张直接获胜；效果等窗口关闭后才结算，结算时轮到跳入者的下家。
+ */
+function jumpInPlay(
+  state: MatchState,
+  index: number,
+  cardId: string,
+): MatchResult {
+  const window = state.responseWindow;
+  if (
+    window === null ||
+    !state.houseRules.jumpIn ||
+    !isNumberOrActionCard(window.card)
+  ) {
+    return { ok: false, reason: "wrong_phase" };
+  }
+  if (index === window.actorIndex) {
+    return { ok: false, reason: "not_your_turn" };
+  }
+  const hands = state.hands.map((hand) => [...hand]);
+  const hand = hands[index] ?? [];
+  const position = hand.findIndex((card) => card.id === cardId);
+  if (position < 0) {
+    return { ok: false, reason: "unknown_card" };
+  }
+  const card = hand[position]!;
+  if (!matchesTopForJump(card, topOf(state.discardPile))) {
+    return { ok: false, reason: "illegal_card" };
+  }
+  hand.splice(position, 1);
+  return landCard(state, card, hands, 0, index);
+}
+
+/**
  * 提交一个动作：返回新对局和发生的事件；非法动作返回拒绝原因，不抛异常，
  * 也不修改传入的对局。playerId 不在座位列表里时抛错（与 getView 同样的做法）。
  */
@@ -1084,7 +1170,11 @@ export function submitAction(
     return catchUno(state, index, action.targetPlayerId);
   }
   if (state.phase === "response_window") {
-    // 响应窗口：打出者报 UNO、其他人抓 UNO，其余动作一律 wrong_phase。
+    // 响应窗口：跳牌房规开启时 play 按跳牌校验（窗口的出牌者本人不能跳），
+    // 打出者报 UNO、其他人抓 UNO，其余动作一律 wrong_phase。
+    if (action.type === "play") {
+      return jumpInPlay(state, index, action.cardId);
+    }
     return { ok: false, reason: "wrong_phase" };
   }
   if (
