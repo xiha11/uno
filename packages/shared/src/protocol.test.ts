@@ -668,3 +668,167 @@ describe("解码服务器消息", () => {
     ).toEqual({ ok: false });
   });
 });
+
+// 快照的时间字段：与 room 平级，服务器每条快照都带；解码端对旧格式快照保持
+// 兼容（字段缺失仍可解码），字段存在时严格校验
+describe("快照的时间字段", () => {
+  it("快照带 serverTime 和 turnDeadline 编码为 JSON 文本（与 room 平级）", () => {
+    const room: RoomSnapshot = { ...validRoom } as unknown as RoomSnapshot;
+    expect(
+      encodeServerMessage({
+        type: "room_snapshot",
+        room,
+        serverTime: 1_000,
+        turnDeadline: 31_000,
+      }),
+    ).toBe(
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"serverTime":1000,"turnDeadline":31000}',
+    );
+  });
+
+  it("turnDeadline 为 null（不计时）时编码为 null", () => {
+    const room: RoomSnapshot = { ...validRoom } as unknown as RoomSnapshot;
+    expect(
+      encodeServerMessage({
+        type: "room_snapshot",
+        room,
+        serverTime: 1_000,
+        turnDeadline: null,
+      }),
+    ).toContain(',"serverTime":1000,"turnDeadline":null}');
+  });
+
+  it("带 serverTime 和 turnDeadline 的快照解码成功，多余字段忽略", () => {
+    expect(
+      decodeServerMessage(
+        '{"type":"room_snapshot","extra":1,"room":{"roomCode":"AB2D","state":"match","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"serverTime":500,"turnDeadline":30500}',
+      ),
+    ).toEqual({
+      ok: true,
+      message: {
+        type: "room_snapshot",
+        room: {
+          roomCode: "AB2D",
+          state: "match",
+          hostPlayerId: "p1",
+          seats: [],
+          houseRules: { stacking: false, sevenZero: false, jumpIn: false },
+          you: { playerId: "p1" },
+        },
+        serverTime: 500,
+        turnDeadline: 30500,
+      },
+    });
+  });
+
+  it("turnDeadline 为 null 的快照解码成功", () => {
+    expect(
+      decodeServerMessage(
+        JSON.stringify({
+          type: "room_snapshot",
+          room: validRoom,
+          serverTime: 500,
+          turnDeadline: null,
+        }),
+      ),
+    ).toEqual({
+      ok: true,
+      message: {
+        type: "room_snapshot",
+        room: { ...validRoom },
+        serverTime: 500,
+        turnDeadline: null,
+      },
+    });
+  });
+
+  it("两个时间字段都缺失时解码成功（旧格式快照保持兼容）", () => {
+    expect(
+      decodeServerMessage(
+        JSON.stringify({ type: "room_snapshot", room: validRoom }),
+      ),
+    ).toEqual({
+      ok: true,
+      message: { type: "room_snapshot", room: { ...validRoom } },
+    });
+  });
+
+  it.each([
+    [
+      "serverTime 是字符串",
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"serverTime":"500"}',
+    ],
+    [
+      "serverTime 超出有限范围（1e999）",
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"serverTime":1e999}',
+    ],
+    [
+      "turnDeadline 是字符串",
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"serverTime":500,"turnDeadline":"30500"}',
+    ],
+    [
+      "turnDeadline 是对象",
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"turnDeadline":{"at":30500}}',
+    ],
+    [
+      "turnDeadline 超出有限范围（1e999）",
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"turnDeadline":1e999}',
+    ],
+  ])("非法时间字段（%s）返回失败", (_name, text) => {
+    expect(decodeServerMessage(text)).toEqual({ ok: false });
+  });
+});
+
+// 房规开关消息：仅房主、仅大厅；三个开关都必须是布尔值
+describe("设置房规消息", () => {
+  it("编码为 JSON 文本", () => {
+    expect(
+      encodeClientMessage({
+        type: "set_house_rules",
+        houseRules: { stacking: true, sevenZero: false, jumpIn: true },
+      }),
+    ).toBe(
+      '{"type":"set_house_rules","houseRules":{"stacking":true,"sevenZero":false,"jumpIn":true}}',
+    );
+  });
+
+  it("合法消息解码成功，多余字段忽略", () => {
+    expect(
+      decodeClientMessage(
+        '{"type":"set_house_rules","extra":1,"houseRules":{"stacking":true,"sevenZero":true,"jumpIn":false,"extra":2}}',
+      ),
+    ).toEqual({
+      ok: true,
+      message: {
+        type: "set_house_rules",
+        houseRules: { stacking: true, sevenZero: true, jumpIn: false },
+      },
+    });
+  });
+
+  it.each([
+    ["缺 houseRules", '{"type":"set_house_rules"}'],
+    [
+      "houseRules 是数组",
+      '{"type":"set_house_rules","houseRules":[true,false,false]}',
+    ],
+    [
+      "缺 stacking",
+      '{"type":"set_house_rules","houseRules":{"sevenZero":false,"jumpIn":false}}',
+    ],
+    [
+      "stacking 不是布尔",
+      '{"type":"set_house_rules","houseRules":{"stacking":1,"sevenZero":false,"jumpIn":false}}',
+    ],
+    [
+      "缺 sevenZero",
+      '{"type":"set_house_rules","houseRules":{"stacking":true,"jumpIn":false}}',
+    ],
+    [
+      "缺 jumpIn",
+      '{"type":"set_house_rules","houseRules":{"stacking":true,"sevenZero":false}}',
+    ],
+  ])("非法输入（%s）返回失败且不抛异常", (_name, text) => {
+    expect(decodeClientMessage(text)).toEqual({ ok: false });
+  });
+});
