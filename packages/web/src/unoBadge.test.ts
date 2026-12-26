@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { MatchView } from "@uno/client-core";
 import { unoBadgeSeats } from "./unoBadge";
 
-// 视图样本：三人局（p1 是我、p2 真人、p3 AI），默认等待出牌、轮到我。
+// 视图样本：三名玩家（p1 是我、p2 真人、p3 AI），默认等待出牌、轮到我。
 function matchView(overrides: Partial<MatchView>): MatchView {
   return {
     phase: "awaiting_play",

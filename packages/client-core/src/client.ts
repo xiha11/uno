@@ -54,7 +54,7 @@ export const DEFAULT_HEARTBEAT_INTERVAL_MS = 10_000;
 export const DEFAULT_BACKOFF_INITIAL_MS = 1_000;
 export const DEFAULT_BACKOFF_MAX_MS = 30_000;
 
-/** 无界面核心：连接管理与消息收发。建房、加入、对局等消息随后续任务接入。 */
+/** 无界面核心：连接管理与消息收发。协议消息的类型与编解码见 @uno/shared。 */
 export interface UnoClient {
   /** 开始连接并启用自动重连；重复调用没有副作用 */
   start(): void;

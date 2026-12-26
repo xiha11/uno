@@ -1,6 +1,6 @@
 // 牌桌座位布局（issue #6）：把全部座位沿椭圆均匀排布，围住中央牌桌。
 // 「我」固定在正下方（屏幕角度 90°），其余座位从我开始按出牌方向绕行：
-// forward 沿屏幕顺时针（角度递增），backward 逆时针（角度递减）。
+// forward 沿屏幕正向绕行（角度递增），backward 反向绕行（角度递减）。
 // 返回与座位下标（match.players 的顺序）对应的位置，百分比定位、互不相同。
 
 export interface SeatPosition {

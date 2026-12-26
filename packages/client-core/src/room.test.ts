@@ -463,7 +463,7 @@ describe("凭据重连与连接状态", () => {
     expect(losses).toHaveLength(0);
   });
 
-  it("主动离开后连接恢复不发 reconnect（凭据已被离开清掉）", () => {
+  it("主动离开后重新连上也不发 reconnect（凭据已被离开清掉）", () => {
     const { transport, rooms } = setup();
     transport.fireText('{"type":"room_joined","credential":"cred-1"}');
     transport.fireText(lobbyText);
@@ -476,7 +476,7 @@ describe("凭据重连与连接状态", () => {
     expect(rooms.getLinkState()).toBe("connected");
   });
 
-  it("reconnect 后收到 room_joined 和快照：房间恢复、快照被采纳、状态回到已连接", () => {
+  it("reconnect 后收到 room_joined 和快照：房间找回、快照被采纳、状态回到已连接", () => {
     const first = setup();
     first.transport.fireText('{"type":"room_joined","credential":"cred-1"}');
     first.transport.fireText(lobbyText);
@@ -529,7 +529,7 @@ describe("凭据重连与连接状态", () => {
     expect(second.rooms.getLinkState()).toBe("connected");
   });
 
-  it("连接断开状态是重连中；恢复并发出 reconnect 后是回到座位中；快照到达后是已连接", () => {
+  it("连接断开状态是重连中；重新连上并发出 reconnect 后是回到座位中；快照到达后是已连接", () => {
     const { transport, rooms } = setup();
     transport.fireText('{"type":"room_joined","credential":"cred-1"}');
     transport.fireText(lobbyText);

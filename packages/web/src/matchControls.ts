@@ -121,7 +121,7 @@ export type AcceptDrawControl =
 
 /**
  * 此刻该不该显示「摸 N 张」按钮：轮到我、等待摸牌回应阶段、合法动作里有
- * accept_draw、且视图带待摸信息；N 取待摸张数（质疑按钮是之后的任务，
+ * accept_draw、且视图带待摸信息；N 取待摸张数（质疑按钮见 challengeControl，
  * 出现时合法动作里会多 challenge，不影响这里的判断）。
  */
 export function acceptDrawControl(
@@ -162,10 +162,12 @@ export function challengeControl(
 /**
  * 响应窗口期间操作区的等待提示；不该显示时是 undefined。
  * 只在可跳的窗口（responseWindow.jumpIn 为 true）里显示——跳牌房规关闭时
- * 界面没有任何变化（UNO 窗口的等待与报/抓 UNO 按钮由之后的一段负责）。
+ * 界面没有任何变化（有 UNO 要报的响应窗口的报/抓 UNO 按钮由
+ * callUnoControl 与 catchUnoControl 单独给出）。
  * 三种文案：我能跳（legalActions 里有 play 动作）；我不能跳、也不是这次
- * 窗口的出牌者；我是这次窗口的出牌者（是 UNO 窗口且还没报时预告报 UNO 按钮——
- * 7/0 换牌后的窗口 unoPending 为 false，报 UNO 永远不可用，不带后缀）。
+ * 窗口的出牌者；我是这次窗口的出牌者（是有 UNO 要报的响应窗口且还没报时
+ * 预告报 UNO 按钮——7/0 换牌后的窗口 unoPending 为 false，报 UNO 永远
+ * 不可用，不带后缀）。
  */
 export function responseWindowHint(
   match: MatchView,
@@ -193,8 +195,8 @@ export type CallUnoControl = { kind: "call_uno" } | { kind: "none" };
 
 /**
  * 此刻该不该显示「UNO!」按钮（issue #13 报 UNO）：我是这次窗口的出牌者、
- * 这是 UNO 窗口（unoPending，打出的是倒数第二张；7/0 换牌后的窗口不算）、
- * 还没报过 UNO。三者都看 responseWindow，与窗口可不可跳无关；
+ * 这是有 UNO 要报的响应窗口（unoPending，打出的是倒数第二张；7/0 换牌后的
+ * 窗口不算）、还没报过 UNO。三者都看 responseWindow，与窗口可不可跳无关；
  * 报过之后按钮消失。发 callUno（动作被拒走错误通道，按钮按视图消失）。
  */
 export function callUnoControl(match: MatchView, meId: string): CallUnoControl {
@@ -213,9 +215,9 @@ export type CatchUnoControl =
 
 /**
  * 此刻该不该显示「抓 UNO」按钮（issue #13 抓 UNO）：窗口出牌者不是我、
- * 这是 UNO 窗口（unoPending）、他还没报 UNO。targetPlayerId 是窗口出牌者，
- * 点击发 catchUno；他报过之后按钮消失。与跳牌手牌高亮互不排斥：
- * 可跳的 UNO 窗口里两样同时可用。
+ * 这是有 UNO 要报的响应窗口（unoPending）、他还没报 UNO。targetPlayerId 是
+ * 窗口出牌者，点击发 catchUno；他报过之后按钮消失。与跳牌手牌高亮互不排斥：
+ * 可跳的响应窗口里两样同时可用。
  */
 export function catchUnoControl(
   match: MatchView,

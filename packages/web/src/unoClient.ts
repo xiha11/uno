@@ -78,7 +78,7 @@ roomClient.onMatchEvents((events) => {
 });
 
 // 回合剩余时间的每秒更新由 client-core 的时钟驱动（快照带 serverTime/turnDeadline，
-// 经时钟同步换算）；null 表示不计时，倒计时隐藏
+// 经时钟同步换算）；null 表示不计时，剩余时间隐藏
 roomClient.onTurnTick((remainingMs) => {
   useRoomStore.getState().setTurnRemainingMs(remainingMs);
 });
