@@ -39,6 +39,9 @@ export const ROOM_IDLE_EXPIRE_MS = 2 * 60 * 60 * 1000;
 /** AI 和托管断线真人从轮到自己到提交动作的延迟 */
 export const AUTO_ACTION_DELAY_MS = 1500;
 
+/** 自动行动失败（回调抛异常或策略返回 null）后的重试延迟：1 秒后重试一次 */
+export const AUTO_ACTION_RETRY_DELAY_MS = 1_000;
+
 /** AI 和托管断线真人报 UNO 的延迟：立刻提交 */
 export const AI_CALL_UNO_DELAY_MS = 0;
 
@@ -72,6 +75,43 @@ export const JUMP_IN_WINDOW_TIMEOUT_MS = 2_000;
 
 export const MAX_SEATS = 8;
 export const NICKNAME_MAX_LENGTH = 16;
+/**
+ * 昵称加固（规格没有要求）要剔除的码点区间：C0/C1 控制字符、双向文本控制
+ * 与隔离符、零宽字符（含 U+FEFF）。这些字符会原样下发给房间里的所有人，
+ * 可以用来搅乱座位名或做视觉欺骗；孤立代理项单独判断（见
+ * isStrippedNicknameCodePoint），合法的代理对不受影响。
+ */
+const NICKNAME_STRIP_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [0x0000, 0x001f], // C0 控制字符（含换行、制表符）
+  [0x007f, 0x009f], // C1 控制字符（含 DEL）
+  [0x202a, 0x202e], // 双向文本控制字符
+  [0x2066, 0x2069], // 双向文本隔离符
+  [0x200b, 0x200f], // 零宽字符与书写方向标记
+  [0xfeff, 0xfeff], // 零宽不换行空格（BOM）
+];
+
+function isStrippedNicknameCodePoint(codePoint: number): boolean {
+  // for…of 按码点迭代字符串：码点还落在代理对区间，说明这是孤立代理项
+  //（合法的代理对会迭代成一个辅助平面码点），整段剔除
+  if (codePoint >= 0xd800 && codePoint <= 0xdfff) {
+    return true;
+  }
+  return NICKNAME_STRIP_RANGES.some(
+    ([lo, hi]) => codePoint >= lo && codePoint <= hi,
+  );
+}
+
+/** 剔除昵称里的控制字符、双向文本控制、零宽字符和孤立代理项 */
+function stripNicknameCharacters(nickname: string): string {
+  let stripped = "";
+  for (const char of nickname) {
+    const codePoint = char.codePointAt(0) ?? 0;
+    if (!isStrippedNicknameCodePoint(codePoint)) {
+      stripped += char;
+    }
+  }
+  return stripped;
+}
 /** 房间码字符集：大写字母和数字去掉 0、O、1、I，共 32 个 */
 export const ROOM_CODE_CHARSET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const ROOM_CODE_LENGTH = 4;
@@ -111,7 +151,11 @@ interface RoomMember {
    * 保留、立即托管）；大厅和结算里断线座位保留 60 秒，到期才移出。
    */
   session?: Session;
-  /** 自上次给这位成员发快照以来积攒的对局事件；断线真人的队列一直累积到重连 */
+  /**
+   * 自上次随快照下发给这位成员以来积攒的对局事件；每次广播随各自的快照带走
+   * 并清空。重连的第一份快照不带旧事件（断线期间的积攒随重连清掉，界面以
+   * 完整快照为准），其余真人在下次广播里拿到各自的积压。
+   */
   pendingEvents: MatchEvent[];
 }
 
@@ -135,8 +179,13 @@ interface Room {
    * 自动行动定时器的登记列表；同一时间可以有多个（响应窗口里每个
    * 需要自动行动的座位至多一个），每次状态变化先全部取消再重排。
    * 登记连同座位的归属：重连收回控制权时按座位单独取消。
+   * isRetry 标记失败后的那次重试：重试仍失败不再重排，直接走阶段回退。
    */
-  autoActionTimers: Array<{ member: RoomMember; cancel: () => void }>;
+  autoActionTimers: Array<{
+    member: RoomMember;
+    cancel: () => void;
+    isRetry?: boolean;
+  }>;
   /**
    * 断线相关定时器的登记列表，记录所属座位和用途：
    * lobby_grace＝大厅/结算断线座位的保留定时器（到期等同主动离开）；
@@ -206,7 +255,8 @@ export interface RoomRegistryOptions {
   jumpInWindowTimeoutMs?: number;
   /**
    * 自动行动（AI 座位、托管断线真人）的策略动作被规则引擎拒绝时的回调；
-   * 策略只从合法动作里挑，这不应该发生，默认什么都不做，测试注入它来断言。
+   * 策略只从合法动作里挑，这不应该发生。默认回调打 console.error（生产
+   * 环境不该悄无声息），测试注入它来断言或让它抛异常。
    */
   onAutoActionRejected?: (
     playerId: string,
@@ -231,7 +281,13 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     options.unoWindowTimeoutMs ?? UNO_WINDOW_TIMEOUT_MS;
   const jumpInWindowTimeoutMs =
     options.jumpInWindowTimeoutMs ?? JUMP_IN_WINDOW_TIMEOUT_MS;
-  const onAutoActionRejected = options.onAutoActionRejected ?? (() => {});
+  const onAutoActionRejected =
+    options.onAutoActionRejected ??
+    ((playerId, action, reason) => {
+      console.error(
+        `[uno-server] 自动行动被规则引擎拒绝：玩家 ${playerId}，动作 ${JSON.stringify(action)}，原因 ${reason}`,
+      );
+    });
   const rooms = new Map<string, Room>();
   let nextPlayerNumber = 0;
 
@@ -274,11 +330,14 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     session.send({ type: "error", code, message });
   }
 
-  /** 去掉首尾空白；空白后为空用随机昵称；超过 16 个字符视为结构不合法 */
+  /**
+   * 先剔除危险字符，再去掉首尾空白；剔除后为空用随机昵称；长度按剔除后的
+   * UTF-16 单元数算，超过 16 个字符视为结构不合法
+   */
   function resolveNickname(
     nickname: string | undefined,
   ): { ok: true; nickname: string } | { ok: false } {
-    const trimmed = (nickname ?? "").trim();
+    const trimmed = stripNicknameCharacters(nickname ?? "").trim();
     if (trimmed.length > NICKNAME_MAX_LENGTH) {
       return { ok: false };
     }
@@ -496,10 +555,17 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   /** 每次状态变化（有人加入、离开、被移出，以及将来的改房规等）都重排空闲定时器 */
   function touchRoom(room: Room): void {
     room.cancelIdleTimer();
-    room.cancelIdleTimer = clock.setTimeout(
-      () => expireRoom(room),
-      ROOM_IDLE_EXPIRE_MS,
-    );
+    room.cancelIdleTimer = clock.setTimeout(() => {
+      // 定时器回调的异常防护：空闲过期失败不允许带崩整个服务器进程
+      try {
+        expireRoom(room);
+      } catch (error) {
+        console.error(
+          `[uno-server] 房间 ${room.code} 的空闲过期定时器回调抛出异常`,
+          error,
+        );
+      }
+    }, ROOM_IDLE_EXPIRE_MS);
   }
 
   /**
@@ -1037,22 +1103,21 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     scheduleAutoAction(room, current, autoActionDelayMs);
   }
 
-  /** 给一个座位排一个自动行动定时器；异常不冒出定时器 */
+  /**
+   * 给一个座位排一个自动行动定时器；到点的异常防护和失败重试见 runAutoAction。
+   * 失败后的那次重试也登记在这里（isRetry 为 true），状态变化时一并取消。
+   */
   function scheduleAutoAction(
     room: Room,
     member: RoomMember,
     delayMs: number,
+    isRetry = false,
   ): void {
     room.autoActionTimers.push({
       member,
+      isRetry: isRetry || undefined,
       cancel: clock.setTimeout(() => {
-        // 自动行动的任何异常都不允许冒出定时器：吞掉，对局留在当前状态，
-        // 等回合超时等其它兜底路径处理
-        try {
-          runAutoAction(room, member);
-        } catch {
-          // 异常已被拦截；这里没有日志设施，不额外处理
-        }
+        runAutoAction(room, member, isRetry);
       }, delayMs),
     });
   }
@@ -1093,28 +1158,119 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   }
 
   /**
-   * 自动行动到点：按 AI 贪心策略（AI 座位和托管的断线真人同一套）决定动作
-   * 并提交，commitAction 里接着重排下一位。策略返回 null 表示没有需要做的事
-   * （例如响应窗口里不能跳也不能抓），什么都不做；策略给出的动作万一被
-   * 规则引擎拒绝（不应该发生），回退到视图里的第一个合法动作，保证对局不卡死。
+   * 自动行动失败（回调抛异常，或轮到该座位行动而策略返回 null）后的处理：
+   * 第一次失败排一次 1 秒后的重试；重试仍失败就按阶段回退，保证对局不卡死。
+   * 异常本身已在 runAutoAction 里记过日志，这里不再重复记。
    */
-  function runAutoAction(room: Room, member: RoomMember): void {
+  function handleAutoActionFailure(
+    room: Room,
+    member: RoomMember,
+    isRetry: boolean,
+  ): void {
+    if (isRetry) {
+      runAutoActionFallback(room, member);
+      return;
+    }
+    scheduleAutoAction(room, member, AUTO_ACTION_RETRY_DELAY_MS, true);
+  }
+
+  /**
+   * 自动行动的回退：按当前阶段提交最保守的动作（规格超时表的默认动作和
+   * 规则引擎的自动选择）。策略动作被规则引擎拒绝、或失败重试仍不成功时走
+   * 这里。响应窗口不回退——窗口里的可选动作不发生即视为放弃，由窗口计时
+   * 兜底；其余阶段提交失败（例如回退动作同样被拒）就保持当前状态。
+   */
+  function runAutoActionFallback(room: Room, member: RoomMember): void {
     const match = room.match;
     if (room.state !== "match" || match === undefined) {
       return;
     }
     const view = getView(match, member.playerId);
-    const chosen = chooseAiAction(view, random);
-    if (chosen === null) {
+    if (view.phase === "awaiting_play") {
+      commitAction(room, member.playerId, { type: "draw" });
       return;
     }
-    const result = commitAction(room, member.playerId, chosen);
-    if (!result.ok) {
-      onAutoActionRejected(member.playerId, chosen, result.reason);
-      const fallback = view.legalActions[0];
-      if (fallback !== undefined) {
-        commitAction(room, member.playerId, fallback);
+    if (view.phase === "awaiting_play_drawn") {
+      commitAction(room, member.playerId, { type: "keep_drawn" });
+      return;
+    }
+    if (view.phase === "awaiting_choice") {
+      // 选颜色按 AI 的规则（手里最多的颜色）；7/0 换牌按规则引擎的自动选择
+      //（手牌最少的其他玩家，并列取座位靠前）
+      if (view.pendingChoice?.kind === "swap_target") {
+        commitAction(room, member.playerId, {
+          type: "choose_swap_target",
+          targetPlayerId: pickAutoSwapTarget(match, member.playerId),
+        });
+        return;
       }
+      commitAction(room, member.playerId, {
+        type: "choose_color",
+        color: pickAutoColor(match, member.playerId),
+      });
+      return;
+    }
+    if (view.phase === "awaiting_draw_response") {
+      commitAction(room, member.playerId, { type: "accept_draw" });
+      return;
+    }
+    // 响应窗口和已结束：不回退
+  }
+
+  /**
+   * 自动行动到点：按 AI 贪心策略（AI 座位和托管的断线真人同一套）决定动作
+   * 并提交，commitAction 里接着重排下一位。整段包了异常防护：定时器回调的
+   * 任何异常都不冒出定时器，记 console.error（带房间码）后按失败处理。
+   * 策略返回 null：响应窗口里没有需要做的事是正常情况，什么都不做；其余
+   * 阶段轮到他行动却没有动作属于异常，按失败走重试/回退。
+   * 策略给出的动作被规则引擎拒绝（不应该发生）时：先按阶段回退提交最保守
+   * 的动作，之后才调用 onAutoActionRejected（单独包 try/catch，回调抛异常
+   * 不影响已经落地的回退）。
+   */
+  function runAutoAction(
+    room: Room,
+    member: RoomMember,
+    isRetry: boolean,
+  ): void {
+    const match = room.match;
+    if (room.state !== "match" || match === undefined) {
+      return;
+    }
+    try {
+      const view = getView(match, member.playerId);
+      if (view.phase === "finished") {
+        return;
+      }
+      const chosen = chooseAiAction(view, random);
+      if (chosen === null) {
+        if (view.phase === "response_window") {
+          // 窗口里不能跳也不能抓（例如已报过 UNO）：没有要做的动作
+          return;
+        }
+        console.error(
+          `[uno-server] 房间 ${room.code} 的自动行动没有给出动作（策略返回 null）`,
+        );
+        handleAutoActionFailure(room, member, isRetry);
+        return;
+      }
+      const result = commitAction(room, member.playerId, chosen);
+      if (!result.ok) {
+        runAutoActionFallback(room, member);
+        try {
+          onAutoActionRejected(member.playerId, chosen, result.reason);
+        } catch (error) {
+          console.error(
+            `[uno-server] 房间 ${room.code} 的 onAutoActionRejected 回调抛出异常`,
+            error,
+          );
+        }
+      }
+    } catch (error) {
+      console.error(
+        `[uno-server] 房间 ${room.code} 的自动行动定时器回调抛出异常`,
+        error,
+      );
+      handleAutoActionFailure(room, member, isRetry);
     }
   }
 
@@ -1156,7 +1312,15 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
     const deadlineAt = room.turnDeadline.at;
     room.cancelTurnDeadlineTimer = clock.setTimeout(() => {
-      runTurnDeadline(room, current, deadlineAt);
+      // 定时器回调的异常防护：期限代作失败不允许带崩整个服务器进程
+      try {
+        runTurnDeadline(room, current, deadlineAt);
+      } catch (error) {
+        console.error(
+          `[uno-server] 房间 ${room.code} 的回合期限定时器回调抛出异常`,
+          error,
+        );
+      }
     }, deadlineAt - clock.now());
   }
 

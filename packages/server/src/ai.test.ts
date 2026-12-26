@@ -422,8 +422,9 @@ describe("AI 贪心策略：等待摸牌回应", () => {
     expect(result).toEqual({ type: "stack", cardId: "blue-draw_two-1" });
   });
 
-  it("可以质疑但不质疑时优先叠加", () => {
-    // 叠加可用的牌按 sortHand 序列出：+2 在 +4 之前，叠加取第一张
+  it("能叠加就叠加：随机数落在质疑区间也叠加，且不消耗掷点", () => {
+    // 规格：叠加优先于质疑。叠加可用的牌按 sortHand 序列出：+2 在 +4 之前，
+    // 叠加取第一张
     const stackableView = view({
       phase: "awaiting_draw_response",
       hand: [BLUE_DRAW_TWO, WILD_FOUR_1],
@@ -435,13 +436,16 @@ describe("AI 贪心策略：等待摸牌回应", () => {
         { type: "accept_draw" },
       ],
     });
-    // 种子 1：nextInt(3) !== 0，不质疑 → 叠加第一张（+2）
-    expect(chooseAiAction(stackableView, createFakeRandomSource(1))).toEqual({
+    // 种子 7 的第一次 nextInt(3) === 0，落在质疑区间：仍叠加，不质疑
+    expect(chooseAiAction(stackableView, createFakeRandomSource(7))).toEqual({
       type: "stack",
       cardId: "blue-draw_two-1",
     });
-    // 种子 7：nextInt(3) === 0，质疑
-    expect(chooseAiAction(stackableView, createFakeRandomSource(7))).toEqual({
+    // 叠加不消耗随机数：同一个随机源答完叠加后，再答「没有可叠牌」的视图，
+    // 才第一次掷 1/3 的点——种子 7 掷出质疑。若叠加消耗了随机数，这里会是接受摸牌
+    const shared = createFakeRandomSource(7);
+    chooseAiAction(stackableView, shared);
+    expect(chooseAiAction(challengeableView(), shared)).toEqual({
       type: "challenge",
     });
   });
