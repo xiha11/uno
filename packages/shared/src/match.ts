@@ -1707,6 +1707,10 @@ function challengeDrawFour(state: MatchState): MatchResult {
       discardPile,
       state.rng,
     );
+    const drawEvent: MatchEvent =
+      outcome.drawn > 0
+        ? { type: "drew", playerId: accusedId, count: outcome.drawn }
+        : { type: "no_draw", playerId: accusedId };
     return {
       ok: true,
       match: nextState(state, {
@@ -1724,7 +1728,7 @@ function challengeDrawFour(state: MatchState): MatchResult {
           playerId: accusedId,
           color: pending.previousColor,
         },
-        { type: "drew", playerId: accusedId, count: outcome.drawn },
+        drawEvent,
       ],
     };
   }
@@ -1981,7 +1985,8 @@ function acceptDraw(state: MatchState): MatchResult {
         {
           type: "finished",
           winnerId: finished.winnerId,
-          rankings: finished.rankings,
+          // 事件里放一份拷贝：改返回的事件不影响状态里的 result
+          rankings: finished.rankings.map((ranking) => ({ ...ranking })),
         },
       ],
     };
