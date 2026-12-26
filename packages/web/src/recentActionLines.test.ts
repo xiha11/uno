@@ -228,3 +228,46 @@ describe("最近动作的跨批次累积", () => {
     expect(existing).toEqual(["阿明 被跳过"]);
   });
 });
+
+// 叠加（issue #14）：+2 接在叠加链上时文案带累计张数，张数由调用方从
+// 视图的 pendingDraw.count 传入（事件本身不带）。
+describe("最近动作里的叠加文案", () => {
+  const stackedDrawTwo: MatchEvent = {
+    type: "played",
+    playerId: "p1",
+    card: { id: "red-draw_two-1", kind: "draw_two", color: "red" },
+  };
+
+  it("带累计张数：+2 落在链上显示「叠加 +2，累计要摸 N 张」", () => {
+    expect(recentActionLines([stackedDrawTwo], nicknames, "p2", 6)).toEqual([
+      "阿明 叠加 +2，累计要摸 6 张",
+    ]);
+  });
+
+  it("链头那张普通打出的 +2（累计 2）：按普通打出的文案", () => {
+    expect(recentActionLines([stackedDrawTwo], nicknames, "p2", 2)).toEqual([
+      "阿明 打出了 红色 +2",
+    ]);
+  });
+
+  it("不传累计张数（叠加关闭等）：按普通打出的文案", () => {
+    expect(recentActionLines([stackedDrawTwo], nicknames, "p2")).toEqual([
+      "阿明 打出了 红色 +2",
+    ]);
+  });
+
+  it("跨批次累积同样点出累计数", () => {
+    const update = appendRecentActionLines(
+      ["阿明 打出了 红色 +2"],
+      [stackedDrawTwo],
+      nicknames,
+      "p2",
+      4,
+    );
+    expect(update.lines).toEqual([
+      "阿明 打出了 红色 +2",
+      "阿明 叠加 +2，累计要摸 4 张",
+    ]);
+    expect(update.announced).toEqual(["阿明 叠加 +2，累计要摸 4 张"]);
+  });
+});

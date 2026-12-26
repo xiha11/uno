@@ -15,6 +15,7 @@ import {
   matchControls,
   responseWindowHint,
   shouldChooseColor,
+  stackBlockedHint,
   swapTargetControl,
 } from "./matchControls";
 import { unoBadgeSeats } from "./unoBadge";
@@ -36,6 +37,9 @@ import styles from "./MatchTable.module.css";
 // （牌多时自动重叠，不出横向滚动条）。
 // 能出的牌高亮、不能出的变暗；点手牌出牌；本地提示（还没轮到你、这张牌不能出）
 // 短暂显示，服务器拒绝（illegal_action）走房间页的错误区块。
+// 叠加房规（issue #14）：等待摸牌回应阶段能接的 +2/+4 同样高亮可点（走 stack
+// 消息），接不上（顶牌 +4、手里只有 +2）时在操作区说明原因；房规关闭时
+// 不出任何叠加相关的界面。
 // 响应窗口（issue #16 跳牌）：窗口里能跳的牌同样高亮可点（跳牌就是普通
 // play 消息），操作区显示窗口等待提示（能跳 / 等别人跳 / 等别人回应）；
 // UNO 窗口（issue #13）在同一操作区给出「UNO!」「抓 UNO」按钮。
@@ -171,7 +175,12 @@ export default function MatchTable({
 }: MatchTableProps) {
   const status = useConnectionStore((state) => state.status);
   const connected = status === "connected";
-  const cardStates = handCardStates(match, meId);
+  // 叠加房规（issue #14）：开关来自房间快照的 houseRules（视图里没有这份信息），
+  // 关闭时手牌高亮与提示都不出现叠加相关的内容
+  const stacking = useRoomStore(
+    (state) => state.room?.houseRules.stacking === true,
+  );
+  const cardStates = handCardStates(match, meId, { stacking });
   const controls = matchControls(match, meId);
   // 轮到我选颜色：弹出选色弹层，期间手牌不可点（issue #10）
   const choosingColor = shouldChooseColor(match, meId);
@@ -180,6 +189,8 @@ export default function MatchTable({
   const choosingSwap = swapTargets.kind === "swap_target";
   // 轮到我接受摸牌：操作区显示「摸 N 张」（N 取待摸张数）
   const drawControl = acceptDrawControl(match, meId);
+  // 叠加接不上时的原因提示（issue #14）：只在叠加房规开启且轮到我时可能有
+  const stackHint = stackBlockedHint(match, meId, stacking);
   // 轮到我且这次摸牌可质疑：操作区在「摸 N 张」旁显示「质疑」（issue #11）
   const challenge = challengeControl(match, meId);
   // UNO 窗口（issue #13）：我是出牌者且还没报 →「UNO!」按钮；不是出牌者且
@@ -323,7 +334,8 @@ export default function MatchTable({
     setHint(undefined);
   }
 
-  // 点手牌：点可出的牌出牌（等待出摸到的牌阶段点摸到的那张走 play_drawn）；
+  // 点手牌：点可出的牌出牌（等待出摸到的牌阶段点摸到的那张走 play_drawn；
+  // 等待摸牌回应阶段点能接的牌走 stack，issue #14 叠加）；
   // 响应窗口里点能跳的牌也走普通出牌路径（issue #16，服务器按窗口校验）；
   // 点不能出的牌不发消息只提示；选色 / 选换牌对象弹层出现期间手牌已禁用，
   // 这里再挡一层；未连接时手牌不可点（不跳牌、不发消息）
@@ -335,6 +347,8 @@ export default function MatchTable({
       clearHint();
       if (match.phase === "awaiting_play_drawn") {
         roomClient.playDrawn(cardId);
+      } else if (match.phase === "awaiting_draw_response") {
+        roomClient.stack(cardId);
       } else {
         roomClient.play(cardId);
       }
@@ -361,7 +375,12 @@ export default function MatchTable({
   return (
     <section className={styles.matchTable} aria-label="牌桌">
       {events !== undefined && (
-        <RecentActions events={events} nicknames={nicknames} meId={meId} />
+        <RecentActions
+          events={events}
+          nicknames={nicknames}
+          meId={meId}
+          pendingDrawCount={match.pendingDraw?.count}
+        />
       )}
       <div className={styles.table}>
         <div className={styles.seatLayer}>
@@ -677,6 +696,13 @@ export default function MatchTable({
         {windowHint !== undefined && (
           <p className={styles.windowHint} aria-live="polite">
             {windowHint}
+          </p>
+        )}
+        {/* 叠加接不上的原因提示（issue #14）：顶牌 +4、手里只有 +2、叠加开启
+            且轮到我时说明为什么 +2 没有高亮；其他情况不渲染 */}
+        {stackHint !== undefined && (
+          <p className={styles.windowHint} aria-live="polite">
+            {stackHint}
           </p>
         )}
         {/* 本地操作提示的固定占位：内容变化时读屏播报（aria-live="polite"） */}

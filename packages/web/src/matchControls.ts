@@ -11,12 +11,16 @@ export type HandCardState = "playable" | "dimmed" | "normal";
  * 我的手牌每张的显示状态，按牌 id 索引。
  * 轮到我且在等待出牌阶段：能出的牌 playable（legalActions 里的 play 动作），
  * 其余 dimmed；轮到我且在等待出摸到的牌阶段：刚摸到的那张 playable，其余正常；
+ * 轮到我且在等待摸牌回应、叠加房规开启（options.stacking）：能接的牌
+ * playable（legalActions 里的 stack 动作），其余 dimmed；
  * 响应窗口且能跳牌（窗口可跳、legalActions 里有 play 动作）：能跳的牌
- * playable，其余 dimmed；其它情况（窗口里不能跳、不轮到我、已结束等）全部正常。
+ * playable，其余 dimmed；其它情况（窗口里不能跳、不轮到我、叠加房规关闭、
+ * 已结束等）全部正常。
  */
 export function handCardStates(
   match: MatchView,
   meId: string,
+  options?: { stacking?: boolean },
 ): Map<string, HandCardState> {
   const states = new Map<string, HandCardState>();
   // 响应窗口（issue #16 跳牌）：规则引擎保证窗口里给我的 legalActions 只含
@@ -50,6 +54,26 @@ export function handCardStates(
     );
     for (const card of match.hand) {
       states.set(card.id, playable.has(card.id) ? "playable" : "dimmed");
+    }
+    return states;
+  }
+  // 叠加（issue #14）：轮到我、等待摸牌回应、叠加房规开启时，legalActions 里
+  // 带 stack 的牌（能接的 +2/+4，能不能接由规则引擎判定）按可出的牌高亮，
+  // 其余变暗（与等待出牌阶段的样式一致）；房规关闭时整个阶段维持原样，
+  // 不出任何叠加相关的界面。点击走 roomClient.stack（见 MatchTable）
+  if (
+    options?.stacking === true &&
+    myTurn &&
+    match.phase === "awaiting_draw_response" &&
+    match.pendingDraw !== undefined
+  ) {
+    const stackable = new Set(
+      match.legalActions
+        .filter((action) => action.type === "stack")
+        .map((action) => action.cardId),
+    );
+    for (const card of match.hand) {
+      states.set(card.id, stackable.has(card.id) ? "playable" : "dimmed");
     }
     return states;
   }
@@ -250,4 +274,37 @@ export function swapTargetControl(
     .filter((seat) => seat.playerId !== meId)
     .map((seat) => ({ playerId: seat.playerId, handCount: seat.handCount }));
   return { kind: "swap_target", choices };
+}
+
+/**
+ * 叠加接不上时的原因提示；不该显示时是 undefined（issue #14）。
+ * 轮到我、等待摸牌回应、叠加房规开启，顶牌是 +4、手里有 +2、没有 +4 时
+ * 提示「+2 不能叠在 +4 上」——解释为什么手里的 +2 没有按可叠的牌高亮；
+ * 手里根本没有能叠的牌（没有 +2 也没有 +4）时不提示原因。
+ * 手牌高亮始终严格跟 legalActions 走（handCardStates），这里只补一句说明。
+ */
+export function stackBlockedHint(
+  match: MatchView,
+  meId: string,
+  stacking: boolean,
+): string | undefined {
+  if (!stacking) {
+    return undefined;
+  }
+  if (
+    match.currentPlayerId !== meId ||
+    match.phase !== "awaiting_draw_response" ||
+    match.pendingDraw === undefined ||
+    match.discardTop.kind !== "wild_draw_four"
+  ) {
+    return undefined;
+  }
+  const hasDrawTwo = match.hand.some((card) => card.kind === "draw_two");
+  const hasWildDrawFour = match.hand.some(
+    (card) => card.kind === "wild_draw_four",
+  );
+  if (!hasDrawTwo || hasWildDrawFour) {
+    return undefined;
+  }
+  return "+2 不能叠在 +4 上";
 }
