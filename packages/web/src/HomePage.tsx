@@ -10,7 +10,7 @@ import { roomClient } from "./unoClient";
 import styles from "./App.module.css";
 
 // 首页：填昵称，建房，或输入房间码去加入页。
-// 未连接（含连接中、重连中）时两个按钮都不可用。
+// 未连接（含连接中、重连中）时两个按钮都不可用；建房提交后到有结果前禁用（在途保护）。
 
 export default function HomePage() {
   const status = useConnectionStore((state) => state.status);
@@ -20,6 +20,12 @@ export default function HomePage() {
   const clearError = useRoomStore((state) => state.clearError);
   const kicked = useRoomStore((state) => state.kicked);
   const setKicked = useRoomStore((state) => state.setKicked);
+  const roomExpired = useRoomStore((state) => state.roomExpired);
+  const setRoomExpired = useRoomStore((state) => state.setRoomExpired);
+  const roomLost = useRoomStore((state) => state.roomLost);
+  const setRoomLost = useRoomStore((state) => state.setRoomLost);
+  const pendingSubmit = useRoomStore((state) => state.pendingSubmit);
+  const setPendingSubmit = useRoomStore((state) => state.setPendingSubmit);
   const [roomCodeInput, setRoomCodeInput] = useState("");
 
   const connected = status === "connected";
@@ -29,6 +35,10 @@ export default function HomePage() {
   function handleCreateRoom() {
     clearError();
     setKicked(false);
+    setRoomExpired(false);
+    setRoomLost(false);
+    // 在途保护：提交后禁用，收到房间快照或错误、或连接断开时由桥接处解除
+    setPendingSubmit(true);
     const trimmed = nickname.trim();
     roomClient.createRoom(trimmed === "" ? undefined : trimmed);
   }
@@ -55,7 +65,7 @@ export default function HomePage() {
       <button
         type="button"
         className={styles.primaryButton}
-        disabled={!connected}
+        disabled={!connected || pendingSubmit}
         onClick={handleCreateRoom}
       >
         建房
@@ -86,6 +96,16 @@ export default function HomePage() {
       {kicked && (
         <p className={styles.error} role="alert">
           你已被房主移出房间
+        </p>
+      )}
+      {roomExpired && (
+        <p className={styles.error} role="alert">
+          房间因长时间空闲已关闭
+        </p>
+      )}
+      {roomLost && (
+        <p className={styles.error} role="alert">
+          连接已恢复，但你已不在房间中
         </p>
       )}
       {error && (

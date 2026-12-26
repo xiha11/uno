@@ -1,9 +1,9 @@
 import type { ErrorMessage, RoomSnapshot } from "@uno/client-core";
 import { create } from "zustand";
 
-// 房间、错误与被移出的界面状态：由 unoClient.ts 把 client-core 的 roomClient 桥接进来。
+// 房间、错误、被移出与提交在途的界面状态：由 unoClient.ts 把 client-core 的 roomClient 桥接进来。
 // 错误提示在离开页面或重新提交时清掉（见 App.tsx 与各页面）；
-// 被移出的提示留在首页，同样在离开首页或重新提交时清掉。
+// 被移出、房间过期的提示留在首页，同样在离开首页或重新提交时清掉。
 
 interface RoomStoreState {
   /** 当前房间快照；不在任何房间里时是 undefined */
@@ -12,18 +12,33 @@ interface RoomStoreState {
   error: ErrorMessage | undefined;
   /** 刚被房主移出房间；首页据此显示提示并停留在首页 */
   kicked: boolean;
+  /** 房间因长时间空闲被关闭（room_expired）；首页据此显示提示并停留在首页 */
+  roomExpired: boolean;
+  /** 断线重连后本地房间状态已被清除；首页据此显示提示并停留在首页 */
+  roomLost: boolean;
+  /** 建房、加入已提交但还没有结果；提交按钮据此禁用，防重复提交 */
+  pendingSubmit: boolean;
   setRoom: (room: RoomSnapshot | undefined) => void;
   setError: (error: ErrorMessage) => void;
   clearError: () => void;
   setKicked: (kicked: boolean) => void;
+  setRoomExpired: (roomExpired: boolean) => void;
+  setRoomLost: (roomLost: boolean) => void;
+  setPendingSubmit: (pendingSubmit: boolean) => void;
 }
 
 export const useRoomStore = create<RoomStoreState>((set) => ({
   room: undefined,
   error: undefined,
   kicked: false,
+  roomExpired: false,
+  roomLost: false,
+  pendingSubmit: false,
   setRoom: (room) => set({ room }),
   setError: (error) => set({ error }),
   clearError: () => set({ error: undefined }),
   setKicked: (kicked) => set({ kicked }),
+  setRoomExpired: (roomExpired) => set({ roomExpired }),
+  setRoomLost: (roomLost) => set({ roomLost }),
+  setPendingSubmit: (pendingSubmit) => set({ pendingSubmit }),
 }));

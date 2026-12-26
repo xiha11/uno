@@ -12,7 +12,8 @@ import appStyles from "./App.module.css";
 import styles from "./Room.module.css";
 
 // 大厅房间页：房间码、加入链接与复制、座位列表（按加入顺序，空位补齐到 8）、
-// 当前房规（只读）、离开；房主可以移出其他座位。被踢的提示与回首页在 App 与首页。
+// 当前房规（只读）、离开；房主可以移出其他座位。被拒的错误（如 not_host）在此显示，
+// 清除时机沿用现有机制（路由变化、重新提交）；被踢/过期/重连清理的提示与回首页在 App 与首页。
 
 const MAX_SEATS = 8;
 
@@ -40,6 +41,7 @@ function seatBadges(seat: RoomSeat, room: RoomSnapshot): string[] {
 
 export default function RoomPage() {
   const room = useRoomStore((state) => state.room);
+  const error = useRoomStore((state) => state.error);
   const clearError = useRoomStore((state) => state.clearError);
   const [copyState, setCopyState] = useState<CopyState>("idle");
 
@@ -154,6 +156,11 @@ export default function RoomPage() {
       >
         离开
       </button>
+      {error && (
+        <p className={appStyles.error} role="alert">
+          {error.message}
+        </p>
+      )}
     </section>
   );
 }

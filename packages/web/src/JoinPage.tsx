@@ -11,6 +11,7 @@ import { roomClient } from "./unoClient";
 import styles from "./App.module.css";
 
 // 加入页：#/join/<房间码>。打开时把链接里的房间码填进输入框，沿用首页填的昵称。
+// 加入提交后到有结果前禁用（在途保护）。
 
 export default function JoinPage({ roomCode }: { roomCode: string }) {
   const status = useConnectionStore((state) => state.status);
@@ -18,6 +19,8 @@ export default function JoinPage({ roomCode }: { roomCode: string }) {
   const setNickname = useProfileStore((state) => state.setNickname);
   const error = useRoomStore((state) => state.error);
   const clearError = useRoomStore((state) => state.clearError);
+  const pendingSubmit = useRoomStore((state) => state.pendingSubmit);
+  const setPendingSubmit = useRoomStore((state) => state.setPendingSubmit);
   // 初始值来自链接里的房间码；码变化时由 App 用 key 重挂载本页，自动填进输入框
   const [code, setCode] = useState(() => normalizeRoomCode(roomCode));
 
@@ -29,6 +32,8 @@ export default function JoinPage({ roomCode }: { roomCode: string }) {
       return;
     }
     clearError();
+    // 在途保护：提交后禁用，收到房间快照或错误、或连接断开时由桥接处解除
+    setPendingSubmit(true);
     const trimmed = nickname.trim();
     roomClient.joinRoom(code, trimmed === "" ? undefined : trimmed);
   }
@@ -64,7 +69,7 @@ export default function JoinPage({ roomCode }: { roomCode: string }) {
       <button
         type="button"
         className={styles.primaryButton}
-        disabled={!readyToJoin}
+        disabled={!readyToJoin || pendingSubmit}
         onClick={handleJoin}
       >
         加入房间
