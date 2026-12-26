@@ -6,6 +6,7 @@ export {
   type ErrorMessageCode,
   type HeartbeatAckMessage,
   type HeartbeatMessage,
+  type ServerMessage,
   decodeClientMessage,
   decodeServerMessage,
   encodeClientMessage,
