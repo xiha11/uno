@@ -23,8 +23,10 @@ export interface RoomClient {
   removeSeat(playerId: string): void;
   /** 当前房间快照；不在任何房间里时是 undefined */
   getRoom(): RoomSnapshot | undefined;
-  /** 订阅房间状态变化（含离开时变为 undefined），返回取消订阅函数 */
+  /** 订阅房间状态变化（含离开或被移出时变为 undefined），返回取消订阅函数 */
   onRoomChange(listener: (room: RoomSnapshot | undefined) => void): () => void;
+  /** 订阅被房主移出（kicked）；与主动离开区分开，界面据此提示并回首页 */
+  onKicked(listener: () => void): () => void;
   /** 订阅服务器拒绝等错误消息（房间码不存在、房间已满等），返回取消订阅函数 */
   onError(listener: (error: ErrorMessage) => void): () => void;
 }
@@ -34,6 +36,7 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   let room: RoomSnapshot | undefined;
   const roomListeners = new Set<(next: RoomSnapshot | undefined) => void>();
   const errorListeners = new Set<(error: ErrorMessage) => void>();
+  const kickedListeners = new Set<() => void>();
 
   function notifyRoom(next: RoomSnapshot | undefined): void {
     for (const listener of roomListeners) {
@@ -54,6 +57,18 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   client.onMessageType("error", (message) => {
     for (const listener of errorListeners) {
       listener(message);
+    }
+  });
+
+  client.onMessageType("kicked", () => {
+    // 被移出后凭据失效：清掉，之后可以凭房间码再次加入
+    credentialStorage.clear();
+    if (room !== undefined) {
+      room = undefined;
+      notifyRoom(undefined);
+    }
+    for (const listener of kickedListeners) {
+      listener();
     }
   });
 
@@ -89,6 +104,12 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
       roomListeners.add(listener);
       return () => {
         roomListeners.delete(listener);
+      };
+    },
+    onKicked(listener) {
+      kickedListeners.add(listener);
+      return () => {
+        kickedListeners.delete(listener);
       };
     },
     onError(listener) {
