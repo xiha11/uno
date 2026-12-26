@@ -121,13 +121,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       roomCode: room.code,
       state: room.state,
       hostPlayerId: room.hostPlayerId,
-      seats: room.members.map(
-        (member): RoomSeat => ({
-          playerId: member.playerId,
-          nickname: member.nickname,
-          isAi: member.isAi,
-        }),
-      ),
+      seats: room.members.map((member): RoomSeat => ({
+        playerId: member.playerId,
+        nickname: member.nickname,
+        isAi: member.isAi,
+      })),
       houseRules: { ...room.houseRules },
       you: { playerId: viewer.playerId },
     };

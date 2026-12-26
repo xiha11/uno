@@ -38,7 +38,9 @@ describe("假随机源", () => {
 
   it("取值覆盖多个不同的数，而不是总返回同一个", () => {
     const random = createFakeRandomSource(1);
-    const values = new Set(Array.from({ length: 100 }, () => random.nextInt(32)));
+    const values = new Set(
+      Array.from({ length: 100 }, () => random.nextInt(32)),
+    );
     expect(values.size).toBeGreaterThan(1);
   });
 

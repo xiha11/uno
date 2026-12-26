@@ -35,7 +35,8 @@ export interface JoinRoomMessage {
   nickname?: string;
 }
 
-export type ClientMessage = HeartbeatMessage | CreateRoomMessage | JoinRoomMessage;
+export type ClientMessage =
+  HeartbeatMessage | CreateRoomMessage | JoinRoomMessage;
 
 // 服务器到客户端 ---------------------------------------------------------------
 
@@ -97,10 +98,7 @@ export interface RoomSnapshotMessage {
 }
 
 export type ServerMessage =
-  | HeartbeatAckMessage
-  | ErrorMessage
-  | RoomJoinedMessage
-  | RoomSnapshotMessage;
+  HeartbeatAckMessage | ErrorMessage | RoomJoinedMessage | RoomSnapshotMessage;
 
 // 编码：纯数据消息，JSON.stringify 不会失败 ----------------------------------
 
