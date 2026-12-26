@@ -1,5 +1,6 @@
 import {
   ERROR_CODES,
+  type Color,
   type ErrorMessage,
   type MatchEvent,
   type RoomSnapshot,
@@ -40,6 +41,10 @@ export interface RoomClient {
   playDrawn(cardId: string): void;
   /** 保留刚摸到的那张牌，回合交给下一位 */
   keepDrawn(): void;
+  /** 万能牌/+4 落地后选当前颜色；服务器校验阶段与颜色，被拒收到错误 */
+  chooseColor(color: Color): void;
+  /** 接受被 +4 指到的摸牌；服务器校验阶段，被拒收到错误 */
+  acceptDraw(): void;
   /** 已保存的对局事件，按发生顺序；离开或被移出后清空，新对局开始时只保留新对局的 */
   getMatchEvents(): MatchEvent[];
   /**
@@ -197,6 +202,12 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     },
     keepDrawn() {
       client.send({ type: "keep_drawn" });
+    },
+    chooseColor(color) {
+      client.send({ type: "choose_color", color });
+    },
+    acceptDraw() {
+      client.send({ type: "accept_draw" });
     },
     getMatchEvents: () => [...matchEvents],
     onMatchEvents(listener) {

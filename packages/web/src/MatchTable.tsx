@@ -1,21 +1,27 @@
 import { useEffect, useRef, useState } from "react";
 import type { Color, MatchEvent, MatchView } from "@uno/client-core";
-import CardFace from "./CardFace";
+import CardFace, { ColorShape } from "./CardFace";
 import { computeSeatPositions } from "./tableSeats";
 import RecentActions from "./RecentActions";
 import type { NicknameEntry } from "./describeEvent";
-import { handCardStates, matchControls } from "./matchControls";
+import {
+  acceptDrawControl,
+  handCardStates,
+  matchControls,
+  shouldChooseColor,
+} from "./matchControls";
 import { useConnectionStore } from "./connectionStore";
 import { roomClient } from "./unoClient";
 import appStyles from "./App.module.css";
 import styles from "./MatchTable.module.css";
 
-// 牌桌组件（issue #6 展示 + issue #7 操作）：一份对局视图 + 我的操作。
-// 结构：顶部最近动作提示（可选）、围桌的座位（其他玩家 + 标「我」的桌边位置）、
-// 中央信息区、我的操作区（摸牌 / 打出摸到的牌 / 保留，按阶段出现）、底部我的手牌。
+// 牌桌组件（issue #6 展示 + issue #7/#10 操作）：一份对局视图 + 我的操作。
+// 结构：顶部最近动作提示（可选）、选色弹层（轮到我选颜色时出现，出现期间手牌
+// 不可点）、围桌的座位（其他玩家 + 标「我」的桌边位置）、中央信息区、
+// 我的操作区（摸一张 / 打出摸到的牌 + 保留 / 摸 N 张，按阶段出现）、底部我的手牌。
 // 能出的牌高亮、不能出的变暗；点手牌出牌；本地提示（还没轮到你、这张牌不能出）
 // 短暂显示，服务器拒绝（illegal_action）走房间页的错误区块。
-// 未连接时所有对局操作不可用；回合计时、动画留给之后的任务。
+// 未连接时所有对局操作不可用；回合计时、动画留给之后的任务；质疑按钮随质疑任务接入。
 
 interface MatchTableProps {
   /** 我的对局视图，即房间快照里的 room.match */
@@ -35,6 +41,9 @@ const COLOR_NAMES: Record<Color, string> = {
   green: "绿色",
   blue: "蓝色",
 };
+
+// 选色弹层的四个颜色按钮，按引擎列出 choose_color 的固定顺序（红黄绿蓝）
+const CHOICE_COLORS: ReadonlyArray<Color> = ["red", "yellow", "green", "blue"];
 
 // 当前颜色的形状标记：与卡面一致的四色形状（红=三角、黄=圆、绿=方、蓝=五角星），
 // 灰度下只凭形状可辨。这是界面标记，不是牌面，形状路径独立放在这里。
@@ -135,6 +144,10 @@ export default function MatchTable({
   const connected = status === "connected";
   const cardStates = handCardStates(match, meId);
   const controls = matchControls(match, meId);
+  // 轮到我选颜色：弹出选色弹层，期间手牌不可点（issue #10）
+  const choosingColor = shouldChooseColor(match, meId);
+  // 轮到我接受摸牌：操作区显示「摸 N 张」（N 取待摸张数）
+  const drawControl = acceptDrawControl(match, meId);
   // 本地操作提示：点不能出的牌、没轮到等，短暂显示后自动消失
   const [hint, setHint] = useState<string | undefined>(undefined);
   // 方向反转的短暂强调：direction 变化时亮起 1.5 秒后回落（CSS 过渡，见样式注释）
@@ -168,9 +181,10 @@ export default function MatchTable({
   }
 
   // 点手牌：点可出的牌出牌（等待出摸到的牌阶段点摸到的那张走 play_drawn）；
-  // 点不能出的牌不发消息只提示；未连接时点击不可用
+  // 点不能出的牌不发消息只提示；选色弹层出现期间手牌已禁用，这里再挡一层；
+  // 未连接时点击不可用
   function handleCardClick(cardId: string): void {
-    if (!connected) {
+    if (!connected || choosingColor) {
       return;
     }
     if (match.currentPlayerId !== meId) {
@@ -206,6 +220,37 @@ export default function MatchTable({
     <section className={styles.matchTable} aria-label="牌桌">
       {events !== undefined && (
         <RecentActions events={events} nicknames={nicknames} meId={meId} />
+      )}
+      {/* 选色弹层：万能牌/+4 落地后轮到我选当前颜色；手牌同时禁用（见下方 handRow）。
+          四个按钮用该颜色的底色 + 卡面同款形状标记（灰度下靠形状可辨） */}
+      {choosingColor && (
+        <div
+          className={styles.colorChoice}
+          role="group"
+          aria-label="选择当前颜色"
+        >
+          <p className={styles.colorChoiceTitle}>
+            万能牌已打出，请选择当前颜色
+          </p>
+          <div className={styles.colorChoiceRow}>
+            {CHOICE_COLORS.map((color) => (
+              <button
+                key={color}
+                type="button"
+                className={`${styles.colorChoiceButton} ${styles[`colorChoiceButton_${color}`]}`}
+                aria-label={`选择${COLOR_NAMES[color]}作为当前颜色`}
+                disabled={!connected}
+                onClick={() => {
+                  clearHint();
+                  roomClient.chooseColor(color);
+                }}
+              >
+                <ColorShape color={color} className={styles.colorChoiceShape} />
+                {COLOR_NAMES[color]}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
       <div className={styles.table}>
         <div className={styles.seatLayer}>
@@ -306,8 +351,8 @@ export default function MatchTable({
         </div>
       </div>
 
-      {/* 我的操作区：按阶段出现（摸一张 / 打出这张牌 + 保留），未连接时禁用 */}
-      {(controls.kind === "draw" || controls.kind === "play_drawn") && (
+      {/* 我的操作区：按阶段出现（摸一张 / 打出这张牌 + 保留 / 摸 N 张），未连接时禁用 */}
+      {(controls.kind !== "none" || drawControl.kind === "accept_draw") && (
         <div className={styles.actionRow}>
           {controls.kind === "draw" && (
             <button
@@ -349,6 +394,20 @@ export default function MatchTable({
               </button>
             </>
           )}
+          {/* 被迫摸牌轮到我回应：可以立刻接受，不必等超时；质疑按钮随质疑任务接入 */}
+          {drawControl.kind === "accept_draw" && (
+            <button
+              type="button"
+              className={appStyles.primaryButton}
+              disabled={!connected}
+              onClick={() => {
+                clearHint();
+                roomClient.acceptDraw();
+              }}
+            >
+              摸 {drawControl.count} 张
+            </button>
+          )}
         </div>
       )}
       {/* 本地操作提示的固定占位：内容变化时读屏播报（aria-live="polite"） */}
@@ -356,13 +415,15 @@ export default function MatchTable({
         {hint ?? ""}
       </p>
       {/* 我的手牌：按 match.hand 的顺序（服务器已排好）一行排开；
-          能出的 playable、不能出的 dimmed，点牌出牌（见 handleCardClick） */}
+          能出的 playable、不能出的 dimmed，点牌出牌（见 handleCardClick）；
+          选色弹层出现期间整行禁用（先选颜色才能继续出牌） */}
       <div className={styles.handRow}>
         {match.hand.map((card) => (
           <button
             key={card.id}
             type="button"
             className={styles.handCardButton}
+            disabled={choosingColor}
             onClick={() => handleCardClick(card.id)}
           >
             <CardFace

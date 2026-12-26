@@ -62,3 +62,42 @@ export function matchControls(match: MatchView, meId: string): MatchControls {
   }
   return { kind: "none" };
 }
+
+/**
+ * 此刻该不该显示颜色选择弹层：轮到我、等待选择阶段、且合法动作里有
+ * choose_color。等待选择阶段之后还会承载别的选择（如 7/0 换牌对象），
+ * 所以不能只看阶段，要看合法动作里有没有这一项。
+ */
+export function shouldChooseColor(match: MatchView, meId: string): boolean {
+  return (
+    match.currentPlayerId === meId &&
+    match.phase === "awaiting_choice" &&
+    match.legalActions.some((action) => action.type === "choose_color")
+  );
+}
+
+/** 此刻「摸 N 张」按钮的信息；不该显示时是 none */
+export type AcceptDrawControl =
+  | { kind: "accept_draw"; count: number }
+  | {
+      kind: "none";
+    };
+
+/**
+ * 此刻该不该显示「摸 N 张」按钮：轮到我、等待摸牌回应阶段、合法动作里有
+ * accept_draw、且视图带待摸信息；N 取待摸张数（质疑按钮是之后的任务，
+ * 出现时合法动作里会多 challenge，不影响这里的判断）。
+ */
+export function acceptDrawControl(
+  match: MatchView,
+  meId: string,
+): AcceptDrawControl {
+  const allowed =
+    match.currentPlayerId === meId &&
+    match.phase === "awaiting_draw_response" &&
+    match.legalActions.some((action) => action.type === "accept_draw");
+  if (allowed && match.pendingDraw !== undefined) {
+    return { kind: "accept_draw", count: match.pendingDraw.count };
+  }
+  return { kind: "none" };
+}
