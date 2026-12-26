@@ -15,13 +15,22 @@ export interface ClockSync {
 }
 
 export function createClockSync({ clock }: { clock: Clock }): ClockSync {
+  let offsetMs = 0; // 服务器时钟 − 本地时钟
+
+  function estimatedNow(): number {
+    return clock.now() + offsetMs;
+  }
+
   return {
-    onServerTime() {},
-    now() {
-      return clock.now();
+    onServerTime(serverTime) {
+      offsetMs = serverTime - clock.now();
     },
-    remainingMs() {
-      return null;
+    now: estimatedNow,
+    remainingMs(deadline) {
+      if (deadline === null) {
+        return null;
+      }
+      return Math.max(0, deadline - estimatedNow());
     },
   };
 }
