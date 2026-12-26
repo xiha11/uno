@@ -12,7 +12,10 @@ const started: MatchEvent = {
 };
 const playedRed5: MatchEvent = { type: "played", playerId: "p1", card: red5 };
 const drewOne: MatchEvent = { type: "drew", playerId: "p2", count: 1 };
-const reversed: MatchEvent = { type: "direction_reversed", direction: "backward" };
+const reversed: MatchEvent = {
+  type: "direction_reversed",
+  direction: "backward",
+};
 
 describe("事件列表里刚到的部分", () => {
   it("上一次为空（开局第一份快照）：返回整份列表", () => {
@@ -43,12 +46,14 @@ describe("事件列表里刚到的部分", () => {
   });
 
   it("同值的事件逐条对齐，重复的事件不会多算", () => {
+    const playedBlue7: MatchEvent = {
+      type: "played",
+      playerId: "p2",
+      card: blue7,
+    };
     const previous = [playedRed5];
-    const current = [playedRed5, drewOne, { type: "played", playerId: "p2", card: blue7 }];
-    expect(incomingEvents(previous, current)).toEqual([
-      drewOne,
-      { type: "played", playerId: "p2", card: blue7 },
-    ]);
+    const current = [playedRed5, drewOne, playedBlue7];
+    expect(incomingEvents(previous, current)).toEqual([drewOne, playedBlue7]);
   });
 
   it("新列表是旧列表的前缀（值完全相同才可能）：无从分辨，返回空", () => {
