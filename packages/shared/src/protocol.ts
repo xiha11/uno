@@ -8,6 +8,10 @@ export const ERROR_CODES = {
   INVALID_MESSAGE: "invalid_message",
   /** 发送过快被限速，消息被丢弃 */
   RATE_LIMITED: "rate_limited",
+  /** 房间码不存在 */
+  ROOM_NOT_FOUND: "room_not_found",
+  /** 房间已满 */
+  ROOM_FULL: "room_full",
 } as const;
 
 export type ErrorMessageCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
@@ -18,7 +22,20 @@ export interface HeartbeatMessage {
   type: "heartbeat";
 }
 
-export type ClientMessage = HeartbeatMessage;
+export interface CreateRoomMessage {
+  type: "create_room";
+  /** 可选昵称；去掉首尾空白后为空时服务器生成随机昵称 */
+  nickname?: string;
+}
+
+export interface JoinRoomMessage {
+  type: "join_room";
+  /** 房间码；服务器去掉首尾空白、转成大写后再匹配 */
+  roomCode: string;
+  nickname?: string;
+}
+
+export type ClientMessage = HeartbeatMessage | CreateRoomMessage | JoinRoomMessage;
 
 // 服务器到客户端 ---------------------------------------------------------------
 
@@ -33,7 +50,57 @@ export interface ErrorMessage {
   message: string;
 }
 
-export type ServerMessage = HeartbeatAckMessage | ErrorMessage;
+// 房间与大厅 -------------------------------------------------------------------
+
+/** 房间状态：大厅、对局中、结算 */
+export type RoomState = "lobby" | "match" | "result";
+
+/** 房规；哪些开关存在由规格定，本段只有占位的全关状态 */
+export interface HouseRules {
+  /** 叠加 */
+  stacking: boolean;
+  /** 7/0 换牌 */
+  sevenZero: boolean;
+  /** 跳牌 */
+  jumpIn: boolean;
+}
+
+/** 快照里的一个座位 */
+export interface RoomSeat {
+  playerId: string;
+  nickname: string;
+  isAi: boolean;
+}
+
+/** 发给每位真人的大厅快照：按本人过滤（you 指向自己），不含任何凭据 */
+export interface RoomSnapshot {
+  /** 4 位房间码，大写 */
+  roomCode: string;
+  state: RoomState;
+  hostPlayerId: string;
+  /** 按加入顺序排列，最多 8 个座位 */
+  seats: RoomSeat[];
+  houseRules: HouseRules;
+  /** 收到这份快照的真人自己 */
+  you: { playerId: string };
+}
+
+export interface RoomJoinedMessage {
+  type: "room_joined";
+  /** 匿名重连凭据，只发给本人，不下发给房间里其他人 */
+  credential: string;
+}
+
+export interface RoomSnapshotMessage {
+  type: "room_snapshot";
+  room: RoomSnapshot;
+}
+
+export type ServerMessage =
+  | HeartbeatAckMessage
+  | ErrorMessage
+  | RoomJoinedMessage
+  | RoomSnapshotMessage;
 
 // 编码：纯数据消息，JSON.stringify 不会失败 ----------------------------------
 
@@ -78,14 +145,135 @@ function errorParser(value: Record<string, unknown>): ErrorMessage | undefined {
   return { type: "error", code: code as ErrorMessageCode, message };
 }
 
+/** 可选字符串字段：缺省合法；存在但不是字符串时结构不合法 */
+function isOptionalString(value: unknown): value is string | undefined {
+  return value === undefined || typeof value === "string";
+}
+
+function createRoomParser(
+  value: Record<string, unknown>,
+): CreateRoomMessage | undefined {
+  const { nickname } = value;
+  if (!isOptionalString(nickname)) {
+    return undefined;
+  }
+  const message: CreateRoomMessage = { type: "create_room" };
+  if (nickname !== undefined) {
+    message.nickname = nickname;
+  }
+  return message;
+}
+
+function joinRoomParser(
+  value: Record<string, unknown>,
+): JoinRoomMessage | undefined {
+  const { roomCode, nickname } = value;
+  if (typeof roomCode !== "string" || !isOptionalString(nickname)) {
+    return undefined;
+  }
+  const message: JoinRoomMessage = { type: "join_room", roomCode };
+  if (nickname !== undefined) {
+    message.nickname = nickname;
+  }
+  return message;
+}
+
+function roomJoinedParser(
+  value: Record<string, unknown>,
+): RoomJoinedMessage | undefined {
+  const { credential } = value;
+  if (typeof credential !== "string" || credential.length === 0) {
+    return undefined;
+  }
+  return { type: "room_joined", credential };
+}
+
+const ROOM_STATES: readonly string[] = ["lobby", "match", "result"];
+
+function isHouseRules(value: unknown): value is HouseRules {
+  return (
+    isRecord(value) &&
+    typeof value.stacking === "boolean" &&
+    typeof value.sevenZero === "boolean" &&
+    typeof value.jumpIn === "boolean"
+  );
+}
+
+function seatParser(value: unknown): RoomSeat | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const { playerId, nickname, isAi } = value;
+  if (
+    typeof playerId !== "string" ||
+    typeof nickname !== "string" ||
+    typeof isAi !== "boolean"
+  ) {
+    return undefined;
+  }
+  return { playerId, nickname, isAi };
+}
+
+function roomSnapshotParser(
+  value: Record<string, unknown>,
+): RoomSnapshotMessage | undefined {
+  const room = value.room;
+  if (!isRecord(room)) {
+    return undefined;
+  }
+  const { roomCode, state, hostPlayerId, seats, houseRules, you } = room;
+  if (
+    typeof roomCode !== "string" ||
+    typeof state !== "string" ||
+    typeof hostPlayerId !== "string" ||
+    !Array.isArray(seats) ||
+    !isHouseRules(houseRules) ||
+    !isRecord(you) ||
+    typeof you.playerId !== "string"
+  ) {
+    return undefined;
+  }
+  if (!ROOM_STATES.includes(state)) {
+    return undefined;
+  }
+  const parsedSeats: RoomSeat[] = [];
+  for (const seat of seats) {
+    const parsedSeat = seatParser(seat);
+    if (parsedSeat === undefined) {
+      return undefined;
+    }
+    parsedSeats.push(parsedSeat);
+  }
+  return {
+    type: "room_snapshot",
+    room: {
+      roomCode,
+      // state 已在 ROOM_STATES 里校验，收窄是协议契约层面的事
+      state: state as RoomState,
+      hostPlayerId,
+      seats: parsedSeats,
+      houseRules: {
+        stacking: houseRules.stacking,
+        sevenZero: houseRules.sevenZero,
+        jumpIn: houseRules.jumpIn,
+      },
+      you: { playerId: you.playerId },
+    },
+  };
+}
+
 // 每个方向一张表：type 字面量 → 校验并构造消息。加类型即加条目。
 const CLIENT_PARSERS: Record<string, Parser<ClientMessage>> = {
   heartbeat: heartbeatParser,
+  create_room: createRoomParser,
+  join_room: joinRoomParser,
 };
 
 const SERVER_PARSERS: Record<string, Parser<ServerMessage>> = {
   heartbeat_ack: heartbeatAckParser,
   error: errorParser,
+  room_joined: roomJoinedParser,
+  room_snapshot: roomSnapshotParser,
 };
 
 function decode<T>(

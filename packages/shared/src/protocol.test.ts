@@ -5,7 +5,18 @@ import {
   decodeServerMessage,
   encodeClientMessage,
   encodeServerMessage,
+  type RoomSnapshot,
 } from "./protocol.js";
+
+// 手写的大厅快照基准样例：合法字段的形状从这里派生
+const validRoom: Record<string, unknown> = {
+  roomCode: "AB2D",
+  state: "lobby",
+  hostPlayerId: "p1",
+  seats: [{ playerId: "p1", nickname: "阿明", isAi: false }],
+  houseRules: { stacking: false, sevenZero: false, jumpIn: false },
+  you: { playerId: "p1" },
+};
 
 describe("编码", () => {
   it("心跳编码为 JSON 文本", () => {
@@ -29,6 +40,48 @@ describe("编码", () => {
       }),
     ).toBe('{"type":"error","code":"rate_limited","message":"发送过快"}');
   });
+
+  it("不带昵称的建房消息编码为 JSON 文本", () => {
+    expect(encodeClientMessage({ type: "create_room" })).toBe(
+      '{"type":"create_room"}',
+    );
+  });
+
+  it("带昵称的建房消息编码为 JSON 文本", () => {
+    expect(encodeClientMessage({ type: "create_room", nickname: "阿明" })).toBe(
+      '{"type":"create_room","nickname":"阿明"}',
+    );
+  });
+
+  it("加入房间消息编码为 JSON 文本", () => {
+    expect(
+      encodeClientMessage({
+        type: "join_room",
+        roomCode: "AB2D",
+        nickname: "小明",
+      }),
+    ).toBe('{"type":"join_room","roomCode":"AB2D","nickname":"小明"}');
+  });
+
+  it("建房或加入成功消息编码为 JSON 文本", () => {
+    expect(
+      encodeServerMessage({ type: "room_joined", credential: "c0ffee" }),
+    ).toBe('{"type":"room_joined","credential":"c0ffee"}');
+  });
+
+  it("房间快照编码为 JSON 文本", () => {
+    const room: RoomSnapshot = {
+      roomCode: "AB2D",
+      state: "lobby",
+      hostPlayerId: "p1",
+      seats: [{ playerId: "p1", nickname: "阿明", isAi: false }],
+      houseRules: { stacking: false, sevenZero: false, jumpIn: false },
+      you: { playerId: "p1" },
+    };
+    expect(encodeServerMessage({ type: "room_snapshot", room })).toBe(
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
+    );
+  });
 });
 
 describe("解码客户端消息", () => {
@@ -49,6 +102,52 @@ describe("解码客户端消息", () => {
     ["type 未知", '{"type":"nope"}'],
     ["心跳缺 type", '{"message":"heartbeat"}'],
   ])("非法输入（%s）返回失败且不抛异常", (_name, text) => {
+    expect(decodeClientMessage(text)).toEqual({ ok: false });
+  });
+
+  it("不带昵称的建房消息解码成功", () => {
+    expect(decodeClientMessage('{"type":"create_room"}')).toEqual({
+      ok: true,
+      message: { type: "create_room" },
+    });
+  });
+
+  it("带昵称的建房消息解码成功，多余字段忽略", () => {
+    expect(
+      decodeClientMessage('{"type":"create_room","nickname":"阿明","extra":1}'),
+    ).toEqual({
+      ok: true,
+      message: { type: "create_room", nickname: "阿明" },
+    });
+  });
+
+  it("加入房间消息解码成功，房间码保留原文（归一化是服务器的事）", () => {
+    expect(
+      decodeClientMessage('{"type":"join_room","roomCode":" ab2d "}'),
+    ).toEqual({
+      ok: true,
+      message: { type: "join_room", roomCode: " ab2d " },
+    });
+  });
+
+  it("带昵称的加入房间消息解码成功", () => {
+    expect(
+      decodeClientMessage('{"type":"join_room","roomCode":"AB2D","nickname":"小明"}'),
+    ).toEqual({
+      ok: true,
+      message: { type: "join_room", roomCode: "AB2D", nickname: "小明" },
+    });
+  });
+
+  it.each([
+    ["建房昵称是数字", '{"type":"create_room","nickname":42}'],
+    ["建房昵称是 null", '{"type":"create_room","nickname":null}'],
+    ["建房昵称是对象", '{"type":"create_room","nickname":{"x":1}}'],
+    ["加入缺房间码", '{"type":"join_room"}'],
+    ["加入房间码是数字", '{"type":"join_room","roomCode":42}'],
+    ["加入房间码是 null", '{"type":"join_room","roomCode":null}'],
+    ["加入昵称是布尔", '{"type":"join_room","roomCode":"AB2D","nickname":true}'],
+  ])("非法输入（%s）返回失败", (_name, text) => {
     expect(decodeClientMessage(text)).toEqual({ ok: false });
   });
 });
@@ -85,5 +184,88 @@ describe("解码服务器消息", () => {
     ],
   ])("非法输入（%s）返回失败", (_name, text) => {
     expect(decodeServerMessage(text)).toEqual({ ok: false });
+  });
+
+  it("建房或加入成功消息解码成功，多余字段忽略", () => {
+    expect(
+      decodeServerMessage('{"type":"room_joined","credential":"c0ffee","extra":1}'),
+    ).toEqual({
+      ok: true,
+      message: { type: "room_joined", credential: "c0ffee" },
+    });
+  });
+
+  it("大厅快照解码成功，多余字段忽略", () => {
+    expect(
+      decodeServerMessage(
+        '{"type":"room_snapshot","extra":9,"room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false},{"playerId":"p2","nickname":"小明","isAi":true,"extra":1}],"houseRules":{"stacking":true,"sevenZero":false,"jumpIn":true},"you":{"playerId":"p2"},"extra":8}}',
+      ),
+    ).toEqual({
+      ok: true,
+      message: {
+        type: "room_snapshot",
+        room: {
+          roomCode: "AB2D",
+          state: "lobby",
+          hostPlayerId: "p1",
+          seats: [
+            { playerId: "p1", nickname: "阿明", isAi: false },
+            { playerId: "p2", nickname: "小明", isAi: true },
+          ],
+          houseRules: { stacking: true, sevenZero: false, jumpIn: true },
+          you: { playerId: "p2" },
+        },
+      },
+    });
+  });
+
+  it.each([
+    "match",
+    "result",
+  ])("快照状态 %s 解码成功", (state) => {
+    const room = { ...validRoom, state };
+    expect(decodeServerMessage(JSON.stringify({ type: "room_snapshot", room })))
+      .toEqual({
+        ok: true,
+        message: { type: "room_snapshot", room: { ...validRoom, state } },
+      });
+  });
+
+  it.each([
+    ["建房成功缺凭据", '{"type":"room_joined"}'],
+    ["建房成功凭据为空", '{"type":"room_joined","credential":""}'],
+    ["建房成功凭据不是字符串", '{"type":"room_joined","credential":42}'],
+    ["快照缺 room", '{"type":"room_snapshot"}'],
+    ["快照 room 不是对象", '{"type":"room_snapshot","room":42}'],
+    ["快照 room 是数组", '{"type":"room_snapshot","room":[]}'],
+  ])("非法输入（%s）返回失败", (_name, text) => {
+    expect(decodeServerMessage(text)).toEqual({ ok: false });
+  });
+
+  it.each([
+    ["缺房间码", { ...validRoom, roomCode: undefined }],
+    ["房间码不是字符串", { ...validRoom, roomCode: 42 }],
+    ["状态未知", { ...validRoom, state: "waiting" }],
+    ["状态不是字符串", { ...validRoom, state: 42 }],
+    ["缺房主", { ...validRoom, hostPlayerId: undefined }],
+    ["座位不是数组", { ...validRoom, seats: "nope" }],
+    ["座位不是对象", { ...validRoom, seats: [42] }],
+    ["座位缺 isAi", { ...validRoom, seats: [{ playerId: "p1", nickname: "阿明" }] }],
+    [
+      "座位 isAi 不是布尔",
+      { ...validRoom, seats: [{ playerId: "p1", nickname: "阿明", isAi: "no" }] },
+    ],
+    ["座位缺昵称", { ...validRoom, seats: [{ playerId: "p1", isAi: false }] }],
+    ["缺房规", { ...validRoom, houseRules: undefined }],
+    [
+      "房规字段不是布尔",
+      { ...validRoom, houseRules: { stacking: false, sevenZero: false, jumpIn: "no" } },
+    ],
+    ["缺 you", { ...validRoom, you: undefined }],
+    ["you 缺 playerId", { ...validRoom, you: {} }],
+  ])("非法快照（%s）返回失败", (_name, room) => {
+    expect(
+      decodeServerMessage(JSON.stringify({ type: "room_snapshot", room })),
+    ).toEqual({ ok: false });
   });
 });
