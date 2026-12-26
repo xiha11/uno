@@ -1189,9 +1189,11 @@ describe("摸牌", () => {
     expect(after.players.map((seat) => seat.handCount)).toEqual([7, 7]);
   });
 
-  // 种子 15：p1 先手，弃牌堆顶 red-reverse-1，摸牌堆顶是 wild_draw_four-4。
+  // 种子 11：p1 先手（首张 yellow-reverse-1 反转后对方被跳过），弃牌堆顶
+  // yellow-reverse-1，摸牌堆顶是 wild_draw_four-3。
+  //（旧种子 15 在「两人局反转跳起始玩家」修复后 p1 不再先手，换种子重扫。）
   it("摸到 +4 时也可以放弃：轮到下一位，手牌保留", () => {
-    const match = twoPlayerMatch(15);
+    const match = twoPlayerMatch(11);
     const drawn = submitAction(match, "p1", { type: "draw" });
     if (!drawn.ok) {
       throw new Error(`摸牌被拒：${drawn.reason}`);
@@ -1199,7 +1201,7 @@ describe("摸牌", () => {
     const view = getView(drawn.match, "p1");
     expect(view.phase).toBe("awaiting_play_drawn");
     expect(view.drawnCard).toEqual({
-      id: "wild_draw_four-4",
+      id: "wild_draw_four-3",
       kind: "wild_draw_four",
     });
     const result = submitAction(drawn.match, "p1", { type: "keep_drawn" });
@@ -1466,29 +1468,30 @@ describe("获胜与结算", () => {
 });
 
 describe("最后一张牌", () => {
-  // 种子是一次性扫描出来的（已删）：种子 46 用「能出就出」策略 19 步打完，
-  // 最后落地的是 p2 的 green-draw_two-1。
+  // 种子是一次性扫描出来的（已删）：种子 3 用「能出就出」策略打完，
+  // 最后落地的是 p1 的 green-draw_two-1。
+  //（旧种子 46 的轨迹在开局修复后变了，换种子重扫。）
   it("最后一张是功能牌时只产生出牌和结束事件，不结算效果", () => {
     const { match, events } = driveUntil(
-      46,
+      3,
       2,
       (view) => view.phase === "finished",
     );
     expect(events.at(-2)).toEqual({
       type: "played",
-      playerId: "p2",
+      playerId: "p1",
       card: { id: "green-draw_two-1", kind: "draw_two", color: "green" },
     });
     const finished = events.at(-1);
     if (finished?.type !== "finished") {
       throw new Error("最后一个事件不是对局结束");
     }
-    expect(finished.winnerId).toBe("p2");
-    expect(finished.rankings[0]).toEqual({ playerId: "p2", handCount: 0 });
+    expect(finished.winnerId).toBe("p1");
+    expect(finished.rankings[0]).toEqual({ playerId: "p1", handCount: 0 });
     expect(finished.rankings).toHaveLength(2);
     const view = getView(match, "p1");
     expect(view.phase).toBe("finished");
-    expect(view.players.find((seat) => seat.playerId === "p2")?.handCount).toBe(
+    expect(view.players.find((seat) => seat.playerId === "p1")?.handCount).toBe(
       0,
     );
   });

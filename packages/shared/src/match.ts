@@ -208,7 +208,11 @@ interface PendingWindow {
   card: Card;
   actorIndex: number;
   unoCalled: boolean;
-  /** 这是不是一个 UNO 窗口：打出者打出之后手牌正好 1 张，且不是换牌那次出牌 */
+  /**
+   * 这是不是一个 UNO 窗口：打出者打出之后手牌正好 1 张，且不是换牌那次出牌。
+   * 窗口内抓 UNO 成功后置 false（UNO 已决：不能再抓、打出者不能补报），
+   * 窗口本身按跳牌窗口继续留到到期。
+   */
   unoPending: boolean;
   drawFour: { previousColor: Color; challengeable: boolean } | null;
   stackDrawCount: number;
@@ -292,7 +296,9 @@ function shuffle(
  * 首张是 +4 时放回摸牌堆、重洗、再翻；首张是万能牌时不重洗，对局直接进入
  * 「等待选择」，由起始玩家选颜色（选完仍由起始玩家先出牌，见 chooseColor）。
  * 首张是功能牌时效果立即作用在起始玩家身上（跳过：失去回合；反转：调换方向，
- * 两人局等同跳过；+2：摸两张并失去回合），事件可用 getOpeningEvents 查询。
+ * 三人以上先出的是起始玩家沿新方向的下一位、两人局起始玩家失去回合由对方先出；
+ * +2：起始玩家摸两张并失去回合，回合交给他的下一位），事件可用 getOpeningEvents
+ * 查询。
  * 座位数不在 2 到 8 之间、id 为空或重复时抛错。
  */
 export function createMatch(options: {
@@ -342,7 +348,8 @@ export function createMatch(options: {
     directionDraw.value === 0 ? "forward" : "backward";
 
   // 翻首张：+4 放回摸牌堆重洗再翻；万能牌不重洗，等起始玩家选颜色（见下）
-  const discardPile: Card[] = [];
+  // 首张 +2 让起始玩家摸牌时可能重洗弃牌堆，所以这里用 let
+  let discardPile: Card[] = [];
   let currentColor: Color | null;
   let openingCard: Card;
   let openingChoice: PendingChoiceState | null = null;
@@ -392,11 +399,23 @@ export function createMatch(options: {
       type: "skipped",
       playerId: players[startDraw.value]?.playerId ?? "",
     });
-  } else if (
-    openingCard.kind === "reverse" ||
-    openingCard.kind === "draw_two"
-  ) {
-    // 首张是反转或 +2：效果立即作用在起始玩家身上（两人局的反转等同跳过）
+  } else if (openingCard.kind === "reverse" && players.length === 2) {
+    // 首张是反转（两人局）：反转等同跳过且效果作用于起始玩家——起始玩家
+    // 失去回合，对方先出，方向反过来
+    const reversed: PlayDirection =
+      direction === "forward" ? "backward" : "forward";
+    currentPlayerIndex = stepFrom(reversed, players.length, startDraw.value);
+    playDirection = reversed;
+    openingEvents.push(
+      { type: "direction_reversed", direction: reversed },
+      {
+        type: "skipped",
+        playerId: players[startDraw.value]?.playerId ?? "",
+      },
+    );
+  } else if (openingCard.kind === "reverse") {
+    // 首张是反转（三人以上）：调换出牌方向，没有人失去回合，先出的是起始玩家
+    // 沿新方向的下一位（官方规则：起始玩家充当发牌者）
     const resolved = resolveActionCard(
       openingCard,
       players,
@@ -412,6 +431,33 @@ export function createMatch(options: {
     currentPlayerIndex = resolved.currentPlayerIndex;
     playDirection = resolved.direction;
     openingEvents.push(...resolved.events);
+  } else if (openingCard.kind === "draw_two") {
+    // 首张是 +2：作用于起始玩家（规格：首张效果作用于起始玩家）——起始玩家
+    // 摸两张并失去回合，回合沿出牌方向交给他的下一位
+    const outcome = drawCards(
+      2,
+      hands,
+      startDraw.value,
+      drawPile,
+      discardPile,
+      rng,
+    );
+    rng = outcome.rng;
+    drawPile = outcome.drawPile;
+    discardPile = outcome.discardPile;
+    currentPlayerIndex = stepFrom(direction, players.length, startDraw.value);
+    openingEvents.push(
+      outcome.drawn > 0
+        ? {
+            type: "drew",
+            playerId: players[startDraw.value]?.playerId ?? "",
+            count: outcome.drawn,
+          }
+        : {
+            type: "no_draw",
+            playerId: players[startDraw.value]?.playerId ?? "",
+          },
+    );
   }
 
   const state: MatchState = {
@@ -1477,9 +1523,10 @@ export function expireResponseWindow(match: Match): MatchResult {
 
 /**
  * 报 UNO（响应窗口阶段）：只有打出者本人可以，而且只能报一次；其它情况一律
- * wrong_phase（不在窗口、不是打出者、已经报过）。报了就安全：产生 uno_called；
- * 跳牌房规开启时窗口保持打开（窗口内还有跳牌和抓 UNO），关闭时没有别的
- * 窗口内动作可做了，窗口立即关闭并结算这张牌。
+ * wrong_phase（不在窗口、不是打出者、已经报过）。报了就安全：产生 uno_called。
+ * 窗口在到期前关闭的唯一条件是「窗口里不再有任何人的合法动作」：跳牌房规
+ * 开启且顶牌可跳时报完还有别人的跳牌动作（窗口保持打开，抓 UNO 自此必失败）；
+ * 否则没有别的窗口内动作可做了，窗口立即关闭并结算这张牌。
  */
 function callUno(state: MatchState, index: number): MatchResult {
   const window = state.responseWindow;
@@ -1497,7 +1544,7 @@ function callUno(state: MatchState, index: number): MatchResult {
     playerId: state.players[window.actorIndex]?.playerId ?? "",
   };
   const called = { ...state, responseWindow: { ...window, unoCalled: true } };
-  if (state.houseRules.jumpIn) {
+  if (state.houseRules.jumpIn && isNumberOrActionCard(window.card)) {
     return {
       ok: true,
       match: { [stateKey]: called },
@@ -1621,9 +1668,12 @@ function settleWindowEffect(
 /**
  * 抓 UNO（响应窗口阶段）：只有打出者以外的玩家可以，targetPlayerId 必须是
  * 这次窗口的打出者；其它情况一律 wrong_phase（不在窗口、打出者抓自己、
- * targetPlayerId 不对）。打出者还没报 UNO 时抓成功：打出者罚摸 2 张
- * （重洗规则与摸牌一致），窗口立即关闭并结算这张牌；已经报过了抓失败：
- * 没有任何惩罚，窗口保持打开。
+ * targetPlayerId 不对）。打出者还没报 UNO 时抓成功：打出者罚摸 2 张（重洗
+ * 规则与摸牌一致）；已经报过了抓失败：没有任何惩罚，窗口保持打开。
+ * 窗口在到期前关闭的唯一条件是「窗口里不再有任何人的合法动作」：抓成功后
+ * UNO 已决（unoPending 置 false，不能再抓、打出者不能补报），跳牌房规开启
+ * 且顶牌可跳时窗口里还有别人的跳牌动作——窗口保持打开，效果等窗口到期才
+ * 结算；否则窗口立即关闭并结算这张牌。
  */
 function catchUno(
   state: MatchState,
@@ -1665,16 +1715,30 @@ function catchUno(
     outcome.drawn > 0
       ? { type: "drew", playerId: actorId, count: outcome.drawn }
       : { type: "no_draw", playerId: actorId };
-  return settleWindowEffect(
-    {
-      ...state,
-      hands: outcome.hands,
-      drawPile: outcome.drawPile,
-      discardPile: outcome.discardPile,
-      rng: outcome.rng,
-    },
-    [{ type: "uno_caught", playerId: actorId, byPlayerId }, drawEvent],
-  );
+  const caughtEvents: MatchEvent[] = [
+    { type: "uno_caught", playerId: actorId, byPlayerId },
+    drawEvent,
+  ];
+  const punished: MatchState = {
+    ...state,
+    hands: outcome.hands,
+    drawPile: outcome.drawPile,
+    discardPile: outcome.discardPile,
+    rng: outcome.rng,
+  };
+  if (state.houseRules.jumpIn && isNumberOrActionCard(window.card)) {
+    return {
+      ok: true,
+      match: {
+        [stateKey]: {
+          ...punished,
+          responseWindow: { ...window, unoPending: false },
+        },
+      },
+      events: caughtEvents,
+    };
+  }
+  return settleWindowEffect(punished, caughtEvents);
 }
 
 /**
