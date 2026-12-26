@@ -122,6 +122,8 @@ export interface ResponseWindow {
   unoCalled: boolean;
   /** 这个窗口能不能用来跳牌（跳牌房规开启，且窗口对应的牌是数字牌或功能牌） */
   jumpIn: boolean;
+  /** 这是不是一个 UNO 窗口：打出者打出的是倒数第二张（且不是换牌那次出牌），能报能抓 */
+  unoPending: boolean;
 }
 
 /** 等待选择的信息：处于「等待选择」阶段时存在，所有玩家都能看到轮到谁（currentPlayerId）和他在选什么 */
@@ -206,6 +208,8 @@ interface PendingWindow {
   card: Card;
   actorIndex: number;
   unoCalled: boolean;
+  /** 这是不是一个 UNO 窗口：打出者打出之后手牌正好 1 张，且不是换牌那次出牌 */
+  unoPending: boolean;
   drawFour: { previousColor: Color; challengeable: boolean } | null;
   stackDrawCount: number;
   suppressUno: boolean;
@@ -490,13 +494,14 @@ export function getView(match: Match, playerId: string): MatchView {
     };
   }
   if (state.phase === "response_window" && state.responseWindow !== null) {
-    // 所有玩家都能看到打出者、报 UNO 与否和能不能跳牌；不含任何牌的内容
+    // 所有玩家都能看到打出者、报 UNO 与否、能不能跳牌和是不是 UNO 窗口；不含任何牌的内容
     view.responseWindow = {
       playerId: state.players[state.responseWindow.actorIndex]?.playerId ?? "",
       unoCalled: state.responseWindow.unoCalled,
       jumpIn:
         state.houseRules.jumpIn &&
         isNumberOrActionCard(state.responseWindow.card),
+      unoPending: state.responseWindow.unoPending,
     };
   }
   if (state.phase === "awaiting_choice" && state.pendingChoice !== null) {
@@ -660,8 +665,8 @@ export function getLegalActions(match: Match, playerId: string): MatchAction[] {
       throw new Error("对局状态不完整");
     }
     if (index === window.actorIndex) {
-      // 换牌那次出牌的窗口没有 UNO 可报（suppressUno），打出者没有动作
-      return window.suppressUno || window.unoCalled
+      // 不是 UNO 窗口（跳牌窗口、换牌那次出牌）或已报过：打出者没有动作
+      return !window.unoPending || window.unoCalled
         ? []
         : [{ type: "call_uno" }];
     }
@@ -674,8 +679,8 @@ export function getLegalActions(match: Match, playerId: string): MatchAction[] {
         }
       }
     }
-    // 换牌那次出牌不能被抓 UNO（打出者既不需要报也不会被抓）
-    if (!window.suppressUno) {
+    // 不是 UNO 窗口时抓不了 UNO（打出者既不需要报也不会被抓）
+    if (window.unoPending) {
       const actorId = state.players[window.actorIndex]?.playerId ?? "";
       actions.push({ type: "catch_uno", targetPlayerId: actorId });
     }
@@ -928,11 +933,14 @@ function openResponseWindow(
   hands: Card[][],
   discardPile: Card[],
   events: MatchEvent[],
-  window: PendingWindow,
+  window: Omit<PendingWindow, "unoPending">,
 ): MatchResult {
   // 走到这里的是数字牌和功能牌（万能牌/+4 的窗口在 chooseColor 里打开），
   // 都带颜色；无色牌不会出现在这个分支
   const nextColor = "color" in card ? card.color : state.currentColor;
+  // UNO 窗口的条件：这次出牌打出之后手牌正好剩 1 张，且不是换牌那次出牌
+  const unoPending =
+    (hands[window.actorIndex] ?? []).length === 1 && !window.suppressUno;
   return {
     ok: true,
     match: nextState(state, {
@@ -943,7 +951,7 @@ function openResponseWindow(
       // 窗口的出牌者仍轮到（下一位不能行动）；跳牌时轮次转到跳入者
       currentPlayerIndex: window.actorIndex,
       currentColor: nextColor,
-      responseWindow: window,
+      responseWindow: { ...window, unoPending },
     }),
     events,
   };
@@ -1435,8 +1443,8 @@ function callUno(state: MatchState, index: number): MatchResult {
     window === null ||
     index !== window.actorIndex ||
     window.unoCalled ||
-    // 换牌那次出牌的窗口没有 UNO 要报（打出者不需要报）
-    window.suppressUno
+    // 不是 UNO 窗口（跳牌窗口、换牌那次出牌）没有 UNO 要报
+    !window.unoPending
   ) {
     return { ok: false, reason: "wrong_phase" };
   }
@@ -1582,8 +1590,8 @@ function catchUno(
   if (
     window === null ||
     index === window.actorIndex ||
-    // 换牌那次出牌的窗口里抓不了 UNO（打出者不会被抓）
-    window.suppressUno
+    // 不是 UNO 窗口（跳牌窗口、换牌那次出牌）抓不了 UNO
+    !window.unoPending
   ) {
     return { ok: false, reason: "wrong_phase" };
   }
@@ -1746,6 +1754,8 @@ function chooseColor(state: MatchState, color: Color): MatchResult {
           card: { ...pending.card },
           actorIndex: pending.actorIndex,
           unoCalled: false,
+          // 这里的窗口只为 UNO 打开（打出的是倒数第二张，见上面的分支条件）
+          unoPending: true,
           drawFour:
             pending.card.kind === "wild_draw_four" &&
             pending.previousColor !== null

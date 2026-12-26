@@ -114,6 +114,7 @@ describe("响应窗口的打开", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: false,
+      unoPending: true,
     });
     // 合法动作：打出者报 UNO，其他人抓打出者
     expect(getLegalActions(result.match, "p1")).toEqual([{ type: "call_uno" }]);
@@ -154,6 +155,7 @@ describe("响应窗口的打开", () => {
       "jumpIn",
       "playerId",
       "unoCalled",
+      "unoPending",
     ]);
   });
 
@@ -374,6 +376,7 @@ describe("报 UNO", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: false,
+      unoPending: true,
     });
     const result = submitAction(chosen.match, "p1", { type: "call_uno" });
     if (!result.ok) {
@@ -407,6 +410,7 @@ describe("报 UNO", () => {
       playerId: "p1",
       unoCalled: true,
       jumpIn: true,
+      unoPending: true,
     });
     expect(getLegalActions(first.match, "p1")).toEqual([]);
     expect(getLegalActions(first.match, "p2")).toEqual([
@@ -487,6 +491,7 @@ describe("抓 UNO", () => {
       playerId: "p1",
       unoCalled: true,
       jumpIn: true,
+      unoPending: true,
     });
     expect(view.players).toEqual(before.players);
     expect(view.drawPileCount).toBe(before.drawPileCount);
@@ -687,6 +692,72 @@ describe("响应窗口到期", () => {
   });
 });
 
+describe("UNO 窗口的条件", () => {
+  // 种子 226（跳牌开启）：p1 先手、手牌 7 张，green-8-2 与顶牌 blue-8-1 同数字可出
+  // ——打出的不是倒数第二张，只开跳牌窗口，没有 UNO 要报。
+  it("不是 UNO 窗口（跳牌窗口）：打出者没有动作，别人只能跳牌，报/抓 UNO 都被拒", () => {
+    const opened = submitAction(
+      twoPlayerMatch(226, JUMP_IN_ON),
+      "p1",
+      { type: "play", cardId: "green-8-2" },
+    );
+    if (!opened.ok) {
+      throw new Error(`合法动作被拒：${opened.reason}`);
+    }
+    const view = getView(opened.match, "p1");
+    expect(view.phase).toBe("response_window");
+    // 窗口不是 UNO 窗口：打出者手里还有 6 张
+    expect(view.responseWindow).toEqual({
+      playerId: "p1",
+      unoCalled: false,
+      jumpIn: true,
+      unoPending: false,
+    });
+    expect(view.players.find((seat) => seat.playerId === "p1")?.handCount).toBe(
+      6,
+    );
+    // 打出者没有动作（没有 UNO 可报），其他人没有报/抓 UNO 的动作（只剩能跳的 play）
+    expect(getLegalActions(opened.match, "p1")).toEqual([]);
+    expect(
+      getLegalActions(opened.match, "p2").some(
+        (action) => action.type === "catch_uno" || action.type === "call_uno",
+      ),
+    ).toBe(false);
+    // 报 UNO、抓 UNO 都被拒绝，状态不变（打出者不被罚摸）
+    const before = getView(opened.match, "p1");
+    expect(submitAction(opened.match, "p1", { type: "call_uno" })).toEqual({
+      ok: false,
+      reason: "wrong_phase",
+    });
+    expect(
+      submitAction(opened.match, "p2", {
+        type: "catch_uno",
+        targetPlayerId: "p1",
+      }),
+    ).toEqual({ ok: false, reason: "wrong_phase" });
+    expect(getView(opened.match, "p1")).toEqual(before);
+  });
+
+  it("是 UNO 窗口（打出倒数第二张）时行为不变：打出者可报、别人可抓，unoPending 是 true", () => {
+    const { match, cardId } = driveToPenultimatePlay(7, "number", JUMP_IN_ON);
+    const played = submitAction(match, "p1", { type: "play", cardId });
+    if (!played.ok) {
+      throw new Error(`合法动作被拒：${played.reason}`);
+    }
+    const view = getView(played.match, "p1");
+    expect(view.responseWindow).toEqual({
+      playerId: "p1",
+      unoCalled: false,
+      jumpIn: true,
+      unoPending: true,
+    });
+    expect(getLegalActions(played.match, "p1")).toEqual([{ type: "call_uno" }]);
+    expect(getLegalActions(played.match, "p2")).toEqual([
+      { type: "catch_uno", targetPlayerId: "p1" },
+    ]);
+  });
+});
+
 describe("整局回归：响应窗口", () => {
   /**
    * 打完整局并记录每步各座位视图和累计事件；maxSteps 内没打完返回 null。
@@ -818,6 +889,7 @@ describe("整局回归：响应窗口", () => {
                 "jumpIn",
                 "playerId",
                 "unoCalled",
+                "unoPending",
               ]);
             }
           }

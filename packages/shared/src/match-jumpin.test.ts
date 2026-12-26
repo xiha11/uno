@@ -233,6 +233,8 @@ describe("跳牌窗口的打开", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
+      // 不是 UNO 窗口：打出者手里还有 6 张
+      unoPending: false,
     });
     // 下一位在窗口期间不能行动
     expect(submitAction(opened.match, "p2", { type: "draw" })).toEqual({
@@ -269,6 +271,8 @@ describe("跳牌窗口的打开", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
+      // 不是 UNO 窗口：打出的不是倒数第二张
+      unoPending: false,
     });
     // 窗口关闭前跳过的效果不结算：下一位不能行动
     expect(submitAction(opened.match, "p2", { type: "draw" })).toEqual({
@@ -346,6 +350,7 @@ describe("跳牌窗口的打开", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
+      unoPending: true,
     });
 
     // 种子 13：p1 打出倒数第二张的是万能牌——选色后开窗，但万能牌不能跳
@@ -397,6 +402,7 @@ describe("跳牌窗口的打开", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: false,
+      unoPending: true,
     });
   });
 });
@@ -437,6 +443,8 @@ describe("跳牌的合法性", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
+      // 不是 UNO 窗口：p1 跳入后还有 4 张
+      unoPending: false,
     });
     expect(view.players.find((seat) => seat.playerId === "p1")?.handCount).toBe(
       before.hand.length - 1,
@@ -465,10 +473,14 @@ describe("跳牌的合法性", () => {
     const view = getView(result.match, "p1");
     expect(view.phase).toBe("response_window");
     expect(view.currentPlayerId).toBe("p1");
+    const p1Count =
+      view.players.find((seat) => seat.playerId === "p1")?.handCount ?? 0;
     expect(view.responseWindow).toEqual({
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
+      // 是不是 UNO 窗口取决于跳入者跳入后剩几张（种子事实，从视图读）
+      unoPending: p1Count === 1,
     });
   });
 
@@ -552,6 +564,7 @@ describe("跳牌的合法性", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: false,
+      unoPending: true,
     });
     expect(getLegalActions(window, "p1")).toEqual([{ type: "call_uno" }]);
     expect(getLegalActions(window, "p2")).toEqual([
@@ -623,6 +636,8 @@ describe("跳牌之后", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
+      // 跳入者跳入后只剩 1 张：新窗口就是 UNO 窗口
+      unoPending: true,
     });
     // 跳入者可以报 UNO，别人可以抓他（新顶 green-8-1 的另一张 green-8-2 已在弃牌堆，没人能跳）
     expect(getLegalActions(played.match, "p1")).toEqual([{ type: "call_uno" }]);
@@ -640,6 +655,7 @@ describe("跳牌之后", () => {
       playerId: "p1",
       unoCalled: true,
       jumpIn: true,
+      unoPending: true,
     });
   });
 
@@ -707,6 +723,49 @@ describe("跳牌之后", () => {
     );
   });
 
+  it("跳牌打断了 UNO 窗口：原来没报 UNO 的打出者既不能补报，也不会被抓（钉住现状）", () => {
+    // 种子 24（kw0）：窗口顶 green-7-2 是 p2 打出的倒数第二张（UNO 窗口，还没报），
+    // p1 手里有 green-7-1 能跳入——跳入后窗口被新窗口顶掉。
+    // 主会话决定保持现状：跳牌打断了窗口，原来打出者的报 UNO 义务随之解除
+    //（既不能补报，也不会被抓）；新窗口是跳入者 p1 的窗口。
+    const { match, cardId } = driveToJumpableWindow(24);
+    // 跳入前的窗口确实是 p2 的 UNO 窗口
+    const before = getView(match, "p1");
+    expect(before.responseWindow).toEqual({
+      playerId: "p2",
+      unoCalled: false,
+      jumpIn: true,
+      unoPending: true,
+    });
+    expect(getLegalActions(match, "p2")).toEqual([{ type: "call_uno" }]);
+    const played = submitAction(match, "p1", { type: "play", cardId });
+    if (!played.ok) {
+      throw new Error(`合法动作被拒：${played.reason}`);
+    }
+    // 新窗口是跳入者 p1 的（顶牌换成 green-7-1）
+    const view = getView(played.match, "p1");
+    expect(view.phase).toBe("response_window");
+    expect(view.currentPlayerId).toBe("p1");
+    expect(view.discardTop).toEqual({
+      id: "green-7-1",
+      kind: "number",
+      color: "green",
+      value: 7,
+    });
+    // p2 补报 UNO 被拒；抓 p2 的 UNO 也被拒；状态都不变
+    expect(submitAction(played.match, "p2", { type: "call_uno" })).toEqual({
+      ok: false,
+      reason: "wrong_phase",
+    });
+    expect(
+      submitAction(played.match, "p1", {
+        type: "catch_uno",
+        targetPlayerId: "p2",
+      }),
+    ).toEqual({ ok: false, reason: "wrong_phase" });
+    expect(getView(played.match, "p1")).toEqual(view);
+  });
+
   it("跳入的是自己的最后一张：直接获胜，不开窗口", () => {
     // 种子 132（kw1）：窗口顶 blue-9-2（p2 打出，backward），p1 手里只有 blue-9-1
     const { match, jumperId, cardId } = driveToJumpableWindow(132, true);
@@ -746,6 +805,8 @@ describe("连续跳牌与两人同时跳", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
+      // 不是 UNO 窗口：p1 跳入后还有 4 张
+      unoPending: false,
     });
     const beforeLate = getView(jumped.match, "p2");
     const late = submitAction(jumped.match, "p2", {
@@ -788,10 +849,15 @@ describe("连续跳牌与两人同时跳", () => {
       // 每次跳牌都为跳入者重开窗口
       expect(view2.phase).toBe("response_window");
       expect(view2.currentPlayerId).toBe(jumper.playerId);
+      const jumperCount =
+        view2.players.find((seat) => seat.playerId === jumper.playerId)
+          ?.handCount ?? 0;
       expect(view2.responseWindow).toEqual({
         playerId: jumper.playerId,
         unoCalled: false,
         jumpIn: true,
+        // 是不是 UNO 窗口取决于跳入者跳入后剩几张（从视图读）
+        unoPending: jumperCount === 1,
       });
       current = jumped.match;
     }
@@ -895,16 +961,17 @@ describe("整局回归：跳牌开启", () => {
   }
 
   it("「永远挑第一个」和「随机挑」策略下各取连续种子都能在 3000 次动作内结束", () => {
-    // 种子 5-9 是一次性扫描出来的连续段：两种策略、两人和四人局全部在
-    // 3000 次动作内结束（随机策略最慢 2953；个别种子随机策略打不完是慢局
-    // 不是死局，与叠加段整局回归的说明一致，见 match-actions.test.ts）。
+    // 种子 13-17 是一次性扫描出来的连续段：两种策略、两人和四人局全部在
+    // 3000 次动作内结束（修复「跳牌窗口里混进报 UNO」后随机策略的轨迹变了，
+    // 在新规则下重扫；个别种子随机策略打不完是慢局不是死局，
+    // 与叠加段整局回归的说明一致，见 match-actions.test.ts）。
     for (const strategy of ["jump", "random"] as const) {
       for (const [seed, count] of [
-        [5, 2],
-        [6, 2],
-        [7, 2],
-        [8, 4],
-        [9, 4],
+        [13, 2],
+        [14, 2],
+        [15, 2],
+        [16, 4],
+        [17, 4],
       ] as const) {
         expect(playToFinish(seed, count, strategy, 3000)).not.toBeNull();
       }
@@ -1064,6 +1131,7 @@ describe("整局回归：跳牌开启", () => {
             "jumpIn",
             "playerId",
             "unoCalled",
+            "unoPending",
           ]);
           // 窗口里打出者的合法动作是报 UNO（或空），别人的是跳牌和抓 UNO：
           // 每个视图的 legalActions 只属于自己的身份
