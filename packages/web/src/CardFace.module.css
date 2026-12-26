@@ -1,0 +1,170 @@
+/* 卡面样式（issue #18）。颜色与三档尺寸的变量在 App.module.css 的 :root；
+   牌内尺寸一律用 em（基准 font-size 随牌宽缩放），文字随尺寸自然缩放。 */
+
+.card {
+  --uno-card-width: var(--uno-card-width-hand);
+  --uno-card-face: var(--uno-card-red);
+  --uno-card-ring: 0 0 0 0 transparent;
+  --uno-card-ring-color: var(--uno-color-text);
+
+  position: relative;
+  box-sizing: border-box;
+  width: var(--uno-card-width);
+  aspect-ratio: 2 / 3;
+  font-size: calc(var(--uno-card-width) * 0.18);
+  color: #fff;
+  background-color: var(--uno-card-face);
+  border: 0.12em solid rgb(255 255 255 / 40%);
+  border-radius: 0.7em;
+  box-shadow:
+    var(--uno-card-ring),
+    0 0.3em 0.6em rgb(0 0 0 / 45%);
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease,
+    filter 0.15s ease;
+}
+
+/* 三档尺寸 */
+.hand {
+  --uno-card-width: var(--uno-card-width-hand);
+}
+
+.discard {
+  --uno-card-width: var(--uno-card-width-discard);
+}
+
+.mini {
+  --uno-card-width: var(--uno-card-width-mini);
+}
+
+/* 牌底颜色 */
+.red {
+  --uno-card-face: var(--uno-card-red);
+}
+
+.yellow {
+  --uno-card-face: var(--uno-card-yellow);
+}
+
+.green {
+  --uno-card-face: var(--uno-card-green);
+}
+
+.blue {
+  --uno-card-face: var(--uno-card-blue);
+}
+
+.wild {
+  --uno-card-face: var(--uno-card-wild-bg);
+}
+
+/* 可出：抬起并加亮色光圈；变暗：压低亮度但牌面仍可辨 */
+.playable {
+  --uno-card-ring: 0 0 0 0.22em var(--uno-card-ring-color);
+  transform: translateY(-0.4em);
+}
+
+.dimmed {
+  filter: brightness(0.45);
+}
+
+/* 万能牌/+4 带当前颜色时的外圈描边颜色 */
+.chosenRed {
+  --uno-card-ring-color: var(--uno-card-red);
+}
+
+.chosenYellow {
+  --uno-card-ring-color: var(--uno-card-yellow);
+}
+
+.chosenGreen {
+  --uno-card-ring-color: var(--uno-card-green);
+}
+
+.chosenBlue {
+  --uno-card-ring-color: var(--uno-card-blue);
+}
+
+.face {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 1.7em 0.4em 0.5em;
+}
+
+.cornerShape {
+  position: absolute;
+  top: 0.35em;
+  left: 0.35em;
+  width: 1.1em;
+  height: 1.1em;
+  color: rgb(255 255 255 / 85%);
+}
+
+.center {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25em;
+}
+
+.bigText {
+  font-size: 2.2em;
+  font-weight: 700;
+  line-height: 1;
+  text-shadow: 0 0.05em 0.12em rgb(0 0 0 / 30%);
+}
+
+.glyph {
+  width: 2.4em;
+  height: 2.4em;
+}
+
+.actionText {
+  font-size: 0.7em;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+
+.wildMark {
+  width: 2.4em;
+  height: 2.4em;
+}
+
+.wildText {
+  font-size: 1.6em;
+  font-weight: 700;
+  line-height: 1;
+  text-shadow: 0 0.05em 0.12em rgb(0 0 0 / 30%);
+}
+
+.chosenMark {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.2em;
+  margin-top: 0.2em;
+  font-size: 0.6em;
+  font-weight: 600;
+}
+
+.chosenBadge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2em;
+  height: 2em;
+  color: var(--uno-card-ring-color);
+  background-color: rgb(255 255 255 / 92%);
+  border-radius: 50%;
+}
+
+.chosenShape {
+  width: 1.2em;
+  height: 1.2em;
+}
