@@ -14,6 +14,7 @@ import {
   type MatchEvent,
   type MatchView,
 } from "./match.js";
+import { nextRandomInt } from "./random.js";
 
 const HOUSE_RULES = { stacking: false, sevenZero: false, jumpIn: false };
 
@@ -1702,6 +1703,69 @@ describe("确定性与一致性", () => {
           "playerId",
           "type",
         ]);
+      }
+    }
+  });
+});
+
+describe("整局扫描", () => {
+  // 固定种子的「随机挑合法动作」策略：随机源种子就是对局种子（mulberry32 序列），
+  // 随机性完全注入，同种子同序列。
+  function randomStrategy(seed: number): Strategy {
+    let rng = seed >>> 0;
+    return (actions) => {
+      const drawn = nextRandomInt(rng, actions.length);
+      rng = drawn.state;
+      return actions[drawn.value]!;
+    };
+  }
+
+  /**
+   * 用给定策略打完整局，返回用掉的动作数；cap 步内没打完返回 null。
+   * 任何一步没有合法动作或动作被拒都会让测试失败（引擎卡住）。
+   */
+  function playToFinish(
+    seed: number,
+    playerCount: number,
+    strategy: Strategy,
+    cap: number,
+  ): number {
+    let match = createMatch({
+      seed,
+      houseRules: HOUSE_RULES,
+      players: Array.from({ length: playerCount }, (_, index) => ({
+        playerId: `p${index + 1}`,
+        isAi: false,
+      })),
+    });
+    for (let step = 0; step < cap; step += 1) {
+      const view = getView(match, "p1");
+      if (view.phase === "finished") {
+        return step;
+      }
+      const playerId = view.currentPlayerId;
+      const legal = getLegalActions(match, playerId);
+      expect(legal).not.toEqual([]);
+      const result = submitAction(match, playerId, strategy(legal));
+      if (!result.ok) {
+        throw new Error(`策略提交了非法动作 ${playerId}: ${result.reason}`);
+      }
+      match = result.match;
+    }
+    return -1;
+  }
+
+  // 种子是一次性扫描出来的（已删）：种子 0-9 在两种策略、两人和四人局下
+  // 全部在 3000 次动作内打完（最慢的是两人局随机策略种子 7，2807 次）。
+  it("10 个连续种子 × 「永远挑第一个」和「随机挑合法动作」× 两人/四人局都在 3000 次动作内结束", () => {
+    for (const playerCount of [2, 4]) {
+      for (let seed = 0; seed < 10; seed += 1) {
+        expect(
+          playToFinish(seed, playerCount, firstAction, 3000),
+        ).toBeGreaterThanOrEqual(0);
+        expect(
+          playToFinish(seed, playerCount, randomStrategy(seed), 3000),
+        ).toBeGreaterThanOrEqual(0);
       }
     }
   });
