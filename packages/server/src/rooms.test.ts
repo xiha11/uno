@@ -1374,6 +1374,214 @@ describe("对局动作", () => {
   });
 });
 
+interface HumanMatchRoom {
+  server: TestServer;
+  clock: FakeClock;
+  host: FakeClient;
+  guest: FakeClient;
+  roomCode: string;
+  hostPlayerId: string;
+  guestPlayerId: string;
+  hostView: MatchView;
+  guestView: MatchView;
+}
+
+/** 建一个「房主 + 小明」的两真人房间并开始对局（没有 AI），返回开局后的对局视图 */
+function createHumanMatchRoom(seed: number): HumanMatchRoom {
+  const clock = createFakeClock();
+  const server = createTestServer({
+    clock,
+    random: createFakeRandomSource(seed),
+  });
+  const host = server.connect();
+  host.send({ type: "create_room", nickname: "房主" });
+  const roomCode = snapshotOf(host.receive()).roomCode;
+  const guest = server.connect();
+  guest.send({ type: "join_room", roomCode, nickname: "小明" });
+  guest.receive();
+  host.receive();
+  host.send({ type: "start_match" });
+  const hostRoom = snapshotOf(host.receive());
+  const guestRoom = snapshotOf(guest.receive());
+  const hostView = hostRoom.match;
+  const guestView = guestRoom.match;
+  if (hostView === undefined || guestView === undefined) {
+    throw new Error("开局后没有对局视图");
+  }
+  return {
+    server,
+    clock,
+    host,
+    guest,
+    roomCode,
+    hostPlayerId: hostRoom.you.playerId,
+    guestPlayerId: guestRoom.you.playerId,
+    hostView,
+    guestView,
+  };
+}
+
+describe("等待选择与等待摸牌回应", () => {
+  /** 种子 86：开局首张是万能牌 wild-4，起始玩家是房主（两名真人） */
+  const OPENING_WILD_SEED = 86;
+  /** 种子 102：房主先手，第一个合法动作是出 +4（两名真人） */
+  const HOST_PLUS4_SEED = 102;
+
+  it("真人出万能牌后选颜色：颜色落地，双方收到 color_chosen，等待选择解除", () => {
+    const { server, host, guest, hostPlayerId, hostView, guestView } =
+      createHumanMatchRoom(OPENING_WILD_SEED);
+    // 种子前提：开局翻出万能牌，轮到房主选颜色
+    expect(hostView.phase).toBe("awaiting_choice");
+    expect(hostView.currentPlayerId).toBe(hostPlayerId);
+    expect(hostView.currentColor).toBe(null);
+    expect(guestView.currentColor).toBe(null);
+    const choice = hostView.legalActions[0];
+    expect(choice).toEqual({
+      type: "choose_color",
+      color: "red",
+    });
+
+    host.send({ type: "choose_color", color: "green" });
+    const hostMessages = host.receive();
+    const hostRoom = snapshotOf(hostMessages);
+    // 选完颜色仍由起始玩家先出牌（首张万能牌不轮转）
+    expect(hostRoom.match?.phase).toBe("awaiting_play");
+    expect(hostRoom.match?.currentPlayerId).toBe(hostPlayerId);
+    expect(hostRoom.match?.currentColor).toBe("green");
+    expect(eventsOf(hostMessages)).toEqual([
+      { type: "color_chosen", playerId: hostPlayerId, color: "green" },
+    ]);
+
+    const guestMessages = guest.receive();
+    const guestRoom = snapshotOf(guestMessages);
+    expect(guestRoom.match?.phase).toBe("awaiting_play");
+    expect(guestRoom.match?.currentColor).toBe("green");
+    expect(eventsOf(guestMessages)).toEqual([
+      { type: "color_chosen", playerId: hostPlayerId, color: "green" },
+    ]);
+    server.close();
+  });
+
+  it("真人被 +4 指到后接受摸牌：摸 4 张、失去回合，轮回出牌者", () => {
+    const room = createHumanMatchRoom(HOST_PLUS4_SEED);
+    const { server, host, guest, hostPlayerId, guestPlayerId, hostView } = room;
+    // 种子前提：房主先手，第一个合法动作是出 +4
+    const play = hostView.legalActions[0];
+    if (play?.type !== "play") {
+      throw new Error("种子前提不成立：房主的第一个合法动作不是出牌");
+    }
+    const plusFour = hostView.hand.find((card) => card.id === play.cardId);
+    if (plusFour?.kind !== "wild_draw_four") {
+      throw new Error("种子前提不成立：打出的不是 +4");
+    }
+
+    host.send({ type: "play", cardId: play.cardId });
+    const chosenRoom = snapshotOf(host.receive());
+    expect(chosenRoom.match?.phase).toBe("awaiting_choice");
+    host.send({ type: "choose_color", color: "blue" });
+    const afterChoice = snapshotOf(host.receive());
+    // +4 选完颜色后轮到小明，他进入等待摸牌回应
+    expect(afterChoice.match?.phase).toBe("awaiting_draw_response");
+    expect(afterChoice.match?.currentPlayerId).toBe(guestPlayerId);
+    expect(afterChoice.match?.currentColor).toBe("blue");
+    expect(afterChoice.match?.pendingDraw).toEqual({ count: 4 });
+    guest.receive();
+
+    guest.send({ type: "accept_draw" });
+    const guestMessages = guest.receive();
+    const guestRoom = snapshotOf(guestMessages);
+    // 摸了 4 张并失去回合：轮到房主等待出牌
+    expect(guestRoom.match?.phase).toBe("awaiting_play");
+    expect(guestRoom.match?.currentPlayerId).toBe(hostPlayerId);
+    expect(guestRoom.match?.pendingDraw).toBeUndefined();
+    expect(eventsOf(guestMessages)).toEqual([
+      { type: "drew", playerId: guestPlayerId, count: 4 },
+    ]);
+    const guestSeat = guestRoom.match?.players.find(
+      (seat) => seat.playerId === guestPlayerId,
+    );
+    const guestCountBefore = hostView.players.find(
+      (seat) => seat.playerId === guestPlayerId,
+    )?.handCount;
+    expect(guestSeat?.handCount).toBe((guestCountBefore ?? 0) + 4);
+
+    const hostMessages = host.receive();
+    expect(eventsOf(hostMessages)).toEqual([
+      { type: "drew", playerId: guestPlayerId, count: 4 },
+    ]);
+    expect(snapshotOf(hostMessages).match?.currentPlayerId).toBe(hostPlayerId);
+    server.close();
+  });
+
+  it("choose_color 的颜色不是四种颜色之一：收到 invalid_message，选色没有落地", () => {
+    const { server, host, guest, hostPlayerId } =
+      createHumanMatchRoom(OPENING_WILD_SEED);
+    host.sendRaw('{"type":"choose_color","color":"purple"}');
+    expect(host.receive()).toEqual([
+      { type: "error", code: "invalid_message", message: expect.any(String) },
+    ]);
+    // 没有广播：对方没有收到新快照
+    expect(guest.receive()).toEqual([]);
+    // 随后的合法选色证明状态停在等待选择：只有一次 color_chosen，颜色就是这一次选的
+    host.send({ type: "choose_color", color: "green" });
+    const hostMessages = host.receive();
+    expect(eventsOf(hostMessages)).toEqual([
+      { type: "color_chosen", playerId: hostPlayerId, color: "green" },
+    ]);
+    server.close();
+  });
+
+  it("不在等待选择/等待摸牌回应阶段发这两个动作：收到 illegal_action，状态不变", () => {
+    const { server, host, guest, hostPlayerId, guestPlayerId, hostView } =
+      createHumanMatchRoom(OPENING_WILD_SEED);
+    // 种子前提：开局翻出万能牌，轮到房主选颜色
+    expect(hostView.phase).toBe("awaiting_choice");
+    // 还在等待选择时，轮不到小明：choose_color 被拒
+    guest.send({ type: "choose_color", color: "green" });
+    expect(guest.receive()).toEqual([
+      { type: "error", code: "illegal_action", message: expect.any(String) },
+    ]);
+    // 房主选完颜色进入等待出牌
+    host.send({ type: "choose_color", color: "green" });
+    const afterChoice = snapshotOf(host.receive());
+    expect(afterChoice.match?.phase).toBe("awaiting_play");
+    guest.receive();
+    const play = afterChoice.match?.legalActions.find(
+      (action) => action.type === "play",
+    );
+    if (play?.type !== "play") {
+      throw new Error("种子前提不成立：房主选色后没有可出的牌");
+    }
+    const playedCard = afterChoice.match?.hand.find(
+      (card) => card.id === play.cardId,
+    );
+
+    // 等待出牌阶段再发 choose_color 被拒
+    host.send({ type: "choose_color", color: "red" });
+    expect(host.receive()).toEqual([
+      { type: "error", code: "illegal_action", message: expect.any(String) },
+    ]);
+    // 小明在对方的等待出牌阶段发 accept_draw 同样被拒
+    guest.send({ type: "accept_draw" });
+    expect(guest.receive()).toEqual([
+      { type: "error", code: "illegal_action", message: expect.any(String) },
+    ]);
+    // 双方都没有收到新快照：对局状态没变
+    expect(host.receive()).toEqual([]);
+    expect(guest.receive()).toEqual([]);
+
+    // 房主接着出的正是选色后快照里列出的那张牌：事件只有一张 played，
+    // 说明之前被拒的动作都没有落地
+    host.send({ type: "play", cardId: play.cardId });
+    const hostMessages = host.receive();
+    expect(eventsOf(hostMessages)).toEqual([
+      { type: "played", playerId: hostPlayerId, card: playedCard },
+    ]);
+    expect(snapshotOf(hostMessages).match?.currentPlayerId).toBe(guestPlayerId);
+    server.close();
+  });
+});
+
 describe("自动行动", () => {
   /** 种子 2：AI 先手 */
   const AI_FIRST_SEED = 2;

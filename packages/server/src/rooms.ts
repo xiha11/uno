@@ -713,6 +713,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         case "draw":
         case "play_drawn":
         case "keep_drawn":
+        case "choose_color":
+        case "accept_draw":
           handleMatchAction(session, message);
           return;
       }
