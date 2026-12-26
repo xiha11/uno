@@ -129,7 +129,7 @@ interface SoloMatchRoom {
   hostView: MatchView;
 }
 
-/** 建一个「房主 + 多个 AI」的房间并开始对局；种子 145（两个 AI）能打完整局 */
+/** 建一个「房主 + 多个 AI」的房间并开始对局；种子 56（两个 AI）能打完整局 */
 function createSoloMatchRoom(seed: number, aiCount: number): SoloMatchRoom {
   const clock = createFakeClock();
   const server = createTestServer({
@@ -1593,7 +1593,7 @@ describe("自动行动", () => {
   const AUTO_ACTION_DELAY_MS = 1500;
 
   it("轮到 AI：不到 1.5 秒没有任何变化，到 1.5 秒 AI 行动且真人收到新快照和事件", () => {
-    const { server, clock, host, guest, aiPlayerId, hostView } =
+    const { server, clock, host, guest, aiPlayerId, hostView, guestView } =
       createMatchRoom(AI_FIRST_SEED);
     // 种子前提：先手是 AI
     expect(hostView.currentPlayerId).toBe(aiPlayerId);
@@ -1611,13 +1611,12 @@ describe("自动行动", () => {
       throw new Error("AI 行动没有产生带玩家的事件");
     }
     expect(firstEvent.playerId).toBe(aiPlayerId);
-    // AI 行动后回合交出去了
-    expect(hostRoom.match?.currentPlayerId).not.toBe(aiPlayerId);
+    // AI 行动使对局前进：视图不再等于开局视图（AI 出万能牌时仍轮到他自己选颜色，不换人）
+    expect(hostRoom.match).toBeDefined();
+    expect(hostRoom.match).not.toEqual(hostView);
     const guestMessages = guest.receive();
     expect(eventsOf(guestMessages)).toEqual(events);
-    expect(snapshotOf(guestMessages).match?.currentPlayerId).not.toBe(
-      aiPlayerId,
-    );
+    expect(snapshotOf(guestMessages).match).not.toEqual(guestView);
     server.close();
   });
 
@@ -1654,6 +1653,10 @@ describe("自动行动", () => {
           host.send({ type: action.type, cardId: action.cardId });
         } else if (action.type === "draw") {
           host.send({ type: "draw" });
+        } else if (action.type === "choose_color") {
+          host.send({ type: "choose_color", color: action.color });
+        } else if (action.type === "accept_draw") {
+          host.send({ type: "accept_draw" });
         } else {
           host.send({ type: "keep_drawn" });
         }
@@ -1763,9 +1766,11 @@ describe("自动行动", () => {
     expect(probe()).toBe("room_in_match");
 
     // 自动行动持续重置空闲计时；对局结束后不再有动作，
-    // 结算空闲满 2 小时房间被删除（路人从 room_in_match 变成 room_not_found）
+    // 结算空闲满 2 小时房间被删除（路人从 room_in_match 变成 room_not_found）。
+    // 上限 500 小时：种子 5 的全自动随机对局在万能牌与 +4 规则下要走 250 到
+    // 500 步左右（一次性枚举，见 notes/handoff.md），步数给足才能等到删除。
     let deleted = false;
-    for (let i = 0; i < 500 && !deleted; i += 1) {
+    for (let i = 0; i < 1000 && !deleted; i += 1) {
       clock.advance(30 * 60 * 1000);
       deleted = probe() === "room_not_found";
     }
@@ -2040,6 +2045,10 @@ function driveWholeMatch(seed: number): WholeMatchDrive {
         clients[index]?.send({ type: action.type, cardId: action.cardId });
       } else if (action.type === "draw") {
         clients[index]?.send({ type: "draw" });
+      } else if (action.type === "choose_color") {
+        clients[index]?.send({ type: "choose_color", color: action.color });
+      } else if (action.type === "accept_draw") {
+        clients[index]?.send({ type: "accept_draw" });
       } else {
         clients[index]?.send({ type: "keep_drawn" });
       }
@@ -2081,11 +2090,11 @@ function driveWholeMatch(seed: number): WholeMatchDrive {
 describe("整局与过滤不变量", () => {
   /**
    * 三人局（两名真人加一个 AI）能打完的种子是一次性枚举出来的：
-   * 真人永远挑服务器下发的 legalActions 里的第一个动作、AI 由注入随机源随机挑
-   * 合法动作时，功能牌可出的规则下前 120 个种子里约四成能走到已结束（万能牌和
-   * +4 可出之前，摸进手牌的万能牌会一直留在手里，所以随机种子仍有一部分打不完）。
+   * 真人永远挑服务器下发的 legalActions 里的第一个动作（含等待选择的第一个颜色、
+   * 等待摸牌回应的接受摸牌）、AI 由注入随机源随机挑合法动作时，万能牌与 +4
+   * 规则下前 120 个种子里能走到已结束的（旧种子 9、24 在新规则下打不完）。
    */
-  const WHOLE_MATCH_SEEDS = [9, 24];
+  const WHOLE_MATCH_SEEDS = [20, 30];
 
   it.each(WHOLE_MATCH_SEEDS)(
     "整局（种子 %i）：两名真人加一个 AI 打到已结束，全程过滤不泄露",
@@ -2194,6 +2203,10 @@ describe("结算与再来一局", () => {
           host.send({ type: action.type, cardId: action.cardId });
         } else if (action.type === "draw") {
           host.send({ type: "draw" });
+        } else if (action.type === "choose_color") {
+          host.send({ type: "choose_color", color: action.color });
+        } else if (action.type === "accept_draw") {
+          host.send({ type: "accept_draw" });
         } else {
           host.send({ type: "keep_drawn" });
         }
@@ -2214,8 +2227,9 @@ describe("结算与再来一局", () => {
   }
 
   it("结算里房主再来一局：回到大厅，座位（含断线座位）与房规不变，快照不再有 match，之后能加 AI 再开局", () => {
-    // 种子 2：房主 + 断线托管的小明 + AI 能打完一局（一次性枚举，见 notes/handoff.md）
-    const { server, host, finalRoom } = driveToResultWithGuestGone(2);
+    // 种子 52：房主 + 断线托管的小明 + AI 能打完一局（一次性枚举，见 notes/handoff.md；
+    // 旧种子 2 在万能牌与 +4 规则下打不完了）
+    const { server, host, finalRoom } = driveToResultWithGuestGone(52);
     expect(finalRoom.state).toBe("result");
     // 种子流程前提：小明在对局中断线，座位保留
     const guestSeat = finalRoom.seats.find((seat) => seat.nickname === "小明");
@@ -2247,7 +2261,7 @@ describe("结算与再来一局", () => {
   });
 
   it("结算里非房主发 rematch 收到 not_host；再来一局回到大厅后再发收到 not_in_result", () => {
-    const drive = driveWholeMatch(9);
+    const drive = driveWholeMatch(20);
     // 结算里非房主发 rematch：拒绝且不下发新快照
     drive.guest.send({ type: "rematch" });
     expect(drive.guest.receive()).toEqual([
@@ -2300,7 +2314,7 @@ describe("结算与再来一局", () => {
   });
 
   /**
-   * 房主加 AI 的房间打到对局结束；种子 145（两个 AI）能打完。
+   * 房主加 AI 的房间打到对局结束；种子 56（两个 AI）能打完。
    * 房主每次发自己视图里的第一个合法动作，AI 靠推进时钟。
    */
   function driveSoloToResult(
@@ -2329,6 +2343,10 @@ describe("结算与再来一局", () => {
           host.send({ type: action.type, cardId: action.cardId });
         } else if (action.type === "draw") {
           host.send({ type: "draw" });
+        } else if (action.type === "choose_color") {
+          host.send({ type: "choose_color", color: action.color });
+        } else if (action.type === "accept_draw") {
+          host.send({ type: "accept_draw" });
         } else {
           host.send({ type: "keep_drawn" });
         }
@@ -2349,7 +2367,7 @@ describe("结算与再来一局", () => {
   }
 
   it("结算里非房主断线等同离开：座位释放，其余真人收到少一人的快照", () => {
-    const drive = driveWholeMatch(9);
+    const drive = driveWholeMatch(20);
     drive.guest.close();
     const room = snapshotOf(drive.host.receive());
     expect(room.state).toBe("result");
@@ -2358,7 +2376,7 @@ describe("结算与再来一局", () => {
   });
 
   it("结算里非房主主动离开等同大厅离开：座位释放，离开者能立刻重新建房", () => {
-    const drive = driveWholeMatch(9);
+    const drive = driveWholeMatch(20);
     drive.guest.send({ type: "leave_room" });
     const room = snapshotOf(drive.host.receive());
     expect(room.state).toBe("result");
@@ -2370,7 +2388,7 @@ describe("结算与再来一局", () => {
   });
 
   it("结算里房主断线：房主转给加入最早的真人", () => {
-    const drive = driveWholeMatch(9);
+    const drive = driveWholeMatch(20);
     drive.host.close();
     const room = snapshotOf(drive.guest.receive());
     expect(room.state).toBe("result");
@@ -2380,7 +2398,9 @@ describe("结算与再来一局", () => {
   });
 
   it("结算里最后一名真人断线：房间删除，凭码加入收到 room_not_found", () => {
-    const { server, roomCode, finalRoom } = driveSoloToResult(145, 2);
+    // 种子 56：房主加两个 AI 能打完一局（一次性枚举；旧种子 145 在万能牌与
+    // +4 规则下打不完了，见 notes/handoff.md）
+    const { server, roomCode, finalRoom } = driveSoloToResult(56, 2);
     expect(finalRoom.state).toBe("result");
     server.close();
     const stranger = server.connect();
@@ -2395,7 +2415,7 @@ describe("结算与再来一局", () => {
   });
 
   it("结算里 add_ai、remove_seat 收到 not_in_lobby，凭房间码加入收到 room_in_match", () => {
-    const drive = driveWholeMatch(9);
+    const drive = driveWholeMatch(20);
     expect(drive.finalRooms[0]?.state).toBe("result");
     drive.host.send({ type: "add_ai" });
     expect(drive.host.receive()).toEqual([
