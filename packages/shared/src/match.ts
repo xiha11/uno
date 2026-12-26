@@ -1312,6 +1312,7 @@ function stackCard(
  * 牌不在手里 unknown_card；与顶牌不完全相同 illegal_card。
  * 跳入后牌落地、为这张新顶牌重新打开响应窗口（出牌者变成跳入者）；
  * 跳入者的最后一张直接获胜；效果等窗口关闭后才结算，结算时轮到跳入者的下家。
+ * 叠加房规下跳入的 +2 带上窗口里的累计张数（见函数尾部的说明）。
  */
 function jumpInPlay(
   state: MatchState,
@@ -1340,7 +1341,14 @@ function jumpInPlay(
     return { ok: false, reason: "illegal_card" };
   }
   hand.splice(position, 1);
-  return landCard(state, card, hands, 0, index);
+  // 跳入的牌落地时带上窗口里的累计张数（叠加房规）：窗口顶是 +2 时它的 2 张
+  // 还没结算（记录在窗口的 stackDrawCount 里，结算时再加 2），跳入取代了这次
+  // 结算，不能把累计丢掉——跳入的 +2 落地后累计 = 窗口累计 + 2（窗口那张）+ 2（跳入这张）。
+  // 叠加关闭时累计恒为 0，加上窗口那张的 2 也不会被用到（+2 的叠加结算分支要求房规开启）。
+  const stackDrawCount =
+    window.stackDrawCount +
+    (window.card.kind === "draw_two" && state.houseRules.stacking ? 2 : 0);
+  return landCard(state, card, hands, stackDrawCount, index);
 }
 
 /**

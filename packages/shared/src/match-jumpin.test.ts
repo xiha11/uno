@@ -766,6 +766,132 @@ describe("跳牌之后", () => {
     expect(getView(played.match, "p1")).toEqual(view);
   });
 
+  it("叠加链上的窗口里跳入同面的 +2：跳入带上窗口里的累计张数，累计不清零（叠加+跳牌同开）", () => {
+    // 种子 30（叠加+跳牌同开，三人局，一次性扫描）：某人打出 +2（累计 2），
+    // 窗口到期后 p3 用自己的 +2 叠加（累计 4），p3 的 +2 落地又开跳牌窗口，
+    // p1 用同面的 +2 跳入——跳入落地时必须带上窗口里的累计 2（加跳入那张自己的 2），
+    // 窗口关闭后累计是 2 + 2 + 2 = 6，而不是把窗口累计当 0 得到的 2。
+    let current = createMatch({
+      seed: 30,
+      houseRules: { stacking: true, sevenZero: false, jumpIn: true },
+      players: [
+        { playerId: "p1", isAi: false },
+        { playerId: "p2", isAi: false },
+        { playerId: "p3", isAi: false },
+      ],
+    });
+    // 第 1 步：p1 在等待出牌且手里有能出的 +2（不是倒数第二张）时出它，其余照常推进
+    let firstActor = "";
+    for (let step = 0; step < MAX_STEPS; step += 1) {
+      const view = getView(current, "p1");
+      if (view.phase === "finished") {
+        throw new Error("对局在打出第一张 +2 之前就结束了");
+      }
+      if (
+        view.phase === "awaiting_play" &&
+        view.currentPlayerId === "p1" &&
+        view.hand.length > 1
+      ) {
+        const plusTwo = getLegalActions(current, "p1").find(
+          (action): action is Extract<MatchAction, { type: "play" }> =>
+            action.type === "play" &&
+            view.hand.find((card) => card.id === action.cardId)?.kind ===
+              "draw_two",
+        );
+        if (plusTwo !== undefined) {
+          const played = submitAction(current, "p1", plusTwo);
+          if (!played.ok) {
+            throw new Error(`合法动作被拒：${played.reason}`);
+          }
+          firstActor = "p1";
+          current = played.match;
+          break;
+        }
+      }
+      const result = stepMatch(current);
+      if (!result.ok) {
+        throw new Error("策略提交了非法动作");
+      }
+      current = result.match;
+    }
+    expect(firstActor).not.toBe("");
+    // 第一张 +2 开了跳牌窗口，到期关闭：被指到的玩家带着累计 2 进入等待摸牌回应
+    let view = getView(current, "p1");
+    if (view.phase === "response_window") {
+      const expired = expireResponseWindow(current);
+      if (!expired.ok) {
+        throw new Error(`窗口到期被拒：${expired.reason}`);
+      }
+      current = expired.match;
+    }
+    view = getView(current, "p1");
+    expect(view.phase).toBe("awaiting_draw_response");
+    expect(view.pendingDraw).toEqual({ count: 2, canChallenge: false });
+    // 第 2 步：被指到的玩家用自己的 +2 叠加（累计 4），他的 +2 落地又开窗口
+    const stacker = view.currentPlayerId;
+    const stack = getLegalActions(current, stacker).find(
+      (action): action is Extract<MatchAction, { type: "stack" }> =>
+        action.type === "stack" &&
+        getView(current, stacker).hand.find(
+          (card) => card.id === action.cardId,
+        )?.kind === "draw_two",
+    );
+    if (stack === undefined) {
+      throw new Error("局面不对：被指到的玩家手里没有能接的 +2");
+    }
+    const stacked = submitAction(current, stacker, stack);
+    if (!stacked.ok) {
+      throw new Error(`合法动作被拒：${stacked.reason}`);
+    }
+    current = stacked.match;
+    // 第 3 步：叠加者的 +2 的窗口里，找一个能用同面 +2 跳入的玩家跳入
+    view = getView(current, "p1");
+    expect(view.phase).toBe("response_window");
+    const actor = view.currentPlayerId;
+    let jumped = false;
+    for (const seat of view.players) {
+      if (seat.playerId === actor) {
+        continue;
+      }
+      const jump = getLegalActions(current, seat.playerId).find(
+        (action): action is Extract<MatchAction, { type: "play" }> =>
+          action.type === "play" &&
+          getView(current, seat.playerId).hand.find(
+            (card) => card.id === action.cardId,
+          )?.kind === "draw_two",
+      );
+      if (jump === undefined) {
+        continue;
+      }
+      const result = submitAction(current, seat.playerId, jump);
+      if (!result.ok) {
+        throw new Error(`合法动作被拒：${result.reason}`);
+      }
+      // 跳入者的 +2 也开了窗口，到期关闭后结算累计
+      const expired = expireResponseWindow(result.match);
+      if (!expired.ok) {
+        throw new Error(`窗口到期被拒：${expired.reason}`);
+      }
+      current = expired.match;
+      jumped = true;
+      break;
+    }
+    expect(jumped).toBe(true);
+    // 累计 2（第一张 +2）+ 2（叠加）+ 2（跳入）= 6，轮到跳入者的下一位
+    view = getView(current, "p1");
+    expect(view.phase).toBe("awaiting_draw_response");
+    expect(view.pendingDraw).toEqual({ count: 6, canChallenge: false });
+    // 接受摸牌摸掉累计的 6 张
+    const acceptor = view.currentPlayerId;
+    const accepted = submitAction(current, acceptor, { type: "accept_draw" });
+    if (!accepted.ok) {
+      throw new Error(`合法动作被拒：${accepted.reason}`);
+    }
+    expect(accepted.events).toEqual([
+      { type: "drew", playerId: acceptor, count: 6 },
+    ]);
+  });
+
   it("跳入的是自己的最后一张：直接获胜，不开窗口", () => {
     // 种子 132（kw1）：窗口顶 blue-9-2（p2 打出，backward），p1 手里只有 blue-9-1
     const { match, jumperId, cardId } = driveToJumpableWindow(132, true);
