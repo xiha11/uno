@@ -16,6 +16,7 @@ import {
   type RoomState,
   createMatch,
   getLegalActions,
+  getOpeningEvents,
   getView,
   submitAction,
 } from "@uno/shared";
@@ -677,9 +678,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     });
     room.state = "match";
     room.match = match;
+    // 开局事件（match_started 加首张效果）随开局那次广播下发
+    appendEvents(room, getOpeningEvents(match));
     touchRoom(room);
     broadcastSnapshot(room);
-    // 开始对局那一次暂不附带开局事件（getOpeningEvents 尚未从 @uno/shared 导出）
     scheduleAutoActionIfNeeded(room);
   }
 

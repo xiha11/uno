@@ -1109,6 +1109,40 @@ describe("开始对局", () => {
     ]);
     server.close();
   });
+
+  it("开局快照附带开局事件：match_started 在前，两位真人收到的一致", () => {
+    const server = createServer(1);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+    host.send({ type: "add_ai" });
+    host.receive();
+    guest.receive();
+    host.send({ type: "start_match" });
+    const hostMessages = host.receive();
+    const guestMessages = guest.receive();
+    const opening = eventsOf(hostMessages);
+    if (opening === undefined) {
+      throw new Error("开局快照没有附带事件");
+    }
+    expect(opening[0]?.type).toBe("match_started");
+    const first = opening[0];
+    if (first?.type !== "match_started") {
+      throw new Error("开局第一个事件不是 match_started");
+    }
+    // 事件里的首张与快照里对局视图的弃牌堆顶一致
+    expect(first.openingCard.id).toBe(
+      snapshotOf(hostMessages).match?.discardTop.id,
+    );
+    expect(["forward", "backward"]).toContain(first.direction);
+    // 事件是公共信息：两位真人收到的一致
+    expect(eventsOf(guestMessages)).toEqual(opening);
+    server.close();
+  });
 });
 
 describe("对局动作", () => {
