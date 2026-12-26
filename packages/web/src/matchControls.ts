@@ -101,3 +101,24 @@ export function acceptDrawControl(
   }
   return { kind: "none" };
 }
+
+/** 此刻「质疑」按钮的信息；不该显示时是 none */
+export type ChallengeControl = { kind: "challenge" } | { kind: "none" };
+
+/**
+ * 此刻该不该显示「质疑」按钮：轮到我、等待摸牌回应阶段、合法动作里有
+ * challenge、且这次摸牌确实可质疑（pendingDraw.canChallenge 只有被 +4
+ * 指到的玩家本人是 true）。质疑只能是这个阶段的第一个动作；canChallenge
+ * 为 false 时（+2 造成的摸牌回应）不显示。
+ */
+export function challengeControl(
+  match: MatchView,
+  meId: string,
+): ChallengeControl {
+  const allowed =
+    match.currentPlayerId === meId &&
+    match.phase === "awaiting_draw_response" &&
+    match.legalActions.some((action) => action.type === "challenge") &&
+    match.pendingDraw?.canChallenge === true;
+  return allowed ? { kind: "challenge" } : { kind: "none" };
+}

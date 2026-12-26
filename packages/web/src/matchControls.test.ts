@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Card, MatchAction, MatchView } from "@uno/client-core";
 import {
   acceptDrawControl,
+  challengeControl,
   handCardStates,
   matchControls,
   shouldChooseColor,
@@ -299,5 +300,78 @@ describe("该不该显示「摸 N 张」按钮", () => {
       result: { winnerId: "p1", rankings: [{ playerId: "p1", handCount: 1 }] },
     });
     expect(acceptDrawControl(view, "p1")).toEqual({ kind: "none" });
+  });
+});
+
+// 质疑按钮的显示条件（issue #11）：轮到我、等待摸牌回应、合法动作里有
+// challenge、且本次摸牌可质疑（pendingDraw.canChallenge，只有被指到的玩家
+// 本人是 true）。
+describe("该不该显示「质疑」按钮", () => {
+  it("轮到我、等待摸牌回应、可质疑：显示", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      pendingDraw: { count: 4, canChallenge: true },
+      legalActions: [challengeAction, acceptDrawAction],
+    });
+    expect(challengeControl(view, "p1")).toEqual({ kind: "challenge" });
+  });
+
+  it("不可质疑（canChallenge 为 false）：不显示", () => {
+    // +2 造成的摸牌回应不可质疑；引擎也不会给 challenge，这里两个条件一起挡
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      pendingDraw: { count: 2, canChallenge: false },
+      legalActions: [acceptDrawAction],
+    });
+    expect(challengeControl(view, "p1")).toEqual({ kind: "none" });
+  });
+
+  it("等待摸牌回应但不轮到我：不显示", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      currentPlayerId: "p2",
+      pendingDraw: { count: 4, canChallenge: true },
+      legalActions: [challengeAction, acceptDrawAction],
+    });
+    expect(challengeControl(view, "p1")).toEqual({ kind: "none" });
+  });
+
+  it("视图里没有待摸信息：不显示", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      legalActions: [challengeAction, acceptDrawAction],
+    });
+    expect(challengeControl(view, "p1")).toEqual({ kind: "none" });
+  });
+
+  it("其余阶段都不显示：等待出牌、等待选择、响应窗口、等待出摸到的牌、已结束", () => {
+    const phases: Array<Partial<MatchView>> = [
+      { phase: "awaiting_play", legalActions: [{ type: "draw" }] },
+      {
+        phase: "awaiting_choice",
+        currentColor: null,
+        legalActions: [...chooseColorActions],
+      },
+      { phase: "response_window", legalActions: [{ type: "call_uno" }] },
+      {
+        phase: "awaiting_play_drawn",
+        hand: [greenSkip],
+        legalActions: [
+          { type: "play_drawn", cardId: "green-skip-1" },
+          { type: "keep_drawn" },
+        ],
+        drawnCard: greenSkip,
+      },
+      {
+        phase: "finished",
+        legalActions: [],
+        result: { winnerId: "p1", rankings: [{ playerId: "p1", handCount: 1 }] },
+      },
+    ];
+    for (const overrides of phases) {
+      expect(challengeControl(matchView(overrides), "p1")).toEqual({
+        kind: "none",
+      });
+    }
   });
 });
