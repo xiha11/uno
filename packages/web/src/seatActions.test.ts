@@ -9,8 +9,20 @@ function lobbySnapshot(): RoomSnapshot {
     state: "lobby",
     hostPlayerId: "p1",
     seats: [
-      { playerId: "p1", nickname: "阿明", isAi: false, connected: true },
-      { playerId: "p2", nickname: "小蓝", isAi: false, connected: true },
+      {
+        playerId: "p1",
+        nickname: "阿明",
+        isAi: false,
+        connected: true,
+        takeover: false,
+      },
+      {
+        playerId: "p2",
+        nickname: "小蓝",
+        isAi: false,
+        connected: true,
+        takeover: false,
+      },
     ],
     houseRules: { stacking: false, sevenZero: false, jumpIn: false },
     you: { playerId: "p1" },

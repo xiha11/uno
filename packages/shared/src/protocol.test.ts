@@ -13,7 +13,15 @@ const validRoom: Record<string, unknown> = {
   roomCode: "AB2D",
   state: "lobby",
   hostPlayerId: "p1",
-  seats: [{ playerId: "p1", nickname: "阿明", isAi: false, connected: false }],
+  seats: [
+    {
+      playerId: "p1",
+      nickname: "阿明",
+      isAi: false,
+      connected: false,
+      takeover: false,
+    },
+  ],
   houseRules: { stacking: false, sevenZero: false, jumpIn: false },
   you: { playerId: "p1" },
 };
@@ -156,13 +164,25 @@ describe("编码", () => {
     );
   });
 
+  it("重连消息编码为 JSON 文本", () => {
+    expect(
+      encodeClientMessage({ type: "reconnect", credential: "c0ffee" }),
+    ).toBe('{"type":"reconnect","credential":"c0ffee"}');
+  });
+
   it("带对局事件的快照编码为 JSON 文本", () => {
     const room: RoomSnapshot = {
       roomCode: "AB2D",
       state: "match",
       hostPlayerId: "p1",
       seats: [
-        { playerId: "p1", nickname: "阿明", isAi: false, connected: true },
+        {
+          playerId: "p1",
+          nickname: "阿明",
+          isAi: false,
+          connected: true,
+          takeover: true,
+        },
       ],
       houseRules: { stacking: false, sevenZero: false, jumpIn: false },
       you: { playerId: "p1" },
@@ -181,12 +201,17 @@ describe("编码", () => {
         ],
       }),
     ).toBe(
-      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"match","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":true}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"events":[{"type":"played","playerId":"p1","card":{"id":"red-5-1","kind":"number","color":"red","value":5}},{"type":"drew","playerId":"p2","count":1}]}',
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"match","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":true,"takeover":true}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"events":[{"type":"played","playerId":"p1","card":{"id":"red-5-1","kind":"number","color":"red","value":5}},{"type":"drew","playerId":"p2","count":1}]}',
     );
   });
 
   it("被移出消息编码为 JSON 文本", () => {
-    expect(encodeServerMessage({ type: "kicked" })).toBe('{"type":"kicked"}');
+    expect(encodeServerMessage({ type: "kicked", reason: "removed" })).toBe(
+      '{"type":"kicked","reason":"removed"}',
+    );
+    expect(encodeServerMessage({ type: "kicked", reason: "replaced" })).toBe(
+      '{"type":"kicked","reason":"replaced"}',
+    );
   });
 
   it("建房或加入成功消息编码为 JSON 文本", () => {
@@ -201,13 +226,19 @@ describe("编码", () => {
       state: "lobby",
       hostPlayerId: "p1",
       seats: [
-        { playerId: "p1", nickname: "阿明", isAi: false, connected: false },
+        {
+          playerId: "p1",
+          nickname: "阿明",
+          isAi: false,
+          connected: false,
+          takeover: false,
+        },
       ],
       houseRules: { stacking: false, sevenZero: false, jumpIn: false },
       you: { playerId: "p1" },
     };
     expect(encodeServerMessage({ type: "room_snapshot", room })).toBe(
-      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":false,"takeover":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
     );
   });
 });
@@ -503,6 +534,26 @@ describe("解码客户端消息", () => {
   ])("非法输入（%s）返回失败", (_name, text) => {
     expect(decodeClientMessage(text)).toEqual({ ok: false });
   });
+
+  it("重连消息解码成功，多余字段忽略", () => {
+    expect(
+      decodeClientMessage(
+        '{"type":"reconnect","credential":"c0ffee","extra":1}',
+      ),
+    ).toEqual({
+      ok: true,
+      message: { type: "reconnect", credential: "c0ffee" },
+    });
+  });
+
+  it.each([
+    ["重连缺凭据", '{"type":"reconnect"}'],
+    ["重连凭据为空", '{"type":"reconnect","credential":""}'],
+    ["重连凭据是数字", '{"type":"reconnect","credential":42}'],
+    ["重连凭据是 null", '{"type":"reconnect","credential":null}'],
+  ])("重连非法输入（%s）返回失败", (_name, text) => {
+    expect(decodeClientMessage(text)).toEqual({ ok: false });
+  });
 });
 
 describe("解码服务器消息", () => {
@@ -564,7 +615,7 @@ describe("解码服务器消息", () => {
   it("大厅快照解码成功，多余字段忽略", () => {
     expect(
       decodeServerMessage(
-        '{"type":"room_snapshot","extra":9,"room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":false},{"playerId":"p2","nickname":"小明","isAi":true,"connected":true,"extra":1}],"houseRules":{"stacking":true,"sevenZero":false,"jumpIn":true},"you":{"playerId":"p2"},"extra":8}}',
+        '{"type":"room_snapshot","extra":9,"room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":false,"takeover":false},{"playerId":"p2","nickname":"小明","isAi":true,"connected":true,"takeover":false,"extra":1}],"houseRules":{"stacking":true,"sevenZero":false,"jumpIn":true},"you":{"playerId":"p2"},"extra":8}}',
       ),
     ).toEqual({
       ok: true,
@@ -575,8 +626,20 @@ describe("解码服务器消息", () => {
           state: "lobby",
           hostPlayerId: "p1",
           seats: [
-            { playerId: "p1", nickname: "阿明", isAi: false, connected: false },
-            { playerId: "p2", nickname: "小明", isAi: true, connected: true },
+            {
+              playerId: "p1",
+              nickname: "阿明",
+              isAi: false,
+              connected: false,
+              takeover: false,
+            },
+            {
+              playerId: "p2",
+              nickname: "小明",
+              isAi: true,
+              connected: true,
+              takeover: false,
+            },
           ],
           houseRules: { stacking: true, sevenZero: false, jumpIn: true },
           you: { playerId: "p2" },
@@ -704,10 +767,26 @@ describe("解码服务器消息", () => {
   });
 
   it("被移出消息解码成功，多余字段忽略", () => {
-    expect(decodeServerMessage('{"type":"kicked","extra":1}')).toEqual({
+    expect(
+      decodeServerMessage('{"type":"kicked","reason":"removed","extra":1}'),
+    ).toEqual({
       ok: true,
-      message: { type: "kicked" },
+      message: { type: "kicked", reason: "removed" },
     });
+    expect(
+      decodeServerMessage('{"type":"kicked","reason":"replaced"}'),
+    ).toEqual({
+      ok: true,
+      message: { type: "kicked", reason: "replaced" },
+    });
+  });
+
+  it.each([
+    ["被移出缺 reason", '{"type":"kicked"}'],
+    ["被移出 reason 是数字", '{"type":"kicked","reason":1}'],
+    ["被移出 reason 未知", '{"type":"kicked","reason":"expired"}'],
+  ])("被移出非法输入（%s）返回失败", (_name, text) => {
+    expect(decodeServerMessage(text)).toEqual({ ok: false });
   });
 
   it.each([
@@ -745,6 +824,30 @@ describe("解码服务器消息", () => {
         ],
       },
     ],
+    [
+      "座位缺 takeover",
+      {
+        ...validRoom,
+        seats: [
+          { playerId: "p1", nickname: "阿明", isAi: false, connected: true },
+        ],
+      },
+    ],
+    [
+      "座位 takeover 不是布尔",
+      {
+        ...validRoom,
+        seats: [
+          {
+            playerId: "p1",
+            nickname: "阿明",
+            isAi: false,
+            connected: true,
+            takeover: "no",
+          },
+        ],
+      },
+    ],
     ["座位缺昵称", { ...validRoom, seats: [{ playerId: "p1", isAi: false }] }],
     ["缺房规", { ...validRoom, houseRules: undefined }],
     [
@@ -776,7 +879,7 @@ describe("快照的时间字段", () => {
         turnDeadline: 31_000,
       }),
     ).toBe(
-      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"serverTime":1000,"turnDeadline":31000}',
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":false,"takeover":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"serverTime":1000,"turnDeadline":31000}',
     );
   });
 

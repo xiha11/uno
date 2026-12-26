@@ -26,9 +26,11 @@ export interface ConnectionHandler {
   onClose(): void;
 }
 
-/** 一条连接对应的会话：房间等业务模块通过它给客户端发消息 */
+/** 一条连接对应的会话：房间等业务模块通过它给客户端发消息、按需关闭连接 */
 export interface Session {
   send(message: ServerMessage): void;
+  /** 服务器主动关闭这条连接（例如同一座位被新连接接管时挤掉旧连接） */
+  close(): void;
 }
 
 /** 时间来源：now 读当前时刻，setTimeout 排一个可取消的定时器 */
@@ -148,8 +150,18 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
         connection.send(encodeServerMessage(message));
       }
 
-      // 每条连接对应一个会话对象：业务模块拿着它发消息、记座位绑定
-      const session: Session = { send };
+      // 服务器主动关闭（挤下线等）：关闭后这条连接发来的任何消息都不再处理，
+      // 真实链路里关闭握手完成前可能还有在途消息，按「没加入房间」兜住
+      let closedByServer = false;
+
+      // 每条连接对应一个会话对象：业务模块拿着它发消息、关连接、记座位绑定
+      const session: Session = {
+        send,
+        close() {
+          closedByServer = true;
+          connection.close();
+        },
+      };
 
       function dispatchMessage(message: ClientMessage): void {
         // heartbeat 属于通路层；其余消息交给业务模块按 type 分发
@@ -162,6 +174,10 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
 
       return {
         onMessage(text) {
+          // 已被服务器关闭的连接：任何后续消息一律忽略，不再触碰房间状态
+          if (closedByServer) {
+            return;
+          }
           // 超时按「最后一条消息」计，无论内容是否合法
           resetHeartbeatTimeout();
           const now = clock.now();

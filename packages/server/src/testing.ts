@@ -103,6 +103,11 @@ export interface FakeClient {
   send(message: ClientMessage): void;
   /** 发一段原始文本，用来测非法消息 */
   sendRaw(text: string): void;
+  /**
+   * 被服务器关闭后仍注入一条客户端消息：模拟关闭握手完成前
+   * 旧连接发来的在途消息；服务器应当按「没加入房间」处理它
+   */
+  sendAfterServerClose(message: ClientMessage): void;
   /** 取走自上次调用以来收到的服务器消息（已解码），并清空队列 */
   receive(): ServerMessage[];
   /** 客户端主动断开 */
@@ -173,6 +178,10 @@ class FakeClientImpl implements FakeClient {
       throw new Error("连接已关闭，不能再发送消息");
     }
     this.#handler.onMessage(text);
+  }
+
+  sendAfterServerClose(message: ClientMessage): void {
+    this.#handler.onMessage(encodeClientMessage(message));
   }
 
   receive(): ServerMessage[] {
