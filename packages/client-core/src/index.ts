@@ -8,6 +8,8 @@ export {
 export type { ErrorMessage, RoomSeat, RoomSnapshot } from "@uno/shared";
 export type { CredentialStorage } from "./storage.js";
 export type { Transport, TransportHandler } from "./transport.js";
+export { createClockSync } from "./clockSync.js";
+export type { ClockSync } from "./clockSync.js";
 export {
   DEFAULT_BACKOFF_INITIAL_MS,
   DEFAULT_BACKOFF_MAX_MS,
