@@ -77,9 +77,11 @@ export function shouldChooseColor(match: MatchView, meId: string): boolean {
 }
 
 /** 此刻「摸 N 张」按钮的信息；不该显示时是 none */
-export type AcceptDrawControl = { kind: "accept_draw"; count: number } | {
-  kind: "none";
-};
+export type AcceptDrawControl =
+  | { kind: "accept_draw"; count: number }
+  | {
+      kind: "none";
+    };
 
 /**
  * 此刻该不该显示「摸 N 张」按钮：轮到我、等待摸牌回应阶段、合法动作里有

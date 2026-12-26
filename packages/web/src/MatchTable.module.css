@@ -188,7 +188,74 @@
   font-size: 1rem;
 }
 
-/* 我的操作区：摸牌 / 打出摸到的牌 / 保留，位于手牌上方；
+/* 选色弹层（issue #10）：万能牌/+4 落地后轮到我选当前颜色时出现在牌桌上方；
+   静态面板，不做遮罩动画（正式动画是之后的任务）。出现期间手牌禁用（见 MatchTable.tsx） */
+.colorChoice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--uno-space-sm);
+  width: 100%;
+  padding: var(--uno-space-sm) var(--uno-space-md);
+  background-color: var(--uno-color-panel);
+  border: 2px solid var(--uno-color-text);
+  border-radius: 0.5rem;
+}
+
+.colorChoiceTitle {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.colorChoiceRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--uno-space-sm);
+}
+
+/* 颜色按钮：底色分四色 class，形状与文字用白色（与当前颜色色块同一画法） */
+.colorChoiceButton {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.4rem 0.9rem;
+  font-size: 1rem;
+  font-weight: 600;
+  color: #fff;
+  border: none;
+  border-radius: 0.375rem;
+  cursor: pointer;
+}
+
+.colorChoiceButton:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.colorChoiceButton_red {
+  background-color: var(--uno-card-red);
+}
+
+.colorChoiceButton_yellow {
+  background-color: var(--uno-card-yellow);
+}
+
+.colorChoiceButton_green {
+  background-color: var(--uno-card-green);
+}
+
+.colorChoiceButton_blue {
+  background-color: var(--uno-card-blue);
+}
+
+.colorChoiceShape {
+  width: 1.25rem;
+  aspect-ratio: 1;
+}
+
+/* 我的操作区：摸牌 / 打出摸到的牌 / 保留 / 摸 N 张，位于手牌上方；
    固定最小高度，按钮按阶段出现时不把手牌顶得跳动 */
 .actionRow {
   display: flex;

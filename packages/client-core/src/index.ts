@@ -9,6 +9,7 @@ export type {
   Card,
   Color,
   ErrorMessage,
+  MatchAction,
   MatchEvent,
   MatchOutcome,
   MatchRanking,

@@ -42,7 +42,14 @@ const CHOSEN_COLOR_CLASSES: Record<Color, string> = {
 };
 
 // 颜色形状标记：统一用 currentColor 填充，颜色由外层 CSS 控制。
-function ColorShape({ color, className }: { color: Color; className: string }) {
+// 导出给选色弹层的颜色按钮复用（issue #10），形状与卡面保持一致。
+export function ColorShape({
+  color,
+  className,
+}: {
+  color: Color;
+  className: string;
+}) {
   switch (color) {
     case "red":
       return (

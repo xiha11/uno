@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Card, MatchView } from "@uno/client-core";
+import type { Card, MatchAction, MatchView } from "@uno/client-core";
 import {
   acceptDrawControl,
   handCardStates,
@@ -135,7 +135,7 @@ describe("操作区该显示什么", () => {
 // 万能牌/+4 选色与接受摸牌的判断（issue #10）。
 // 合法动作样本按引擎的固定顺序：选色是红黄绿蓝四种；接受摸牌前可能先有质疑。
 const chooseColorActions = (["red", "yellow", "green", "blue"] as const).map(
-  (color) => ({ type: "choose_color", color }),
+  (color): MatchAction => ({ type: "choose_color", color }),
 );
 const acceptDrawAction = { type: "accept_draw" } as const;
 const challengeAction = { type: "challenge" } as const;
