@@ -2009,6 +2009,138 @@ describe("结算与再来一局", () => {
     ]);
     server.close();
   });
+
+  /**
+   * 房主加 AI 的房间打到对局结束；种子 145（两个 AI）能打完。
+   * 房主每次发自己视图里的第一个合法动作，AI 靠推进时钟。
+   */
+  function driveSoloToResult(
+    seed: number,
+    aiCount: number,
+  ): {
+    server: TestServer;
+    clock: FakeClock;
+    host: FakeClient;
+    roomCode: string;
+    finalRoom: RoomSnapshot;
+  } {
+    const room = createSoloMatchRoom(seed, aiCount);
+    const { server, clock, host, roomCode, hostPlayerId, hostView } = room;
+    let latest: RoomSnapshot | undefined;
+    let view = hostView;
+    let guard = 0;
+    while (view.phase !== "finished" && guard < 400) {
+      guard += 1;
+      if (view.currentPlayerId === hostPlayerId) {
+        const action = view.legalActions[0];
+        if (action === undefined) {
+          throw new Error("轮到房主但没有合法动作");
+        }
+        if (action.type === "play" || action.type === "play_drawn") {
+          host.send({ type: action.type, cardId: action.cardId });
+        } else if (action.type === "draw") {
+          host.send({ type: "draw" });
+        } else {
+          host.send({ type: "keep_drawn" });
+        }
+      } else {
+        clock.advance(AUTO_ACTION_DELAY_MS);
+      }
+      latest = snapshotOf(host.receive());
+      const next = latest.match;
+      if (next === undefined) {
+        throw new Error("对局中快照没有对局视图");
+      }
+      view = next;
+    }
+    if (latest === undefined || view.phase !== "finished") {
+      throw new Error("对局没有在步数上限内走到已结束");
+    }
+    return { server, clock, host, roomCode, finalRoom: latest };
+  }
+
+  it("结算里非房主断线等同离开：座位释放，其余真人收到少一人的快照", () => {
+    const drive = driveWholeMatch(9);
+    drive.guest.close();
+    const room = snapshotOf(drive.host.receive());
+    expect(room.state).toBe("result");
+    expect(room.seats.map(nicknameOf)).toEqual(["房主", "AI1"]);
+    drive.server.close();
+  });
+
+  it("结算里非房主主动离开等同大厅离开：座位释放，离开者能立刻重新建房", () => {
+    const drive = driveWholeMatch(9);
+    drive.guest.send({ type: "leave_room" });
+    const room = snapshotOf(drive.host.receive());
+    expect(room.state).toBe("result");
+    expect(room.seats.map(nicknameOf)).toEqual(["房主", "AI1"]);
+    // 离开者的连接已解绑：能重新建房
+    drive.guest.send({ type: "create_room", nickname: "小明" });
+    expect(snapshotOf(drive.guest.receive()).state).toBe("lobby");
+    drive.server.close();
+  });
+
+  it("结算里房主断线：房主转给加入最早的真人", () => {
+    const drive = driveWholeMatch(9);
+    drive.host.close();
+    const room = snapshotOf(drive.guest.receive());
+    expect(room.state).toBe("result");
+    expect(room.seats.map(nicknameOf)).toEqual(["小明", "AI1"]);
+    expect(room.hostPlayerId).toBe(room.you.playerId);
+    drive.server.close();
+  });
+
+  it("结算里最后一名真人断线：房间删除，凭码加入收到 room_not_found", () => {
+    const { server, roomCode, finalRoom } = driveSoloToResult(145, 2);
+    expect(finalRoom.state).toBe("result");
+    server.close();
+    const stranger = server.connect();
+    stranger.send({ type: "join_room", roomCode, nickname: "路人" });
+    expect(stranger.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_not_found",
+        message: "房间码不存在，请检查后重试",
+      },
+    ]);
+  });
+
+  it("结算里 add_ai、remove_seat 收到 not_in_lobby，凭房间码加入收到 room_in_match", () => {
+    const drive = driveWholeMatch(9);
+    expect(drive.finalRooms[0]?.state).toBe("result");
+    drive.host.send({ type: "add_ai" });
+    expect(drive.host.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_in_lobby",
+        message: "只有在大厅里才能这样做",
+      },
+    ]);
+    const aiPlayerId =
+      drive.finalRooms[0]?.seats.find((seat) => seat.isAi)?.playerId ?? "";
+    drive.host.send({ type: "remove_seat", playerId: aiPlayerId });
+    expect(drive.host.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_in_lobby",
+        message: "只有在大厅里才能这样做",
+      },
+    ]);
+    const stranger = drive.server.connect();
+    stranger.send({
+      type: "join_room",
+      roomCode: drive.roomCode,
+      nickname: "路人",
+    });
+    expect(stranger.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_in_match",
+        message: "该房间正在对局，暂时无法加入",
+      },
+    ]);
+    drive.server.close();
+  });
 });
 
 describe("断线", () => {
