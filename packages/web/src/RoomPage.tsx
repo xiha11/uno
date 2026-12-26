@@ -190,8 +190,10 @@ export default function RoomPage() {
     roomClient.startMatch();
   }
 
+  // 大厅用紧凑面板（座位两列、房规一行，见 Room.module.css 的 .lobby），
+  // 房间码与加入链接在顶部，整页一屏放得下（issue #19 布局整理）
   return (
-    <section className={appStyles.panel}>
+    <section className={`${appStyles.panel} ${styles.lobby}`}>
       <ConnectionStatusText />
       <p className={styles.roomCodeLabel}>{gameName}房间码</p>
       <p className={styles.roomCode}>{room.roomCode}</p>
@@ -290,11 +292,8 @@ export default function RoomPage() {
           )}
         </>
       )}
-      <button
-        type="button"
-        className={appStyles.primaryButton}
-        onClick={handleLeave}
-      >
+      {/* 「开始对局」是大厅唯一的主按钮；离开用次要样式（issue #19 布局整理） */}
+      <button type="button" className={appStyles.button} onClick={handleLeave}>
         离开
       </button>
       {error && (

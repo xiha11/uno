@@ -18,6 +18,11 @@
   --uno-card-width-hand: 6.5rem;
   --uno-card-width-discard: 8.5rem;
   --uno-card-width-mini: 3rem;
+
+  /* 房间页的页面框架合计高度（紧凑排版的上下留白 + 标题行 + 间距，见 .appInRoom），
+     对局视图用它算「视口高度减框架」的可用高度（issue #19 布局整理）；
+     手机竖屏的专门适配按需调整这个值 */
+  --uno-room-chrome: 3.5rem;
 }
 
 body {
@@ -52,6 +57,18 @@ body {
   margin: 0;
   font-size: clamp(2.5rem, 8vw, 4rem);
   letter-spacing: 0.1em;
+}
+
+/* 房间页（大厅/对局/结算）的紧凑框架：标题缩小、留白收窄，
+   让大厅和对局在桌面窗口一屏放得下（issue #19 布局整理）；
+   首页与加入页保持原排版 */
+.appInRoom {
+  padding: var(--uno-space-sm) 1rem;
+  gap: var(--uno-space-sm);
+}
+
+.titleInRoom {
+  font-size: 1.5rem;
 }
 
 .panel {

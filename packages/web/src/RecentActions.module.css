@@ -1,7 +1,17 @@
-/* 最近动作提示（issue #11 修复）：牌桌顶部一块，最多 4 行，颜色用全局 CSS 变量。 */
+/* 最近动作提示（issue #11 修复）：牌桌顶部一块，最多 4 行，颜色用全局 CSS 变量。
+   布局整理（issue #19）：固定高度占一行、超出的行在块内滚动，牌桌总高可控——
+   4 行文案全展开会把 720 高的窗口顶出滚动条 */
 .recentAction {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 100%;
+  height: 3.5rem;
   margin: 0;
-  padding: var(--uno-space-sm) var(--uno-space-md);
+  padding: 0.25rem var(--uno-space-md);
+  overflow-y: auto;
   font-size: 1rem;
   letter-spacing: 0.02em;
   background-color: var(--uno-color-panel);

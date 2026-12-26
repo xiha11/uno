@@ -1,20 +1,27 @@
-/* 牌桌样式（issue #6）。颜色一律用 App.module.css :root 里 #18 定义的 CSS 变量；
-   桌面宽度优先，手机竖屏的适配由之后的任务做，整体打磨也在之后。 */
+/* 牌桌样式（issue #6；布局整理在 issue #19：满屏高度、内部不滚动，见 .matchTable）。
+   颜色一律用 App.module.css :root 里 #18 定义的 CSS 变量；
+   桌面宽度优先，手机竖屏的适配由之后的任务做。 */
 
-/* 整体：桌区在上，手牌一行在下 */
+/* 整体（issue #19 布局整理）：自上而下依次是最近动作一行（固定高、内部滚动）、
+   桌区（座位围绕中央、弹性占剩余高度）、操作区（固定最小高占位）、手牌一行。
+   牌桌撑满容器（Room.module.css 的 matchView，宽 72rem、高为视口减框架），
+   目标是 1280×720 的桌面窗口从上到下不用滚动全部可见；更矮的窗口整页滚动 */
 .matchTable {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--uno-space-sm);
-  width: min(56rem, 100%);
+  flex: 1 1 auto;
+  width: 100%;
 }
 
-/* 桌区：座位沿椭圆均布（百分比由 tableSeats.ts 计算），中央信息居中 */
+/* 桌区：座位沿椭圆均布（百分比由 tableSeats.ts 计算），中央信息居中；
+   高度弹性（剩余全给桌区），min-height 保底——更矮的窗口交给整页滚动 */
 .table {
   position: relative;
+  flex: 1 1 auto;
   width: 100%;
-  height: 38rem;
+  min-height: 17rem;
 }
 
 .seatLayer {
@@ -22,15 +29,17 @@
   inset: 0;
 }
 
+/* 座位牌紧凑化（issue #19 布局整理）：桌区高度比原来矮，牌子收窄留出桌沿空间，
+   2 到 8 人局沿椭圆互不重叠（椭圆半径不变，见 tableSeats.ts） */
 .seat {
   position: absolute;
   transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.25rem;
-  min-width: 9rem;
-  padding: var(--uno-space-sm);
+  gap: 0.125rem;
+  min-width: 7rem;
+  padding: 0.25rem 0.5rem;
   background-color: var(--uno-color-panel);
   border: 1px dashed rgb(255 255 255 / 35%);
   border-radius: 0.375rem;
@@ -90,12 +99,12 @@
 }
 
 .seatName {
-  font-size: 1rem;
+  font-size: 0.875rem;
   font-weight: 600;
 }
 
 .seatHandCount {
-  font-size: 0.875rem;
+  font-size: 0.75rem;
   opacity: 0.85;
 }
 
@@ -221,15 +230,18 @@
   font-size: 1rem;
 }
 
-/* 选色弹层（issue #10）：万能牌/+4 落地后轮到我选当前颜色时出现在牌桌上方；
-   静态面板，不做遮罩动画（正式动画是之后的任务）。出现期间手牌禁用（见 MatchTable.tsx） */
+/* 选色弹层（issue #10）：万能牌/+4 落地后轮到我选当前颜色。布局整理（issue #19）
+   后它出现在中央牌桌与手牌之间的操作区里（.actionArea），不再放在牌桌顶部——
+   出牌后视线在手牌附近，顶部的那份在 720 高的窗口里根本看不到；
+   标题与按钮收成一行，操作区固定高度内放得下。出现期间手牌禁用（见 MatchTable.tsx） */
 .colorChoice {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: center;
   gap: var(--uno-space-sm);
-  width: 100%;
-  padding: var(--uno-space-sm) var(--uno-space-md);
+  padding: 0.25rem var(--uno-space-md);
   background-color: var(--uno-color-panel);
   border: 2px solid var(--uno-color-text);
   border-radius: 0.5rem;
@@ -237,7 +249,7 @@
 
 .colorChoiceTitle {
   margin: 0;
-  font-size: 1rem;
+  font-size: 0.9375rem;
   font-weight: 600;
 }
 
@@ -253,8 +265,8 @@
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  padding: 0.4rem 0.9rem;
-  font-size: 1rem;
+  padding: 0.3rem 0.75rem;
+  font-size: 0.9375rem;
   font-weight: 600;
   color: #fff;
   border: none;
@@ -288,14 +300,26 @@
   aspect-ratio: 1;
 }
 
-/* 我的操作区：摸牌 / 打出摸到的牌 / 保留 / 摸 N 张，位于手牌上方；
-   固定最小高度，按钮按阶段出现时不把手牌顶得跳动 */
+/* 操作区容器（issue #19 布局整理）：位于中央牌桌与手牌之间，收拢选色弹层、
+   阶段按钮和本地提示。固定最小高度、没有内容时保留占位——按钮按阶段出现/消失、
+   选色弹层来去都不会把手牌和桌区顶得跳动 */
+.actionArea {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+  width: 100%;
+  min-height: 4.5rem;
+}
+
+/* 操作行：摸牌 / 打出摸到的牌 / 保留 / 摸 N 张 / 质疑，按阶段出现在操作区内 */
 .actionRow {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: var(--uno-space-sm);
-  min-height: 2.75rem;
 }
 
 .actionLabel {
@@ -311,25 +335,38 @@
   color: var(--uno-color-error);
 }
 
-/* 我的手牌：一行排开，超出宽度横向滚动、不换行、不收缩卡片 */
+/* 我的手牌（issue #19 布局整理）：一行排开、居中，不出横向滚动条。
+   牌多时自动重叠：每张手牌按钮是可收缩的弹性项（flex-basis = 卡宽、
+   min-width = 露出的那一截），空间不够时除最后一张外均匀收缩，
+   卡面向右溢出盖住相邻按钮的右部——点击区就是露出来的那一截，
+   层叠顺序按 DOM 顺序从左到右递增（后面的牌画在上面、点在上面）。
+   手牌宽度用本行局部变量收紧（5.5rem），给桌区让出高度 */
 .handRow {
+  --uno-card-width-hand: 5.5rem;
+  --uno-hand-gap: 0.25rem;
+
   display: flex;
-  gap: var(--uno-space-sm);
-  width: 100%;
-  padding: var(--uno-space-sm) 0;
-  overflow-x: auto;
-}
-
-.handRow > * {
+  gap: var(--uno-hand-gap);
+  justify-content: center;
   flex-shrink: 0;
+  width: 100%;
+  padding: 0.25rem 0;
 }
 
-/* 手牌是可点的按钮：去掉按钮默认样式，只留卡面本身（高亮/变暗在卡面上） */
+/* 手牌是可点的按钮：去掉按钮默认样式，只留卡面本身（高亮/变暗在卡面上）；
+   收缩下限 2.25rem——露出的部分要够点中、牌面左上角的角标（形状 + 数字/符号，
+   见 CardFace）看得清。最后一张保持完整不收缩 */
 .handCardButton {
+  flex: 0 1 var(--uno-card-width-hand);
+  min-width: 2.25rem;
   padding: 0;
   background: none;
   border: none;
   cursor: pointer;
+}
+
+.handRow > button:last-child {
+  flex-shrink: 0;
 }
 
 /* ===== 动画（issue #19）。只用 CSS 的 animation/keyframes，由组件在事件到达时
@@ -468,8 +505,10 @@
 }
 
 /* 我出的那张牌在手牌区的退出占位：牌淡出并向桌心方向收走，占位宽度同步收缩
-   （负 margin 抵消两侧的 gap），收拢平滑、移除占位时其余牌不跳动 */
+   （负 margin 抵消两侧的 gap，gap 见 .handRow 的 --uno-hand-gap），
+   收拢平滑、移除占位时其余牌不跳动 */
 .leavingCard {
+  flex-shrink: 0;
   pointer-events: none;
   overflow: hidden;
   animation: leaving-slot 0.35s ease-in forwards;
@@ -487,7 +526,7 @@
 
   to {
     width: 0;
-    margin: 0 calc(-1 * var(--uno-space-sm));
+    margin: 0 calc(-1 * var(--uno-hand-gap));
   }
 }
 

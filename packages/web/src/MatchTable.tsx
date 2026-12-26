@@ -19,12 +19,14 @@ import { roomClient } from "./unoClient";
 import appStyles from "./App.module.css";
 import styles from "./MatchTable.module.css";
 
-// 牌桌组件（issue #6 展示 + issue #7/#10/#11 操作 + issue #13 展示项 + issue #19 动画）：
+// 牌桌组件（issue #6 展示 + issue #7/#10/#11 操作 + issue #13 展示项 + #19 动画与桌面布局）：
 // 一份对局视图 + 我的操作。
-// 结构：顶部最近动作提示（可选，显示最近一批事件）、选色弹层（轮到我选颜色时
-// 出现，出现期间手牌不可点）、围桌的座位（其他玩家 + 标「我」的桌边位置 +
-// 只剩一张牌的 UNO 标记）、中央信息区、我的操作区（摸一张 / 打出摸到的牌 +
-// 保留 / 摸 N 张 + 质疑，按阶段出现）、底部我的手牌。
+// 结构（issue #19 布局整理：满屏高度、内部不滚动，自上而下）：
+// 顶部最近动作一行（固定高，内部滚动显示最近一批事件）→ 桌区（围桌的座位：
+// 其他玩家 + 标「我」的桌边位置 + 只剩一张牌的 UNO 标记；中央信息区）→
+// 操作区（中央牌桌与手牌之间，固定最小高占位：选色弹层 + 摸一张 /
+// 打出摸到的牌 + 保留 / 摸 N 张 + 质疑，按阶段出现）→ 底部我的手牌一行
+// （牌多时自动重叠，不出横向滚动条）。
 // 能出的牌高亮、不能出的变暗；点手牌出牌；本地提示（还没轮到你、这张牌不能出）
 // 短暂显示，服务器拒绝（illegal_action）走房间页的错误区块。
 // 动画只用 CSS：对局开始手牌飞入（match_started）、弃牌堆顶新牌滑入（played）、
@@ -336,37 +338,6 @@ export default function MatchTable({
       {events !== undefined && (
         <RecentActions events={events} nicknames={nicknames} meId={meId} />
       )}
-      {/* 选色弹层：万能牌/+4 落地后轮到我选当前颜色；手牌同时禁用（见下方 handRow）。
-          四个按钮用该颜色的底色 + 卡面同款形状标记（灰度下靠形状可辨） */}
-      {choosingColor && (
-        <div
-          className={styles.colorChoice}
-          role="group"
-          aria-label="选择当前颜色"
-        >
-          <p className={styles.colorChoiceTitle}>
-            万能牌已打出，请选择当前颜色
-          </p>
-          <div className={styles.colorChoiceRow}>
-            {CHOICE_COLORS.map((color) => (
-              <button
-                key={color}
-                type="button"
-                className={`${styles.colorChoiceButton} ${styles[`colorChoiceButton_${color}`]}`}
-                aria-label={`选择${COLOR_NAMES[color]}作为当前颜色`}
-                disabled={!connected}
-                onClick={() => {
-                  clearHint();
-                  roomClient.chooseColor(color);
-                }}
-              >
-                <ColorShape color={color} className={styles.colorChoiceShape} />
-                {COLOR_NAMES[color]}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
       <div className={styles.table}>
         <div className={styles.seatLayer}>
           {match.players.map((seat, index) => {
@@ -483,86 +454,125 @@ export default function MatchTable({
         </div>
       </div>
 
-      {/* 我的操作区：按阶段出现（摸一张 / 打出这张牌 + 保留 / 摸 N 张 + 质疑），未连接时禁用 */}
-      {(controls.kind !== "none" ||
-        drawControl.kind === "accept_draw" ||
-        challenge.kind === "challenge") && (
-        <div className={styles.actionRow}>
-          {controls.kind === "draw" && (
-            <button
-              type="button"
-              className={appStyles.primaryButton}
-              disabled={!connected}
-              onClick={() => {
-                clearHint();
-                roomClient.draw();
-              }}
-            >
-              摸一张
-            </button>
-          )}
-          {controls.kind === "play_drawn" && (
-            <>
-              <span className={styles.actionLabel}>刚摸到的牌能出</span>
+      {/* 操作区（issue #19 布局整理）：中央牌桌与手牌之间，固定最小高度占位
+          （见样式 .actionArea），按钮按阶段出现不把手牌顶得跳动。
+          选色弹层也在这里（不再放牌桌顶部，出牌后不用滚动就能看到）：
+          万能牌/+4 落地后轮到我选当前颜色，四个按钮用该颜色的底色 +
+          卡面同款形状标记（灰度下靠形状可辨），出现期间手牌禁用（见 handRow） */}
+      <div className={styles.actionArea}>
+        {choosingColor && (
+          <div
+            className={styles.colorChoice}
+            role="group"
+            aria-label="选择当前颜色"
+          >
+            <p className={styles.colorChoiceTitle}>
+              万能牌已打出，请选择当前颜色
+            </p>
+            <div className={styles.colorChoiceRow}>
+              {CHOICE_COLORS.map((color) => (
+                <button
+                  key={color}
+                  type="button"
+                  className={`${styles.colorChoiceButton} ${styles[`colorChoiceButton_${color}`]}`}
+                  aria-label={`选择${COLOR_NAMES[color]}作为当前颜色`}
+                  disabled={!connected}
+                  onClick={() => {
+                    clearHint();
+                    roomClient.chooseColor(color);
+                  }}
+                >
+                  <ColorShape
+                    color={color}
+                    className={styles.colorChoiceShape}
+                  />
+                  {COLOR_NAMES[color]}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {/* 阶段按钮：摸一张 / 打出这张牌 + 保留 / 摸 N 张 + 质疑，未连接时禁用 */}
+        {(controls.kind !== "none" ||
+          drawControl.kind === "accept_draw" ||
+          challenge.kind === "challenge") && (
+          <div className={styles.actionRow}>
+            {controls.kind === "draw" && (
               <button
                 type="button"
                 className={appStyles.primaryButton}
                 disabled={!connected}
                 onClick={() => {
                   clearHint();
-                  roomClient.playDrawn(controls.drawnCard.id);
+                  roomClient.draw();
                 }}
               >
-                打出这张牌
+                摸一张
               </button>
+            )}
+            {controls.kind === "play_drawn" && (
+              <>
+                <span className={styles.actionLabel}>刚摸到的牌能出</span>
+                <button
+                  type="button"
+                  className={appStyles.primaryButton}
+                  disabled={!connected}
+                  onClick={() => {
+                    clearHint();
+                    roomClient.playDrawn(controls.drawnCard.id);
+                  }}
+                >
+                  打出这张牌
+                </button>
+                <button
+                  type="button"
+                  className={appStyles.button}
+                  disabled={!connected}
+                  onClick={() => {
+                    clearHint();
+                    roomClient.keepDrawn();
+                  }}
+                >
+                  保留
+                </button>
+              </>
+            )}
+            {/* 被迫摸牌轮到我回应：可以立刻接受，不必等超时；这次摸牌由 +4 造成时
+                还可以质疑（质疑是我的第一个动作，先按质疑就不用再摸） */}
+            {drawControl.kind === "accept_draw" && (
+              <button
+                type="button"
+                className={appStyles.primaryButton}
+                disabled={!connected}
+                onClick={() => {
+                  clearHint();
+                  roomClient.acceptDraw();
+                }}
+              >
+                摸 {drawControl.count} 张
+              </button>
+            )}
+            {/* 质疑刚才的 +4：成功则出牌者收回 +4 摸 4 张，失败则我摸 6 张并跳过回合 */}
+            {challenge.kind === "challenge" && (
               <button
                 type="button"
                 className={appStyles.button}
                 disabled={!connected}
                 onClick={() => {
                   clearHint();
-                  roomClient.keepDrawn();
+                  roomClient.challenge();
                 }}
               >
-                保留
+                质疑
               </button>
-            </>
-          )}
-          {/* 被迫摸牌轮到我回应：可以立刻接受，不必等超时；这次摸牌由 +4 造成时
-              还可以质疑（质疑是我的第一个动作，先按质疑就不用再摸） */}
-          {drawControl.kind === "accept_draw" && (
-            <button
-              type="button"
-              className={appStyles.primaryButton}
-              disabled={!connected}
-              onClick={() => {
-                clearHint();
-                roomClient.acceptDraw();
-              }}
-            >
-              摸 {drawControl.count} 张
-            </button>
-          )}
-          {/* 质疑刚才的 +4：成功则出牌者收回 +4 摸 4 张，失败则我摸 6 张并跳过回合 */}
-          {challenge.kind === "challenge" && (
-            <button
-              type="button"
-              className={appStyles.button}
-              disabled={!connected}
-              onClick={() => {
-                clearHint();
-                roomClient.challenge();
-              }}
-            >
-              质疑
-            </button>
-          )}
-        </div>
-      )}
-      {/* 本地操作提示的固定占位：内容变化时读屏播报（aria-live="polite"） */}
-      <p className={styles.actionHint} aria-live="polite">
-        {hint ?? ""}
-      </p>
+            )}
+          </div>
+        )}
+        {/* 本地操作提示的固定占位：内容变化时读屏播报（aria-live="polite"） */}
+        <p className={styles.actionHint} aria-live="polite">
+          {hint ?? ""}
+        </p>
+      </div>
       {/* 我的手牌：按 match.hand 的顺序（服务器已排好）一行排开；
           能出的 playable、不能出的 dimmed，点牌出牌（见 handleCardClick）；
           选色弹层出现期间整行禁用（先选颜色才能继续出牌）。

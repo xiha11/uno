@@ -197,6 +197,46 @@ function WildMark({ className }: { className: string }) {
   );
 }
 
+// 牌面左上角的角标（issue #19 桌面布局整理）：手牌重叠后每张只露出左边一截，
+// 角标让不完整露出的牌也能认出牌面——有颜色的牌 = 形状 + 数字/文字（或符号小图），
+// 万能牌 = 四色标记，+4 = 「+4」文字。属于 aria-hidden 的牌面内容，读屏仍走 aria-label。
+function CornerMark({ card }: { card: Card }) {
+  switch (card.kind) {
+    case "number":
+      return (
+        <>
+          <ColorShape color={card.color} className={styles.cornerShape} />
+          <span className={styles.cornerText}>{card.value}</span>
+        </>
+      );
+    case "skip":
+      return (
+        <>
+          <ColorShape color={card.color} className={styles.cornerShape} />
+          <SkipGlyph className={styles.cornerGlyph} />
+        </>
+      );
+    case "reverse":
+      return (
+        <>
+          <ColorShape color={card.color} className={styles.cornerShape} />
+          <ReverseGlyph className={styles.cornerGlyph} />
+        </>
+      );
+    case "draw_two":
+      return (
+        <>
+          <ColorShape color={card.color} className={styles.cornerShape} />
+          <span className={styles.cornerText}>+2</span>
+        </>
+      );
+    case "wild":
+      return <WildMark className={styles.cornerWildMark} />;
+    case "wild_draw_four":
+      return <span className={styles.cornerText}>+4</span>;
+  }
+}
+
 function FaceContent({ card }: { card: Card }) {
   switch (card.kind) {
     case "number":
@@ -254,11 +294,11 @@ export default function CardFace({
     >
       {/* 牌面内容整体对读屏隐藏，避免和 aria-label 重复朗读 */}
       <div className={styles.face} aria-hidden="true">
-        {/* 颜色形状标记出现在两处：左上角标 + 中央内容旁；万能牌没有颜色，
-            两处都不放，中央的四色标记和（+4 的）文字足以辨认 */}
-        {!isWild && (
-          <ColorShape color={card.color} className={styles.cornerShape} />
-        )}
+        {/* 左上角角标（形状 + 数字/符号；万能牌是四色标记、+4 是文字），
+            手牌重叠时靠它认牌；中央内容旁的第二枚形状标记照旧 */}
+        <div className={styles.cornerMark}>
+          <CornerMark card={card} />
+        </div>
         <div className={styles.center}>
           {!isWild && (
             <ColorShape color={card.color} className={styles.centerShape} />
