@@ -769,6 +769,8 @@ describe("换牌那次出牌与 UNO 窗口", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
+      // 换牌那次出牌的窗口不是 UNO 窗口（打出者不需要报也不会被抓）
+      unoPending: false,
     });
     // 打出者不需要报 UNO：没有动作；抓 UNO 也被拒
     expect(getLegalActions(afterSwap, "p1")).toEqual([]);

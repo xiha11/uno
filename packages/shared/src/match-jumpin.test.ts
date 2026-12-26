@@ -233,6 +233,8 @@ describe("跳牌窗口的打开", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
+      // 不是 UNO 窗口：打出者手里还有 6 张
+      unoPending: false,
     });
     // 下一位在窗口期间不能行动
     expect(submitAction(opened.match, "p2", { type: "draw" })).toEqual({
@@ -269,6 +271,8 @@ describe("跳牌窗口的打开", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
+      // 不是 UNO 窗口：打出的不是倒数第二张
+      unoPending: false,
     });
     // 窗口关闭前跳过的效果不结算：下一位不能行动
     expect(submitAction(opened.match, "p2", { type: "draw" })).toEqual({
@@ -346,6 +350,7 @@ describe("跳牌窗口的打开", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
+      unoPending: true,
     });
 
     // 种子 13：p1 打出倒数第二张的是万能牌——选色后开窗，但万能牌不能跳
@@ -397,6 +402,7 @@ describe("跳牌窗口的打开", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: false,
+      unoPending: true,
     });
   });
 });
@@ -437,6 +443,8 @@ describe("跳牌的合法性", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
+      // 不是 UNO 窗口：p1 跳入后还有 4 张
+      unoPending: false,
     });
     expect(view.players.find((seat) => seat.playerId === "p1")?.handCount).toBe(
       before.hand.length - 1,
@@ -465,10 +473,14 @@ describe("跳牌的合法性", () => {
     const view = getView(result.match, "p1");
     expect(view.phase).toBe("response_window");
     expect(view.currentPlayerId).toBe("p1");
+    const p1Count =
+      view.players.find((seat) => seat.playerId === "p1")?.handCount ?? 0;
     expect(view.responseWindow).toEqual({
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
+      // 是不是 UNO 窗口取决于跳入者跳入后剩几张（种子事实，从视图读）
+      unoPending: p1Count === 1,
     });
   });
 
@@ -552,6 +564,7 @@ describe("跳牌的合法性", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: false,
+      unoPending: true,
     });
     expect(getLegalActions(window, "p1")).toEqual([{ type: "call_uno" }]);
     expect(getLegalActions(window, "p2")).toEqual([
@@ -623,6 +636,8 @@ describe("跳牌之后", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
+      // 跳入者跳入后只剩 1 张：新窗口就是 UNO 窗口
+      unoPending: true,
     });
     // 跳入者可以报 UNO，别人可以抓他（新顶 green-8-1 的另一张 green-8-2 已在弃牌堆，没人能跳）
     expect(getLegalActions(played.match, "p1")).toEqual([{ type: "call_uno" }]);
@@ -640,6 +655,7 @@ describe("跳牌之后", () => {
       playerId: "p1",
       unoCalled: true,
       jumpIn: true,
+      unoPending: true,
     });
   });
 
@@ -707,6 +723,174 @@ describe("跳牌之后", () => {
     );
   });
 
+  it("跳牌打断了 UNO 窗口：原来没报 UNO 的打出者既不能补报，也不会被抓（钉住现状）", () => {
+    // 种子 24（kw0）：窗口顶 green-7-2 是 p2 打出的倒数第二张（UNO 窗口，还没报），
+    // p1 手里有 green-7-1 能跳入——跳入后窗口被新窗口顶掉。
+    // 主会话决定保持现状：跳牌打断了窗口，原来打出者的报 UNO 义务随之解除
+    //（既不能补报，也不会被抓）；新窗口是跳入者 p1 的窗口。
+    const { match, cardId } = driveToJumpableWindow(24);
+    // 跳入前的窗口确实是 p2 的 UNO 窗口
+    const before = getView(match, "p1");
+    expect(before.responseWindow).toEqual({
+      playerId: "p2",
+      unoCalled: false,
+      jumpIn: true,
+      unoPending: true,
+    });
+    expect(getLegalActions(match, "p2")).toEqual([{ type: "call_uno" }]);
+    const played = submitAction(match, "p1", { type: "play", cardId });
+    if (!played.ok) {
+      throw new Error(`合法动作被拒：${played.reason}`);
+    }
+    // 新窗口是跳入者 p1 的（顶牌换成 green-7-1）
+    const view = getView(played.match, "p1");
+    expect(view.phase).toBe("response_window");
+    expect(view.currentPlayerId).toBe("p1");
+    expect(view.discardTop).toEqual({
+      id: "green-7-1",
+      kind: "number",
+      color: "green",
+      value: 7,
+    });
+    // p2 补报 UNO 被拒；抓 p2 的 UNO 也被拒；状态都不变
+    expect(submitAction(played.match, "p2", { type: "call_uno" })).toEqual({
+      ok: false,
+      reason: "wrong_phase",
+    });
+    expect(
+      submitAction(played.match, "p1", {
+        type: "catch_uno",
+        targetPlayerId: "p2",
+      }),
+    ).toEqual({ ok: false, reason: "wrong_phase" });
+    expect(getView(played.match, "p1")).toEqual(view);
+  });
+
+  it("叠加链上的窗口里跳入同面的 +2：跳入带上窗口里的累计张数，累计不清零（叠加+跳牌同开）", () => {
+    // 种子 30（叠加+跳牌同开，三人局，一次性扫描）：某人打出 +2（累计 2），
+    // 窗口到期后 p3 用自己的 +2 叠加（累计 4），p3 的 +2 落地又开跳牌窗口，
+    // p1 用同面的 +2 跳入——跳入落地时必须带上窗口里的累计 2（加跳入那张自己的 2），
+    // 窗口关闭后累计是 2 + 2 + 2 = 6，而不是把窗口累计当 0 得到的 2。
+    let current = createMatch({
+      seed: 30,
+      houseRules: { stacking: true, sevenZero: false, jumpIn: true },
+      players: [
+        { playerId: "p1", isAi: false },
+        { playerId: "p2", isAi: false },
+        { playerId: "p3", isAi: false },
+      ],
+    });
+    // 第 1 步：p1 在等待出牌且手里有能出的 +2（不是倒数第二张）时出它，其余照常推进
+    let firstActor = "";
+    for (let step = 0; step < MAX_STEPS; step += 1) {
+      const view = getView(current, "p1");
+      if (view.phase === "finished") {
+        throw new Error("对局在打出第一张 +2 之前就结束了");
+      }
+      if (
+        view.phase === "awaiting_play" &&
+        view.currentPlayerId === "p1" &&
+        view.hand.length > 1
+      ) {
+        const plusTwo = getLegalActions(current, "p1").find(
+          (action): action is Extract<MatchAction, { type: "play" }> =>
+            action.type === "play" &&
+            view.hand.find((card) => card.id === action.cardId)?.kind ===
+              "draw_two",
+        );
+        if (plusTwo !== undefined) {
+          const played = submitAction(current, "p1", plusTwo);
+          if (!played.ok) {
+            throw new Error(`合法动作被拒：${played.reason}`);
+          }
+          firstActor = "p1";
+          current = played.match;
+          break;
+        }
+      }
+      const result = stepMatch(current);
+      if (!result.ok) {
+        throw new Error("策略提交了非法动作");
+      }
+      current = result.match;
+    }
+    expect(firstActor).not.toBe("");
+    // 第一张 +2 开了跳牌窗口，到期关闭：被指到的玩家带着累计 2 进入等待摸牌回应
+    let view = getView(current, "p1");
+    if (view.phase === "response_window") {
+      const expired = expireResponseWindow(current);
+      if (!expired.ok) {
+        throw new Error(`窗口到期被拒：${expired.reason}`);
+      }
+      current = expired.match;
+    }
+    view = getView(current, "p1");
+    expect(view.phase).toBe("awaiting_draw_response");
+    expect(view.pendingDraw).toEqual({ count: 2, canChallenge: false });
+    // 第 2 步：被指到的玩家用自己的 +2 叠加（累计 4），他的 +2 落地又开窗口
+    const stacker = view.currentPlayerId;
+    const stack = getLegalActions(current, stacker).find(
+      (action): action is Extract<MatchAction, { type: "stack" }> =>
+        action.type === "stack" &&
+        getView(current, stacker).hand.find((card) => card.id === action.cardId)
+          ?.kind === "draw_two",
+    );
+    if (stack === undefined) {
+      throw new Error("局面不对：被指到的玩家手里没有能接的 +2");
+    }
+    const stacked = submitAction(current, stacker, stack);
+    if (!stacked.ok) {
+      throw new Error(`合法动作被拒：${stacked.reason}`);
+    }
+    current = stacked.match;
+    // 第 3 步：叠加者的 +2 的窗口里，找一个能用同面 +2 跳入的玩家跳入
+    view = getView(current, "p1");
+    expect(view.phase).toBe("response_window");
+    const actor = view.currentPlayerId;
+    let jumped = false;
+    for (const seat of view.players) {
+      if (seat.playerId === actor) {
+        continue;
+      }
+      const jump = getLegalActions(current, seat.playerId).find(
+        (action): action is Extract<MatchAction, { type: "play" }> =>
+          action.type === "play" &&
+          getView(current, seat.playerId).hand.find(
+            (card) => card.id === action.cardId,
+          )?.kind === "draw_two",
+      );
+      if (jump === undefined) {
+        continue;
+      }
+      const result = submitAction(current, seat.playerId, jump);
+      if (!result.ok) {
+        throw new Error(`合法动作被拒：${result.reason}`);
+      }
+      // 跳入者的 +2 也开了窗口，到期关闭后结算累计
+      const expired = expireResponseWindow(result.match);
+      if (!expired.ok) {
+        throw new Error(`窗口到期被拒：${expired.reason}`);
+      }
+      current = expired.match;
+      jumped = true;
+      break;
+    }
+    expect(jumped).toBe(true);
+    // 累计 2（第一张 +2）+ 2（叠加）+ 2（跳入）= 6，轮到跳入者的下一位
+    view = getView(current, "p1");
+    expect(view.phase).toBe("awaiting_draw_response");
+    expect(view.pendingDraw).toEqual({ count: 6, canChallenge: false });
+    // 接受摸牌摸掉累计的 6 张
+    const acceptor = view.currentPlayerId;
+    const accepted = submitAction(current, acceptor, { type: "accept_draw" });
+    if (!accepted.ok) {
+      throw new Error(`合法动作被拒：${accepted.reason}`);
+    }
+    expect(accepted.events).toEqual([
+      { type: "drew", playerId: acceptor, count: 6 },
+    ]);
+  });
+
   it("跳入的是自己的最后一张：直接获胜，不开窗口", () => {
     // 种子 132（kw1）：窗口顶 blue-9-2（p2 打出，backward），p1 手里只有 blue-9-1
     const { match, jumperId, cardId } = driveToJumpableWindow(132, true);
@@ -746,6 +930,8 @@ describe("连续跳牌与两人同时跳", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
+      // 不是 UNO 窗口：p1 跳入后还有 4 张
+      unoPending: false,
     });
     const beforeLate = getView(jumped.match, "p2");
     const late = submitAction(jumped.match, "p2", {
@@ -758,9 +944,10 @@ describe("连续跳牌与两人同时跳", () => {
   });
 
   it("连续跳牌：两次跳牌各开一次窗口，每次都按当时的顶牌校验", () => {
-    // 种子 34：能跳就跳的策略下整局出现 3 次跳牌机会（一次性扫描）。
+    // 种子 10：能跳就跳的策略下整局出现 2 次以上跳牌机会（一次性扫描；
+    // 旧种子 34 在「首张跳过跳起始玩家」修复后轨迹变了）。
     // 逐个跳入并断言每次都为跳入者重开窗口、unoCalled 重置。
-    let current = twoPlayerMatch(34);
+    let current = twoPlayerMatch(10);
     let jumps = 0;
     for (let step = 0; step < MAX_STEPS && jumps < 2; step += 1) {
       const view = getView(current, "p1");
@@ -788,10 +975,15 @@ describe("连续跳牌与两人同时跳", () => {
       // 每次跳牌都为跳入者重开窗口
       expect(view2.phase).toBe("response_window");
       expect(view2.currentPlayerId).toBe(jumper.playerId);
+      const jumperCount =
+        view2.players.find((seat) => seat.playerId === jumper.playerId)
+          ?.handCount ?? 0;
       expect(view2.responseWindow).toEqual({
         playerId: jumper.playerId,
         unoCalled: false,
         jumpIn: true,
+        // 是不是 UNO 窗口取决于跳入者跳入后剩几张（从视图读）
+        unoPending: jumperCount === 1,
       });
       current = jumped.match;
     }
@@ -895,16 +1087,17 @@ describe("整局回归：跳牌开启", () => {
   }
 
   it("「永远挑第一个」和「随机挑」策略下各取连续种子都能在 3000 次动作内结束", () => {
-    // 种子 5-9 是一次性扫描出来的连续段：两种策略、两人和四人局全部在
-    // 3000 次动作内结束（随机策略最慢 2953；个别种子随机策略打不完是慢局
-    // 不是死局，与叠加段整局回归的说明一致，见 match-actions.test.ts）。
+    // 种子 13-17 是一次性扫描出来的连续段：两种策略、两人和四人局全部在
+    // 3000 次动作内结束（修复「跳牌窗口里混进报 UNO」后随机策略的轨迹变了，
+    // 在新规则下重扫；个别种子随机策略打不完是慢局不是死局，
+    // 与叠加段整局回归的说明一致，见 match-actions.test.ts）。
     for (const strategy of ["jump", "random"] as const) {
       for (const [seed, count] of [
-        [5, 2],
-        [6, 2],
-        [7, 2],
-        [8, 4],
-        [9, 4],
+        [13, 2],
+        [14, 2],
+        [15, 2],
+        [16, 4],
+        [17, 4],
       ] as const) {
         expect(playToFinish(seed, count, strategy, 3000)).not.toBeNull();
       }
@@ -1064,6 +1257,7 @@ describe("整局回归：跳牌开启", () => {
             "jumpIn",
             "playerId",
             "unoCalled",
+            "unoPending",
           ]);
           // 窗口里打出者的合法动作是报 UNO（或空），别人的是跳牌和抓 UNO：
           // 每个视图的 legalActions 只属于自己的身份
