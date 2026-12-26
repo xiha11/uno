@@ -12,7 +12,7 @@ import type { RandomSource } from "./random.js";
 // 返回的动作一定在视图的 legalActions 里，没有需要做的事就返回 null。
 // 各条规则和并列取舍的说明见 notes/handoff.md「#12 AI 贪心策略」。
 
-/** 质疑的分母：可以质疑时用注入的随机源以 1/3 的概率质疑 */
+/** 质疑的分母：没有能叠加的牌且可以质疑时，用注入的随机源以 1/3 的概率质疑 */
 const CHALLENGE_ONE_IN = 3;
 
 /** 万能牌和 +4 没有颜色；做成类型守卫，排除后剩下的牌都带颜色 */
@@ -152,23 +152,24 @@ function chooseChoiceAction(view: MatchView): MatchAction | null {
 }
 
 /**
- * 等待摸牌回应：可以质疑时先用注入的随机源掷 1/3 概率决定质疑；
- * 不质疑时能叠加就叠加（取 legalActions 里的第一张，即 sortHand 序最前的）；
- * 否则接受摸牌（与规格超时表的默认动作一致）。
+ * 等待摸牌回应：规格「叠加：有能叠加的牌就叠加。质疑：以 1/3 的概率质疑」——
+ * 先叠加（取 legalActions 里的第一张，即 sortHand 序最前的，不消耗随机数）；
+ * 没有能叠加的牌且可以质疑时，才用注入的随机源掷 1/3 概率决定质疑；
+ * 不质疑就接受摸牌（与规格超时表的默认动作一致）。
  */
 function chooseDrawResponseAction(
   view: MatchView,
   random: RandomSource,
 ): MatchAction {
+  const stack = view.legalActions.find((action) => action.type === "stack");
+  if (stack !== undefined) {
+    return stack;
+  }
   const canChallenge =
     view.pendingDraw?.canChallenge === true &&
     view.legalActions.some((action) => action.type === "challenge");
   if (canChallenge && random.nextInt(CHALLENGE_ONE_IN) === 0) {
     return { type: "challenge" };
-  }
-  const stack = view.legalActions.find((action) => action.type === "stack");
-  if (stack !== undefined) {
-    return stack;
   }
   return { type: "accept_draw" };
 }
