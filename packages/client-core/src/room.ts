@@ -1,4 +1,4 @@
-import type { ErrorMessage, RoomSnapshot } from "@uno/shared";
+import { ERROR_CODES, type ErrorMessage, type RoomSnapshot } from "@uno/shared";
 import type { UnoClient } from "./client.js";
 import type { CredentialStorage } from "./storage.js";
 
@@ -27,6 +27,8 @@ export interface RoomClient {
   onRoomChange(listener: (room: RoomSnapshot | undefined) => void): () => void;
   /** 订阅被房主移出（kicked）；与主动离开区分开，界面据此提示并回首页 */
   onKicked(listener: () => void): () => void;
+  /** 订阅房间空闲过期（room_expired）；凭据与房间状态已被清除，界面据此提示并回首页 */
+  onRoomExpired(listener: () => void): () => void;
   /** 订阅服务器拒绝等错误消息（房间码不存在、房间已满等），返回取消订阅函数 */
   onError(listener: (error: ErrorMessage) => void): () => void;
 }
@@ -37,10 +39,20 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   const roomListeners = new Set<(next: RoomSnapshot | undefined) => void>();
   const errorListeners = new Set<(error: ErrorMessage) => void>();
   const kickedListeners = new Set<() => void>();
+  const expiredListeners = new Set<() => void>();
 
   function notifyRoom(next: RoomSnapshot | undefined): void {
     for (const listener of roomListeners) {
       listener(next);
+    }
+  }
+
+  // 房间终结类通知的共用清理：凭据失效、快照清空并通知（快照原本就为空时不重复通知）
+  function forgetRoom(): void {
+    credentialStorage.clear();
+    if (room !== undefined) {
+      room = undefined;
+      notifyRoom(undefined);
     }
   }
 
@@ -55,6 +67,14 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   });
 
   client.onMessageType("error", (message) => {
+    // 房间空闲过期不是请求被拒，是房间终结通知：单独处理，不进通用错误通道
+    if (message.code === ERROR_CODES.ROOM_EXPIRED) {
+      forgetRoom();
+      for (const listener of expiredListeners) {
+        listener();
+      }
+      return;
+    }
     for (const listener of errorListeners) {
       listener(message);
     }
@@ -62,11 +82,7 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
 
   client.onMessageType("kicked", () => {
     // 被移出后凭据失效：清掉，之后可以凭房间码再次加入
-    credentialStorage.clear();
-    if (room !== undefined) {
-      room = undefined;
-      notifyRoom(undefined);
-    }
+    forgetRoom();
     for (const listener of kickedListeners) {
       listener();
     }
@@ -110,6 +126,12 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
       kickedListeners.add(listener);
       return () => {
         kickedListeners.delete(listener);
+      };
+    },
+    onRoomExpired(listener) {
+      expiredListeners.add(listener);
+      return () => {
+        expiredListeners.delete(listener);
       };
     },
     onError(listener) {

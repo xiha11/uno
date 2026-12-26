@@ -184,4 +184,37 @@ describe("错误消息", () => {
       },
     ]);
   });
+
+  it("room_expired 是房间终结通知，不进通用错误通道", () => {
+    const { transport, rooms } = setup();
+    const errors: ErrorMessage[] = [];
+    rooms.onError((error) => errors.push(error));
+    transport.fireText(
+      '{"type":"error","code":"room_expired","message":"房间因长时间空闲已关闭"}',
+    );
+    expect(errors).toEqual([]);
+  });
+});
+
+describe("房间过期", () => {
+  it("收到 room_expired 后凭据被清除、房间状态被清空并通知订阅者，过期通道也被通知", () => {
+    const { transport, rooms, credentialStorage } = setup();
+    transport.fireText('{"type":"room_joined","credential":"cred-1"}');
+    transport.fireText(
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
+    );
+    expect(credentialStorage.read()).toBe("cred-1");
+    const updates: Array<RoomSnapshot | undefined> = [];
+    rooms.onRoomChange((room) => updates.push(room));
+    const expirations: Array<undefined> = [];
+    rooms.onRoomExpired(() => expirations.push(undefined));
+
+    transport.fireText(
+      '{"type":"error","code":"room_expired","message":"房间因长时间空闲已关闭"}',
+    );
+    expect(credentialStorage.read()).toBeUndefined();
+    expect(rooms.getRoom()).toBeUndefined();
+    expect(updates).toEqual([undefined]);
+    expect(expirations).toHaveLength(1);
+  });
 });
