@@ -1,0 +1,46 @@
+/* 结算页样式：颜色与间距用 App.module.css :root 的全局 CSS 变量。 */
+.resultPanel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--uno-space-md);
+  width: min(24rem, 100%);
+  padding: var(--uno-space-md);
+  border-radius: 0.75rem;
+  background-color: var(--uno-color-panel);
+}
+
+.winnerText {
+  margin: 0;
+  font-size: 1.75rem;
+  letter-spacing: 0.05em;
+}
+
+.rankList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uno-space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rankRow {
+  display: flex;
+  align-items: center;
+  gap: var(--uno-space-sm);
+}
+
+.rankPosition {
+  min-width: 4.5em;
+  font-weight: 600;
+  text-align: right;
+}
+
+.rankName {
+  font-size: 1.125rem;
+}
+
+.rankHandCount {
+  opacity: 0.8;
+}
