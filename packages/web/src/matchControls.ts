@@ -11,13 +11,36 @@ export type HandCardState = "playable" | "dimmed" | "normal";
  * 我的手牌每张的显示状态，按牌 id 索引。
  * 轮到我且在等待出牌阶段：能出的牌 playable（legalActions 里的 play 动作），
  * 其余 dimmed；轮到我且在等待出摸到的牌阶段：刚摸到的那张 playable，其余正常；
- * 其它情况（不轮到我、已结束等）全部正常。
+ * 响应窗口且能跳牌（窗口可跳、legalActions 里有 play 动作）：能跳的牌
+ * playable，其余 dimmed；其它情况（窗口里不能跳、不轮到我、已结束等）全部正常。
  */
 export function handCardStates(
   match: MatchView,
   meId: string,
 ): Map<string, HandCardState> {
   const states = new Map<string, HandCardState>();
+  // 响应窗口（issue #16 跳牌）：规则引擎保证窗口里给我的 legalActions 只含
+  // 我能跳的牌的 play（和抓 UNO），能跳就高亮这些牌、其余变暗；不能跳
+  // （窗口不可跳或没有 play 动作）时手牌维持原样，不打扰等待
+  if (match.phase === "response_window") {
+    const playable = new Set(
+      match.legalActions
+        .filter((action) => action.type === "play")
+        .map((action) => action.cardId),
+    );
+    const canJump = match.responseWindow?.jumpIn === true && playable.size > 0;
+    for (const card of match.hand) {
+      states.set(
+        card.id,
+        canJump && playable.has(card.id)
+          ? "playable"
+          : canJump
+            ? "dimmed"
+            : "normal",
+      );
+    }
+    return states;
+  }
   const myTurn = match.currentPlayerId === meId;
   if (myTurn && match.phase === "awaiting_play") {
     const playable = new Set(
@@ -121,4 +144,31 @@ export function challengeControl(
     match.legalActions.some((action) => action.type === "challenge") &&
     match.pendingDraw?.canChallenge === true;
   return allowed ? { kind: "challenge" } : { kind: "none" };
+}
+
+/**
+ * 响应窗口期间操作区的等待提示；不该显示时是 undefined。
+ * 只在可跳的窗口（responseWindow.jumpIn 为 true）里显示——跳牌房规关闭时
+ * 界面没有任何变化（UNO 窗口的等待与报/抓 UNO 按钮由之后的一段负责）。
+ * 三种文案：我能跳（legalActions 里有 play 动作）；我不能跳、也不是这次
+ * 窗口的出牌者；我是这次窗口的出牌者（还没报 UNO 时预告报 UNO 按钮）。
+ */
+export function responseWindowHint(
+  match: MatchView,
+  meId: string,
+): string | undefined {
+  if (match.phase !== "response_window") {
+    return undefined;
+  }
+  const window = match.responseWindow;
+  if (window === undefined || !window.jumpIn) {
+    return undefined;
+  }
+  if (window.playerId === meId) {
+    return window.unoCalled
+      ? "等待其他玩家回应…"
+      : "等待其他玩家回应…（报 UNO 的按钮随后可用）";
+  }
+  const canJump = match.legalActions.some((action) => action.type === "play");
+  return canJump ? "可以跳牌！点高亮的牌抢先打出" : "其他玩家可以跳牌，稍等…";
 }

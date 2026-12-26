@@ -5,6 +5,7 @@ import {
   challengeControl,
   handCardStates,
   matchControls,
+  responseWindowHint,
   shouldChooseColor,
 } from "./matchControls";
 
@@ -376,5 +377,158 @@ describe("该不该显示「质疑」按钮", () => {
         kind: "none",
       });
     }
+  });
+});
+
+// 响应窗口（issue #16 跳牌）：窗口是出牌者的（currentPlayerId 是窗口出牌者），
+// 我的 legalActions 里只有能跳的牌的 play（和 catch_uno）。样本里弃牌堆顶是
+// red5，手里另一张同色同数字的牌能跳。
+const red5Jump: Card = {
+  id: "red-5-2",
+  kind: "number",
+  color: "red",
+  value: 5,
+};
+const red5Third: Card = {
+  id: "red-5-3",
+  kind: "number",
+  color: "red",
+  value: 5,
+};
+const catchUnoAction: MatchAction = { type: "catch_uno", targetPlayerId: "p2" };
+
+// 窗口视图样本：跳牌窗口开着，出牌者是 p2；默认我不能跳（只有抓 UNO 动作）。
+function windowView(overrides: Partial<MatchView>): MatchView {
+  return matchView({
+    phase: "response_window",
+    currentPlayerId: "p2",
+    discardTop: red5,
+    legalActions: [catchUnoAction],
+    responseWindow: { playerId: "p2", unoCalled: false, jumpIn: true },
+    ...overrides,
+  });
+}
+
+describe("响应窗口期间的手牌状态", () => {
+  it("窗口可跳、我的 legalActions 里有 play：能跳的牌 playable，其余 dimmed", () => {
+    const view = windowView({
+      hand: [red5Jump, blue7, wild],
+      legalActions: [{ type: "play", cardId: "red-5-2" }, catchUnoAction],
+    });
+    const states = handCardStates(view, "p1");
+    expect(states.get("red-5-2")).toBe("playable");
+    expect(states.get("blue-7-1")).toBe("dimmed");
+    expect(states.get("wild-1")).toBe("dimmed");
+  });
+
+  it("窗口可跳、两张牌都能跳：两张都 playable", () => {
+    const view = windowView({
+      hand: [red5Jump, red5Third, wild],
+      legalActions: [
+        { type: "play", cardId: "red-5-2" },
+        { type: "play", cardId: "red-5-3" },
+        catchUnoAction,
+      ],
+    });
+    const states = handCardStates(view, "p1");
+    expect(states.get("red-5-2")).toBe("playable");
+    expect(states.get("red-5-3")).toBe("playable");
+    expect(states.get("wild-1")).toBe("dimmed");
+  });
+
+  it("窗口可跳但我不能跳（只有抓 UNO 动作）：全部正常显示", () => {
+    const view = windowView({ hand: [red5Jump, blue7] });
+    const states = handCardStates(view, "p1");
+    expect(states.get("red-5-2")).toBe("normal");
+    expect(states.get("blue-7-1")).toBe("normal");
+  });
+
+  it("窗口不可跳（jumpIn 为 false，比如 UNO 窗口）：全部正常显示", () => {
+    const view = windowView({
+      hand: [red5Jump, blue7],
+      responseWindow: { playerId: "p2", unoCalled: false, jumpIn: false },
+    });
+    const states = handCardStates(view, "p1");
+    expect(states.get("red-5-2")).toBe("normal");
+    expect(states.get("blue-7-1")).toBe("normal");
+  });
+
+  it("我是窗口出牌者（legalActions 是 call_uno）：全部正常显示", () => {
+    const view = windowView({
+      currentPlayerId: "p1",
+      hand: [red5Jump, blue7],
+      legalActions: [{ type: "call_uno" }],
+      responseWindow: { playerId: "p1", unoCalled: false, jumpIn: true },
+    });
+    const states = handCardStates(view, "p1");
+    expect(states.get("red-5-2")).toBe("normal");
+    expect(states.get("blue-7-1")).toBe("normal");
+  });
+
+  it("不在窗口时和原来一样：等待出牌阶段照旧高亮能出的牌", () => {
+    const view = matchView({
+      hand: [red5, blue7, wild],
+      legalActions: [{ type: "play", cardId: "red-5-1" }, { type: "draw" }],
+    });
+    const states = handCardStates(view, "p1");
+    expect(states.get("red-5-1")).toBe("playable");
+    expect(states.get("blue-7-1")).toBe("dimmed");
+    expect(states.get("wild-1")).toBe("dimmed");
+  });
+});
+
+describe("响应窗口期间的等待提示", () => {
+  it("我能跳：提示点高亮的牌抢先打出", () => {
+    const view = windowView({
+      legalActions: [{ type: "play", cardId: "red-5-2" }, catchUnoAction],
+    });
+    expect(responseWindowHint(view, "p1")).toBe("可以跳牌！点高亮的牌抢先打出");
+  });
+
+  it("我不能跳、也不是这次窗口的出牌者：提示等其他玩家跳牌", () => {
+    const view = windowView({});
+    expect(responseWindowHint(view, "p1")).toBe("其他玩家可以跳牌，稍等…");
+  });
+
+  it("我是这次窗口的出牌者、还没报 UNO：提示等待回应，并预告报 UNO 按钮", () => {
+    const view = windowView({
+      currentPlayerId: "p1",
+      legalActions: [{ type: "call_uno" }],
+      responseWindow: { playerId: "p1", unoCalled: false, jumpIn: true },
+    });
+    expect(responseWindowHint(view, "p1")).toBe(
+      "等待其他玩家回应…（报 UNO 的按钮随后可用）",
+    );
+  });
+
+  it("我是这次窗口的出牌者、已报过 UNO：只提示等待回应", () => {
+    const view = windowView({
+      currentPlayerId: "p1",
+      legalActions: [],
+      responseWindow: { playerId: "p1", unoCalled: true, jumpIn: true },
+    });
+    expect(responseWindowHint(view, "p1")).toBe("等待其他玩家回应…");
+  });
+
+  it("不在窗口：不显示提示", () => {
+    expect(
+      responseWindowHint(matchView({ currentPlayerId: "p2" }), "p1"),
+    ).toBeUndefined();
+    expect(
+      responseWindowHint(matchView({ currentPlayerId: "p1" }), "p1"),
+    ).toBeUndefined();
+  });
+
+  it("窗口不可跳（jumpIn 为 false 的 UNO 窗口）：不显示提示，包括我是出牌者", () => {
+    const others = windowView({
+      responseWindow: { playerId: "p2", unoCalled: false, jumpIn: false },
+    });
+    expect(responseWindowHint(others, "p1")).toBeUndefined();
+    const me = windowView({
+      currentPlayerId: "p1",
+      legalActions: [{ type: "call_uno" }],
+      responseWindow: { playerId: "p1", unoCalled: false, jumpIn: false },
+    });
+    expect(responseWindowHint(me, "p1")).toBeUndefined();
   });
 });
