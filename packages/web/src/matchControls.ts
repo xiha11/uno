@@ -42,9 +42,7 @@ export function handCardStates(
 
 /** 此刻我的操作区该显示什么 */
 export type MatchControls =
-  | { kind: "draw" }
-  | { kind: "play_drawn"; drawnCard: Card }
-  | { kind: "none" };
+  { kind: "draw" } | { kind: "play_drawn"; drawnCard: Card } | { kind: "none" };
 
 /**
  * 此刻该显示哪些操作：轮到我且等待出牌时显示「摸一张」；

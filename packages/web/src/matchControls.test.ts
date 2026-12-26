@@ -31,10 +31,7 @@ describe("手牌状态", () => {
   it("轮到我、等待出牌：能出的牌 playable，其余 dimmed（万能牌不能出也算）", () => {
     const view = matchView({
       hand: [red5, blue7, wild],
-      legalActions: [
-        { type: "play", cardId: "red-5-1" },
-        { type: "draw" },
-      ],
+      legalActions: [{ type: "play", cardId: "red-5-1" }, { type: "draw" }],
     });
     const states = handCardStates(view, "p1");
     expect(states.get("red-5-1")).toBe("playable");

@@ -161,7 +161,9 @@ describe("对局事件", () => {
       roomCode: "AB2D",
       state: "match",
       hostPlayerId: "p1",
-      seats: [{ playerId: "p1", nickname: "阿明", isAi: false, connected: true }],
+      seats: [
+        { playerId: "p1", nickname: "阿明", isAi: false, connected: true },
+      ],
       houseRules: { stacking: false, sevenZero: false, jumpIn: false },
       you: { playerId: "p1" },
     };
