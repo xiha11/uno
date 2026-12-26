@@ -27,9 +27,10 @@ function playerName(
   return playerId === meId ? "你" : nicknameOf(playerId, nicknames);
 }
 
-// 出牌方向的中文（与牌桌一致）。参数用同值的字面量联合，不必再出口 PlayDirection。
+// 出牌方向的中文（与牌桌一致；术语表把「顺时针/逆时针」列为避免用词）。
+// 参数用同值的字面量联合，不必再出口 PlayDirection。
 function directionText(direction: "forward" | "backward"): string {
-  return direction === "forward" ? "顺时针" : "逆时针";
+  return direction === "forward" ? "正向" : "反向";
 }
 
 /**

@@ -17,7 +17,7 @@ import styles from "./Room.module.css";
 // 房间页：大厅和对局按 room.state 二选一。
 // 大厅：房间码、加入链接与复制、座位列表（按加入顺序，空位补齐到 8）、
 // 当前房规（只读）、房主的「添加 AI」「开始对局」、离开；连接状态一直可见。
-// 对局中：大厅信息收起，渲染牌桌（只看不动），连接状态和「离开」保留。
+// 对局中：大厅信息收起，渲染牌桌（出牌、摸牌等操作在牌桌内），连接状态和「离开」保留。
 // 被拒的错误（如 not_host、not_enough_players）在此显示，清除时机沿用现有机制
 // （路由变化、重新提交）；被踢/过期/重连清理的提示与回首页在 App 与首页。
 
@@ -54,6 +54,7 @@ function seatBadges(seat: RoomSeat, room: RoomSnapshot): SeatBadge[] {
 
 export default function RoomPage() {
   const room = useRoomStore((state) => state.room);
+  const matchEvents = useRoomStore((state) => state.matchEvents);
   const error = useRoomStore((state) => state.error);
   const clearError = useRoomStore((state) => state.clearError);
   const pendingSubmit = useRoomStore((state) => state.pendingSubmit);
@@ -101,6 +102,7 @@ export default function RoomPage() {
             match={room.match}
             meId={room.you.playerId}
             nicknames={room.seats}
+            events={matchEvents}
           />
         ) : (
           <p className={appStyles.note}>对局数据尚未到达，请稍候。</p>

@@ -160,6 +160,29 @@
   font-size: 1rem;
 }
 
+/* 我的操作区：摸牌 / 打出摸到的牌 / 保留，位于手牌上方；
+   固定最小高度，按钮按阶段出现时不把手牌顶得跳动 */
+.actionRow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--uno-space-sm);
+  min-height: 2.75rem;
+}
+
+.actionLabel {
+  font-size: 0.9375rem;
+  opacity: 0.9;
+}
+
+/* 本地操作提示（还没轮到你、这张牌不能出等）：固定高度占位，短暂显示后清空 */
+.actionHint {
+  margin: 0;
+  min-height: 1.5rem;
+  font-size: 0.875rem;
+  color: var(--uno-color-error);
+}
+
 /* 我的手牌：一行排开，超出宽度横向滚动、不换行、不收缩卡片 */
 .handRow {
   display: flex;
@@ -171,4 +194,12 @@
 
 .handRow > * {
   flex-shrink: 0;
+}
+
+/* 手牌是可点的按钮：去掉按钮默认样式，只留卡面本身（高亮/变暗在卡面上） */
+.handCardButton {
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
 }

@@ -47,6 +47,10 @@ roomClient.onRoomChange((room) => {
   }
 });
 
+roomClient.onMatchEvents((events) => {
+  useRoomStore.getState().setMatchEvents(events);
+});
+
 roomClient.onError((error) => {
   const state = useRoomStore.getState();
   state.setError(error);
