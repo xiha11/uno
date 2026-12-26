@@ -24,6 +24,8 @@ export const ERROR_CODES = {
   NOT_ENOUGH_PLAYERS: "not_enough_players",
   /** 房间正在对局，暂时无法加入 */
   ROOM_IN_MATCH: "room_in_match",
+  /** 已经在房间里，请先离开当前房间 */
+  ALREADY_IN_ROOM: "already_in_room",
 } as const;
 
 export type ErrorMessageCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
