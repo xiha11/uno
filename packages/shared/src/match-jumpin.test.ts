@@ -233,7 +233,7 @@ describe("跳牌窗口的打开", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
-      // 不是 UNO 窗口：打出者手里还有 6 张
+      // 窗口里没有 UNO 要报：打出者手里还有 6 张
       unoPending: false,
     });
     // 下一位在窗口期间不能行动
@@ -271,7 +271,7 @@ describe("跳牌窗口的打开", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
-      // 不是 UNO 窗口：打出的不是倒数第二张
+      // 窗口里没有 UNO 要报：打出的不是倒数第二张
       unoPending: false,
     });
     // 窗口关闭前跳过的效果不结算：下一位不能行动
@@ -443,7 +443,7 @@ describe("跳牌的合法性", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
-      // 不是 UNO 窗口：p1 跳入后还有 4 张
+      // 窗口里没有 UNO 要报：p1 跳入后还有 4 张
       unoPending: false,
     });
     expect(view.players.find((seat) => seat.playerId === "p1")?.handCount).toBe(
@@ -479,7 +479,7 @@ describe("跳牌的合法性", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
-      // 是不是 UNO 窗口取决于跳入者跳入后剩几张（种子事实，从视图读）
+      // 窗口里有没有 UNO 要报，取决于跳入者跳入后剩几张（种子事实，从视图读）
       unoPending: p1Count === 1,
     });
   });
@@ -640,7 +640,7 @@ describe("跳牌之后", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
-      // 跳入者跳入后只剩 1 张：新窗口就是 UNO 窗口
+      // 跳入者跳入后只剩 1 张：新窗口里有 UNO 要报
       unoPending: true,
     });
     // 跳入者可以报 UNO，别人可以抓他（新顶 green-8-1 的另一张 green-8-2 已在弃牌堆，没人能跳）
@@ -730,14 +730,14 @@ describe("跳牌之后", () => {
     );
   });
 
-  it("跳牌打断了 UNO 窗口：原来没报 UNO 的打出者既不能补报，也不会被抓（钉住现状）", () => {
-    // 种子 82：窗口顶 blue-8-1 是 p2 打出的倒数第二张（UNO 窗口，还没报），
+  it("跳牌打断了「有 UNO 要报」的窗口：原来没报 UNO 的打出者既不能补报，也不会被抓（钉住现状）", () => {
+    // 种子 82：窗口顶 blue-8-1 是 p2 打出的倒数第二张（有 UNO 要报的窗口，还没报），
     // p1 手里有 blue-8-2 能跳入——跳入后窗口被新窗口顶掉。
     //（旧种子 24 的局面在开局修复后走不到了，换种子重扫。）
     // 主会话决定保持现状：跳牌打断了窗口，原来打出者的报 UNO 义务随之解除
     //（既不能补报，也不会被抓）；新窗口是跳入者 p1 的窗口。
     const { match, cardId } = driveToJumpableWindow(82);
-    // 跳入前的窗口确实是 p2 的 UNO 窗口
+    // 跳入前的窗口确实是 p2 的「有 UNO 要报」的窗口
     const before = getView(match, "p1");
     expect(before.responseWindow).toEqual({
       playerId: "p2",
@@ -750,7 +750,7 @@ describe("跳牌之后", () => {
     if (!played.ok) {
       throw new Error(`合法动作被拒：${played.reason}`);
     }
-    // 新窗口是跳入者 p1 的（顶牌换成 blue-8-2；p1 跳入后还有 7 张，不是 UNO 窗口）
+    // 新窗口是跳入者 p1 的（顶牌换成 blue-8-2；p1 跳入后还有 7 张，窗口里没有 UNO 要报）
     const view = getView(played.match, "p1");
     expect(view.phase).toBe("response_window");
     expect(view.currentPlayerId).toBe("p1");
@@ -781,7 +781,7 @@ describe("跳牌之后", () => {
   });
 
   it("叠加链上的窗口里跳入同面的 +2：跳入带上窗口里的累计张数，累计不清零（叠加+跳牌同开）", () => {
-    // 种子 30（叠加+跳牌同开，三人局，一次性扫描）：某人打出 +2（累计 2），
+    // 种子 30（叠加+跳牌同开，三人对局，一次性扫描）：某人打出 +2（累计 2），
     // 窗口到期后 p3 用自己的 +2 叠加（累计 4），p3 的 +2 落地又开跳牌窗口，
     // p1 用同面的 +2 跳入——跳入落地时必须带上窗口里的累计 2（加跳入那张自己的 2），
     // 窗口关闭后累计是 2 + 2 + 2 = 6，而不是把窗口累计当 0 得到的 2。
@@ -945,7 +945,7 @@ describe("连续跳牌与两人同时跳", () => {
       playerId: "p1",
       unoCalled: false,
       jumpIn: true,
-      // 不是 UNO 窗口：p1 跳入后还有 4 张
+      // 窗口里没有 UNO 要报：p1 跳入后还有 4 张
       unoPending: false,
     });
     const beforeLate = getView(jumped.match, "p2");
@@ -997,7 +997,7 @@ describe("连续跳牌与两人同时跳", () => {
         playerId: jumper.playerId,
         unoCalled: false,
         jumpIn: true,
-        // 是不是 UNO 窗口取决于跳入者跳入后剩几张（从视图读）
+        // 窗口里有没有 UNO 要报，取决于跳入者跳入后剩几张（从视图读）
         unoPending: jumperCount === 1,
       });
       current = jumped.match;
@@ -1102,7 +1102,7 @@ describe("整局回归：跳牌开启", () => {
   }
 
   it("「永远挑第一个」和「随机挑」策略下各取连续种子都能在 3000 次动作内结束", () => {
-    // 种子 13-17 是一次性扫描出来的连续段：两种策略、两人和四人局全部在
+    // 种子 13-17 是一次性扫描出来的连续段：两种策略、两人和四人对局全部在
     // 3000 次动作内结束（修复「跳牌窗口里混进报 UNO」后随机策略的轨迹变了，
     // 在新规则下重扫；个别种子随机策略打不完是慢局不是死局，
     // 与叠加段整局回归的说明一致，见 match-actions.test.ts）。
@@ -1120,7 +1120,7 @@ describe("整局回归：跳牌开启", () => {
   });
 
   it("跳牌确实参与了整局：事件里出现过响应窗口内的跳牌（played 的不是轮到玩家）", () => {
-    // 用「永远挑第一个」策略跑种子 0 的两人局，记录每个窗口里跳牌动作产生的对局
+    // 用「永远挑第一个」策略跑种子 0 的两人对局，记录每个窗口里跳牌动作产生的对局
     let match = createMatch({
       seed: 0,
       houseRules: JUMP_IN_ON,

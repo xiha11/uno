@@ -1,6 +1,6 @@
 // 对局：由「随机种子、房规、座位列表」创建的确定性纯函数规则引擎。
-// 本段实现「创建对局」和「查询视图」；「查询合法动作」「提交动作」见下一张 ticket，
-// 那时沿用这里的发生器状态约定：所有随机数都从 Match 里保存的发生器状态取，
+// 本文件实现创建对局、查询视图与开局事件、查询合法动作、提交动作，
+// 以及响应窗口的到期结算。所有随机数都从 Match 里保存的发生器状态取，
 // 取完连同新状态一起返回，不引用任何模块级可变量。
 
 import { COLORS, createDeck, type Card, type Color } from "./cards.js";
@@ -17,7 +17,7 @@ export type MatchPhase =
   | "awaiting_play_drawn" // 等待出摸到的牌
   | "finished"; // 已结束
 
-/** 出牌方向：forward 沿座位顺序传递，backward 逆座位顺序 */
+/** 出牌方向：回合在座位之间传递的方向；forward 沿座位排列，backward 逆座位排列 */
 export type PlayDirection = "forward" | "backward";
 
 /** 玩家提交的动作 */
@@ -32,7 +32,7 @@ export type MatchAction =
   | { type: "stack"; cardId: string } // 叠加：出自己的 +2/+4 把累计张数转给下一位（房规）
   | { type: "accept_draw" } // 接受被迫摸的牌
   | { type: "call_uno" } // 报 UNO：响应窗口内打出者宣告只剩一张
-  | { type: "catch_uno"; targetPlayerId: string }; // 抓 UNO：响应窗口内其他玩家举报没报 UNO 的打出者
+  | { type: "catch_uno"; targetPlayerId: string }; // 抓 UNO：响应窗口内其他玩家指出没报 UNO 的打出者
 
 /** 动作被拒的原因 */
 export type IllegalActionReason =
@@ -122,7 +122,7 @@ export interface ResponseWindow {
   unoCalled: boolean;
   /** 这个窗口能不能用来跳牌（跳牌房规开启，且窗口对应的牌是数字牌或功能牌） */
   jumpIn: boolean;
-  /** 这是不是一个 UNO 窗口：打出者打出的是倒数第二张（且不是换牌那次出牌），能报能抓 */
+  /** 这是不是一个有 UNO 要报的响应窗口：打出者打出的是倒数第二张（且不是换牌那次出牌），能报能抓 */
   unoPending: boolean;
 }
 
@@ -201,7 +201,7 @@ interface PendingDrawFour {
  * （打出之前的当前颜色和质疑判定，与 PendingDrawFour 的内容一致）；
  * stackDrawCount 是叠加房规下已经累计的张数（叠加动作出牌时非 0）。
  * suppressUno 是 7/0 换牌的标记：这张牌的落地里带了换牌（打出 7 后交换、
- * 打出 0 后轮换），这次出牌不打开 UNO 窗口——窗口里没有报 UNO 和抓 UNO，
+ * 打出 0 后轮换），这次出牌不打开有 UNO 要报的响应窗口——窗口里没有报 UNO 和抓 UNO，
  * 只有跳牌（打出者也不需要报）。普通开窗是 false。
  */
 interface PendingWindow {
@@ -209,7 +209,7 @@ interface PendingWindow {
   actorIndex: number;
   unoCalled: boolean;
   /**
-   * 这是不是一个 UNO 窗口：打出者打出之后手牌正好 1 张，且不是换牌那次出牌。
+   * 这是不是一个有 UNO 要报的响应窗口：打出者打出之后手牌正好 1 张，且不是换牌那次出牌。
    * 窗口内抓 UNO 成功后置 false（UNO 已决：不能再抓、打出者不能补报），
    * 窗口本身按跳牌窗口继续留到到期。
    */
@@ -269,7 +269,7 @@ const HAND_SIZE = 7;
 function takeTop(pile: Card[]): Card {
   const card = pile.pop();
   if (card === undefined) {
-    throw new Error("牌堆为空");
+    throw new Error("摸牌堆或弃牌堆为空");
   }
   return card;
 }
@@ -296,7 +296,7 @@ function shuffle(
  * 首张是 +4 时放回摸牌堆、重洗、再翻；首张是万能牌时不重洗，对局直接进入
  * 「等待选择」，由起始玩家选颜色（选完仍由起始玩家先出牌，见 chooseColor）。
  * 首张是功能牌时效果立即作用在起始玩家身上（跳过：失去回合；反转：调换方向，
- * 三人以上先出的是起始玩家沿新方向的下一位、两人局起始玩家失去回合由对方先出；
+ * 三人以上先出的是起始玩家沿新方向的下一位、两人对局起始玩家失去回合由对方先出；
  * +2：起始玩家摸两张并失去回合，回合交给他的下一位），事件可用 getOpeningEvents
  * 查询。
  * 座位数不在 2 到 8 之间、id 为空或重复时抛错。
@@ -333,7 +333,7 @@ export function createMatch(options: {
 
   // 逐张轮流发牌：第 1 轮每人一张，共 7 轮，从座位 0 开始
   const hands: Card[][] = players.map(() => []);
-  for (let round = 0; round < HAND_SIZE; round += 1) {
+  for (let dealRound = 0; dealRound < HAND_SIZE; dealRound += 1) {
     for (const hand of hands) {
       hand.push(takeTop(drawPile));
     }
@@ -400,7 +400,7 @@ export function createMatch(options: {
       playerId: players[startDraw.value]?.playerId ?? "",
     });
   } else if (openingCard.kind === "reverse" && players.length === 2) {
-    // 首张是反转（两人局）：反转等同跳过且效果作用于起始玩家——起始玩家
+    // 首张是反转（两人对局）：反转等同跳过且效果作用于起始玩家——起始玩家
     // 失去回合，对方先出，方向反过来
     const reversed: PlayDirection =
       direction === "forward" ? "backward" : "forward";
@@ -497,7 +497,7 @@ function seatIndexOf(state: MatchState, playerId: string): number {
 function topOf(pile: ReadonlyArray<Card>): Card {
   const card = pile[pile.length - 1];
   if (card === undefined) {
-    throw new Error("牌堆为空");
+    throw new Error("弃牌堆为空");
   }
   return card;
 }
@@ -547,7 +547,7 @@ export function getView(match: Match, playerId: string): MatchView {
     };
   }
   if (state.phase === "response_window" && state.responseWindow !== null) {
-    // 所有玩家都能看到打出者、报 UNO 与否、能不能跳牌和是不是 UNO 窗口；不含任何牌的内容
+    // 所有玩家都能看到打出者、报 UNO 与否、能不能跳牌和是不是有 UNO 要报的窗口；不含任何牌的内容
     view.responseWindow = {
       playerId: state.players[state.responseWindow.actorIndex]?.playerId ?? "",
       unoCalled: state.responseWindow.unoCalled,
@@ -651,7 +651,7 @@ function matchesTopForJump(card: Card, top: Card): boolean {
 /**
  * 自动选颜色：选该玩家手里数量最多的颜色；平局时按红、黄、绿、蓝的固定顺序
  * 取先者；手里没有带颜色的牌（只有万能牌/+4 或没有手牌）时取红色。
- * 结果只取决于对局状态（该玩家的手牌），是「超时自动选色」和 AI 变色的依据；
+ * 结果只取决于对局状态（该玩家的手牌），是「超时自动选色」和 AI 选色的依据；
  * playerId 不在座位列表里时抛错（与 getView 同样的做法）。
  */
 export function pickAutoColor(match: Match, playerId: string): Color {
@@ -718,7 +718,7 @@ export function getLegalActions(match: Match, playerId: string): MatchAction[] {
       throw new Error("对局状态不完整");
     }
     if (index === window.actorIndex) {
-      // 不是 UNO 窗口（跳牌窗口、换牌那次出牌）或已报过：打出者没有动作
+      // 没有 UNO 要报（跳牌窗口、换牌那次出牌）或已报过：打出者没有动作
       return !window.unoPending || window.unoCalled
         ? []
         : [{ type: "call_uno" }];
@@ -732,7 +732,7 @@ export function getLegalActions(match: Match, playerId: string): MatchAction[] {
         }
       }
     }
-    // 不是 UNO 窗口时抓不了 UNO（打出者既不需要报也不会被抓）
+    // 没有 UNO 要报时抓不了 UNO（打出者既不需要报也不会被抓）
     if (window.unoPending) {
       const actorId = state.players[window.actorIndex]?.playerId ?? "";
       actions.push({ type: "catch_uno", targetPlayerId: actorId });
@@ -838,7 +838,7 @@ function stepFrom(
     : (index - 1 + count) % count;
 }
 
-/** 沿座位顺序和出牌方向把回合传给下一位 */
+/** 沿出牌方向把回合传给下一位 */
 function advanceTurn(state: MatchState): number {
   return stepFrom(
     state.direction,
@@ -929,8 +929,8 @@ function rankingsOf(
 
 /**
  * 功能牌（跳过、反转、+2）的结算：给出落地时的局面和行动者，
- * 返回效果事件和结算后的回合、方向、牌堆与发生器状态。
- * 跳过：下一位失去回合，轮到他的下一位。反转：调换出牌方向（两人局等同跳过）。
+ * 返回效果事件和结算后的回合、方向、摸牌堆与弃牌堆及发生器状态。
+ * 跳过：下一位失去回合，轮到他的下一位。反转：调换出牌方向（两人对局等同跳过）。
  * +2（没有开启叠加时）：下一位摸两张并失去回合；重洗规则与摸牌相同，
  * 两堆都空时摸不到，但他仍然失去回合。
  * 传入的手牌数组会被就地修改（+2 给下家追加摸到的牌）。
@@ -955,7 +955,7 @@ function resolveActionCard(
 } {
   const count = players.length;
   const playerIdOf = (index: number): string => players[index]?.playerId ?? "";
-  // 两人局的反转等同跳过（方向不变，下一位失去回合）
+  // 两人对局的反转等同跳过（方向不变，下一位失去回合）
   if (card.kind === "skip" || (card.kind === "reverse" && count === 2)) {
     const victim = stepFrom(direction, count, actorIndex);
     return {
@@ -1018,7 +1018,7 @@ function openResponseWindow(
   // 走到这里的是数字牌和功能牌（万能牌/+4 的窗口在 chooseColor 里打开），
   // 都带颜色；无色牌不会出现在这个分支
   const nextColor = "color" in card ? card.color : state.currentColor;
-  // UNO 窗口的条件：这次出牌打出之后手牌正好剩 1 张，且不是换牌那次出牌
+  // 有 UNO 要报的响应窗口的条件：这次出牌打出之后手牌正好剩 1 张，且不是换牌那次出牌
   const unoPending =
     (hands[window.actorIndex] ?? []).length === 1 && !window.suppressUno;
   return {
@@ -1065,7 +1065,7 @@ function hasColorCardBeforePlay(
  * 打出的是倒数第二张时先打开响应窗口（见 openResponseWindow），效果等窗口
  * 关闭后才结算；万能牌/+4 先等选颜色，选完才开窗口（见 chooseColor）。
  * 7/0 换牌房规开启时，数字 7 先等打出者选换牌对象（见 chooseSwapTarget），
- * 数字 0 落地时所有手牌沿出牌方向轮换；两种换牌那次出牌都不开 UNO 窗口
+ * 数字 0 落地时所有手牌沿出牌方向轮换；两种换牌那次出牌都不开有 UNO 要报的窗口
  * （打出者既不需要报也不会被抓），跳牌窗口照常。
  * 跳牌房规开启时，数字牌/功能牌落地后也打开响应窗口（不管有没有人能跳，
  * 避免泄露信息；万能牌和 +4 不开跳牌窗口）；开局翻出的首张不走这里。
@@ -1159,7 +1159,7 @@ function landCard(
         ...events,
         { type: "hands_rotated", direction: state.direction },
       ];
-      // 换牌那次出牌不开 UNO 窗口（打出者既不需要报也不会被抓）；
+      // 换牌那次出牌不开有 UNO 要报的窗口（打出者既不需要报也不会被抓）；
       // 跳牌窗口照常打开，但窗口里没有报/抓 UNO 的动作
       if (state.houseRules.jumpIn) {
         return openResponseWindow(
@@ -1575,7 +1575,7 @@ function callUno(state: MatchState, index: number): MatchResult {
     window === null ||
     index !== window.actorIndex ||
     window.unoCalled ||
-    // 不是 UNO 窗口（跳牌窗口、换牌那次出牌）没有 UNO 要报
+    // 不是有 UNO 要报的窗口（跳牌窗口、换牌那次出牌）
     !window.unoPending
   ) {
     return { ok: false, reason: "wrong_phase" };
@@ -1725,7 +1725,7 @@ function catchUno(
   if (
     window === null ||
     index === window.actorIndex ||
-    // 不是 UNO 窗口（跳牌窗口、换牌那次出牌）抓不了 UNO
+    // 不是有 UNO 要报的窗口（跳牌窗口、换牌那次出牌）抓不了 UNO
     !window.unoPending
   ) {
     return { ok: false, reason: "wrong_phase" };
@@ -1904,9 +1904,9 @@ function challengeDrawFour(state: MatchState): MatchResult {
 }
 
 /**
- * 万能牌（后续切片起还有 +4）落地前的选颜色：更新当前颜色、产生 color_chosen
- * 事件，然后结算待落地那张牌的效果——万能牌轮到下一位；开局翻出的首张不轮转，
- * 仍由起始玩家接着出牌。颜色不在四种颜色里时抛错（调用方传入的动作类型不合法）。
+ * 万能牌和 +4 落地前的选颜色：更新当前颜色、产生 color_chosen 事件，
+ * 然后结算待落地那张牌的效果——万能牌轮到下一位；开局翻出的首张不把回合
+ * 交给下一位，仍由起始玩家接着出牌。颜色不在四种颜色里时抛错（调用方传入的动作类型不合法）。
  * 只在等待选颜色的阶段调用（7/0 换牌的选对象见 chooseSwapTarget）。
  */
 function chooseColor(state: MatchState, color: Color): MatchResult {
@@ -2004,7 +2004,7 @@ function chooseColor(state: MatchState, color: Color): MatchResult {
  * 选定 7/0 换牌的对象（等待选择阶段、7/0 换牌房规打出 7 之后）：打出者和
  * 选定玩家交换整手牌（打出者拿到对方的整手牌，对方拿到他打出 7 后剩下的牌），
  * 产生 hands_swapped 事件（不含手牌内容）。之后这张 7 才算落地，与普通数字牌
- * 的结算一致：跳牌房规开启时照常打开响应窗口（换牌那次出牌不开 UNO 窗口，
+ * 的结算一致：跳牌房规开启时照常打开响应窗口（换牌那次出牌不开有 UNO 要报的窗口，
  * 窗口里没有报/抓 UNO，见 PendingWindow.suppressUno），否则轮到打出者的
  * 下一位。只能选别的玩家：目标不存在或选了自己都拒绝（与抓 UNO 的
  * targetPlayerId 一样回 wrong_phase）；不轮到的玩家在入口被拒为 not_your_turn。
@@ -2037,7 +2037,7 @@ function chooseSwapTarget(
   ];
   const card = pending.card;
   if (state.houseRules.jumpIn) {
-    // 跳牌窗口照常为这张 7 打开；换牌那次出牌不开 UNO 窗口
+    // 跳牌窗口照常为这张 7 打开；换牌那次出牌不开有 UNO 要报的窗口
     const opened = openResponseWindow(
       state,
       card,

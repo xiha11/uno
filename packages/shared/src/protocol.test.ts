@@ -661,7 +661,7 @@ describe("解码服务器消息", () => {
         drawPileCount: 94,
         hand: [],
         players: [],
-        // 规则线之后新加的字段，协议层不校验、原样保留
+        // 视图里协议层不认识的字段，协议层不校验、原样保留
         someFutureField: { nested: true },
       },
     };
@@ -706,7 +706,7 @@ describe("解码服务器消息", () => {
         card: { id: "red-5-1", kind: "number", color: "red", value: 5 },
       },
       { type: "drew", playerId: "p2", count: 1 },
-      // 规则线之后还会增加事件类型：未知形状也原样放行
+      // 事件类型将来可能增加：未知形状也原样放行
       { type: "some_future_event", payload: { nested: true } },
     ];
     expect(

@@ -560,7 +560,7 @@ describe("质疑", () => {
       { type: "drew", playerId: "p2", count: 6 },
     ]);
     const view = getView(result.match, "p1");
-    // 质疑者失去回合，两人局里轮到他的下一位（即出 +4 的 p1）
+    // 质疑者失去回合，两人对局里轮到他的下一位（即出 +4 的 p1）
     expect(view.phase).toBe("awaiting_play");
     expect(view.currentPlayerId).toBe("p1");
     expect(getLegalActions(result.match, "p1")).not.toEqual([]);
@@ -725,7 +725,7 @@ describe("功能牌：跳过", () => {
     expect(view.players.map((seat) => seat.handCount)).toEqual([6, 6]);
   });
 
-  // 种子 61（三人局）：首张是数字牌 green-2-1（方向 forward，p1 先手）。
+  // 种子 61（三人对局）：首张是数字牌 green-2-1（方向 forward，p1 先手）。
   // p1 出同色的 green-skip-2 跳过 p2，轮到 p3；p3 手里的 red-skip-2 与绿色跳过顶
   // 不同色，但牌面相同（都是跳过），可以出。
   it("与弃牌堆顶牌面相同的功能牌可以出（不同色）", () => {
@@ -781,8 +781,8 @@ describe("功能牌：跳过", () => {
 
 describe("功能牌：反转", () => {
   // 种子 10：首张是数字牌 yellow-8-2（方向 forward，p1 先手），p1 手里有同色的
-  // yellow-reverse-2。两人局里反转等同跳过：方向不变，p2 失去回合，回合回到 p1。
-  it("两人局里反转等同跳过：不产生方向事件，方向不变", () => {
+  // yellow-reverse-2。两人对局里反转等同跳过：方向不变，p2 失去回合，回合回到 p1。
+  it("两人对局里反转等同跳过：不产生方向事件，方向不变", () => {
     const match = twoPlayerMatch(10);
     const result = submitAction(match, "p1", {
       type: "play",
@@ -805,9 +805,9 @@ describe("功能牌：反转", () => {
     expect(view.players.map((seat) => seat.handCount)).toEqual([6, 7]);
   });
 
-  // 种子 40（三人局）：首张是数字牌 green-5-2（方向 forward，p1 先手），p1 手里有
+  // 种子 40（三人对局）：首张是数字牌 green-5-2（方向 forward，p1 先手），p1 手里有
   // 同色的 green-reverse-2。反转调换出牌方向，回合沿新方向从 p1 传到 p3。
-  it("三人局里反转调换出牌方向，产生 direction_reversed 事件", () => {
+  it("三人对局里反转调换出牌方向，产生 direction_reversed 事件", () => {
     const match = createMatch({
       seed: 40,
       houseRules: HOUSE_RULES,
@@ -1116,7 +1116,7 @@ describe("摸牌", () => {
     if (!result.ok) {
       throw new Error(`合法动作被拒：${result.reason}`);
     }
-    // 两人局里反转等同跳过：p2 失去回合，方向不变
+    // 两人对局里反转等同跳过：p2 失去回合，方向不变
     expect(result.events).toEqual([
       {
         type: "played",
@@ -1191,7 +1191,7 @@ describe("摸牌", () => {
 
   // 种子 11：p1 先手（首张 yellow-reverse-1 反转后对方被跳过），弃牌堆顶
   // yellow-reverse-1，摸牌堆顶是 wild_draw_four-3。
-  //（旧种子 15 在「两人局反转跳起始玩家」修复后 p1 不再先手，换种子重扫。）
+  //（旧种子 15 在「两人对局反转跳起始玩家」修复后 p1 不再先手，换种子重扫。）
   it("摸到 +4 时也可以放弃：轮到下一位，手牌保留", () => {
     const match = twoPlayerMatch(11);
     const drawn = submitAction(match, "p1", { type: "draw" });
@@ -1398,8 +1398,8 @@ describe("获胜与结算", () => {
   }
 
   // 种子是一次性扫描出来的（已删）：万能牌可出之后大多数对局都能打完；
-  // 两人局种子 1（34 步）、五人局种子 2（42 步）在「能出就出」策略下打完。
-  it("两人局：有人出完手牌进入已结束，结束事件带获胜者和名次", () => {
+  // 两人对局种子 1（34 步）、五人对局种子 2（42 步）在「能出就出」策略下打完。
+  it("两人对局：有人出完手牌进入已结束，结束事件带获胜者和名次", () => {
     const { match, events } = driveUntil(
       1,
       2,
@@ -1408,7 +1408,7 @@ describe("获胜与结算", () => {
     expectFinishedEvent(2, events, match);
   });
 
-  it("五人局：同样能打完一局并结算", () => {
+  it("五人对局：同样能打完一局并结算", () => {
     const { match, events } = driveUntil(
       2,
       5,
@@ -2147,9 +2147,9 @@ describe("整局扫描", () => {
     return -1;
   }
 
-  // 种子是一次性扫描出来的（已删）：种子 0-9 在两种策略、两人和四人局下
-  // 全部在 3000 次动作内打完（最慢的是两人局随机策略种子 7，2807 次）。
-  it("10 个连续种子 × 「永远挑第一个」和「随机挑合法动作」× 两人/四人局都在 3000 次动作内结束", () => {
+  // 种子是一次性扫描出来的（已删）：种子 0-9 在两种策略、两人和四人对局下
+  // 全部在 3000 次动作内打完（最慢的是两人对局随机策略种子 7，2807 次）。
+  it("10 个连续种子 × 「永远挑第一个」和「随机挑合法动作」× 两人/四人对局都在 3000 次动作内结束", () => {
     for (const playerCount of [2, 4]) {
       for (let seed = 0; seed < 10; seed += 1) {
         expect(
@@ -2163,11 +2163,11 @@ describe("整局扫描", () => {
   });
 
   // 叠加开启的回归：种子是一次性扫描出来的（已删）。叠加让 +2/+4 的累计在
-  // 玩家之间传递、被指到的玩家可能叠加转嫁，两人局「随机挑」策略的对局收敛
+  // 玩家之间传递、被指到的玩家可能叠加转嫁，两人对局「随机挑」策略的对局收敛
   // 明显变慢（是慢局不是死局：摸牌堆重洗、双方始终有牌可出）。种子 136-145
-  // 是叠加配对修复后重扫得到的、第一个两种策略、两人和四人局都在 3000 次
+  // 是叠加配对修复后重扫得到的、第一个两种策略、两人和四人对局都在 3000 次
   // 动作内全部结束的连续段（修复前用的 50-59 在修复后打不完了）。
-  it("叠加开启：10 个连续种子 × 两种策略 × 两人/四人局都在 3000 次动作内结束", () => {
+  it("叠加开启：10 个连续种子 × 两种策略 × 两人/四人对局都在 3000 次动作内结束", () => {
     for (const playerCount of [2, 4]) {
       for (let seed = 136; seed < 146; seed += 1) {
         expect(
@@ -2191,7 +2191,7 @@ describe("整局扫描", () => {
 // 种子都是一次性脚本枚举出来的（已删），每个用例的局面和手算写在注释里。
 
 describe("房规叠加：+2 与 stack 动作", () => {
-  /** 叠加开启的两人局 */
+  /** 叠加开启的两人对局 */
   function stackingMatch(seed: number): Match {
     return createMatch({
       seed,
@@ -2542,7 +2542,7 @@ describe("房规叠加：+2 与 stack 动作", () => {
 });
 
 describe("房规叠加：+4", () => {
-  /** 叠加开启的两人局 */
+  /** 叠加开启的两人对局 */
   function stackingMatch(seed: number): Match {
     return createMatch({
       seed,
@@ -2686,7 +2686,7 @@ describe("房规叠加：+4", () => {
 });
 
 describe("房规叠加：叠加链上的质疑", () => {
-  /** 叠加开启的两人局 */
+  /** 叠加开启的两人对局 */
   function stackingMatch(seed: number): Match {
     return createMatch({
       seed,
@@ -2810,7 +2810,7 @@ describe("房规叠加：叠加链上的质疑", () => {
       { type: "drew", playerId: "p1", count: 10 },
     ]);
     const view = getView(result.match, "p1");
-    // 质疑者失去回合，两人局里轮到他的下一位（出 +4 的 p2）
+    // 质疑者失去回合，两人对局里轮到他的下一位（出 +4 的 p2）
     expect(view.phase).toBe("awaiting_play");
     expect(view.currentPlayerId).toBe("p2");
     expect(getLegalActions(result.match, "p2")).not.toEqual([]);
@@ -2839,7 +2839,7 @@ describe("房规叠加：最后一张 +4", () => {
   // 了叠加链的走向，修复前用的种子 7 在「能出就出」策略下走不到目标局面了）
   const LAST_PLUS_FOUR_SEED = 87;
 
-  /** 叠加开启的两人局 */
+  /** 叠加开启的两人对局 */
   function stackingMatch(seed: number): Match {
     return createMatch({
       seed,
@@ -3103,7 +3103,7 @@ describe("房规叠加：最后一张 +4", () => {
 });
 
 describe("质疑成功但无牌可摸", () => {
-  // 种子 0：两人局从不出牌，摸到摸牌堆空（除首张顶牌外的 107 张都在手里），
+  // 种子 0：两人对局从不出牌，摸到摸牌堆空（除首张顶牌外的 107 张都在手里），
   // 之后谁轮到且手里有 +4 就出、选红色：弃牌堆只有首张和这张 +4，
   // 被指到的玩家质疑成功——+4 收回后出牌者一张也摸不到（两堆都空）。
   it("质疑成功时一张也摸不到：发 no_draw，而不是 drew{count: 0}", () => {
@@ -3233,7 +3233,7 @@ describe("不变量：随机对局检查", () => {
 
   // 随机对局的不变量检查计算量大，而 vitest 默认超时只有 5 秒，机器繁忙时会误报
   it(
-    "5 种房规组合 × 两人/四人局 × 3 个种子，全程守住不变量",
+    "5 种房规组合 × 两人/四人对局 × 3 个种子，全程守住不变量",
     { timeout: 60_000 },
     () => {
       for (const combo of COMBOS) {

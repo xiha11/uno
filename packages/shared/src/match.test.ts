@@ -238,9 +238,9 @@ describe("首张翻牌", () => {
     expect(getLegalActions(chosen.match, "p1").length).toBeGreaterThan(1);
   });
 
-  it("种子 11：重洗后翻到反转，效果照常结算（两人局起始玩家失去回合，方向反过来）", () => {
+  it("种子 11：重洗后翻到反转，效果照常结算（两人对局起始玩家失去回合，方向反过来）", () => {
     // 首张 +4 重洗后翻到 yellow-reverse-1，起始玩家 p2，方向 backward；
-    // 两人局的反转等同跳过且作用于起始玩家：p2 失去回合，对方 p1 先出，方向反过来
+    // 两人对局的反转等同跳过且作用于起始玩家：p2 失去回合，对方 p1 先出，方向反过来
     const match = createTwoPlayerMatchWithSeed(11);
     expect(getOpeningEvents(match)).toEqual([
       {
@@ -293,7 +293,7 @@ describe("首张功能牌", () => {
   // 种子 15：首张 red-reverse-1（方向 backward），起始玩家 p1。
   // 规格第 205 行：两人对局时反转等同于跳过，且首张效果作用于起始玩家——
   // 起始玩家 p1 失去回合，对方 p2 先出，方向反过来。
-  it("首张是反转（两人局）：起始玩家失去回合，对方先出，方向反过来", () => {
+  it("首张是反转（两人对局）：起始玩家失去回合，对方先出，方向反过来", () => {
     const match = createTwoPlayerMatchWithSeed(15);
     expect(getOpeningEvents(match)).toEqual([
       {
@@ -309,10 +309,10 @@ describe("首张功能牌", () => {
     expect(view.direction).toBe("forward");
   });
 
-  // 种子 3（三人局）：首张 green-reverse-2（方向 forward），起始玩家 p3。
+  // 种子 3（三人对局）：首张 green-reverse-2（方向 forward），起始玩家 p3。
   // 现状（钉住）：方向反过来，没有人失去回合，先出的是起始玩家沿
   // 新方向的下一位 p2（把起始玩家当发牌者，与官方规则一致）。
-  it("首张是反转（三人局）：调换出牌方向，先出的是起始玩家沿新方向的下一位", () => {
+  it("首张是反转（三人对局）：调换出牌方向，先出的是起始玩家沿新方向的下一位", () => {
     const match = createMatch({
       seed: 3,
       houseRules: HOUSE_RULES,
@@ -358,9 +358,9 @@ describe("首张功能牌", () => {
     expect(view.drawPileCount).toBe(108 - 14 - 1 - 2);
   });
 
-  // 种子 20（三人局）：首张 blue-draw_two-1（方向 forward），起始玩家 p2。
+  // 种子 20（三人对局）：首张 blue-draw_two-1（方向 forward），起始玩家 p2。
   // 起始玩家摸两张并失去回合，回合沿 forward 交给他的下一位 p3。
-  it("首张是 +2（三人局）：起始玩家摸两张并失去回合，回合交给他的下一位", () => {
+  it("首张是 +2（三人对局）：起始玩家摸两张并失去回合，回合交给他的下一位", () => {
     const match = createMatch({
       seed: 20,
       houseRules: HOUSE_RULES,
