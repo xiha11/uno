@@ -1,3 +1,14 @@
+export { COLORS, type Card, type Color, createDeck } from "./cards.js";
+export { sortHand } from "./hand.js";
+export {
+  type Match,
+  type MatchPhase,
+  type MatchSeat,
+  type MatchView,
+  type PlayDirection,
+  createMatch,
+  getView,
+} from "./match.js";
 export {
   ERROR_CODES,
   type ClientMessage,
