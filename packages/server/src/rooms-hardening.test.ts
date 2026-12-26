@@ -169,7 +169,7 @@ function createThreeSeatRoom(
   seed: number,
   options?: {
     houseRules?: HouseRules;
-    turnTimeoutMs?: number;
+    turnTimerMs?: number;
     onAutoActionRejected?: (
       playerId: string,
       action: MatchAction,
@@ -182,7 +182,7 @@ function createThreeSeatRoom(
     clock,
     random: createFakeRandomSource(seed),
     heartbeatTimeoutMs: DAY,
-    turnTimeoutMs: options?.turnTimeoutMs,
+    turnTimerMs: options?.turnTimerMs,
     onAutoActionRejected: options?.onAutoActionRejected,
   });
   const host = server.connect();
@@ -486,11 +486,11 @@ describe("自动行动的按阶段回退", () => {
     const room = createSoloRoom(0);
     let view = room.view;
     for (let guard = 0; guard < 200 && view.phase !== "finished"; guard += 1) {
-      const isAiUnoWindow =
+      const isAiPendingWindow =
         view.phase === "response_window" &&
         view.responseWindow?.playerId === room.aiPlayerId &&
         view.responseWindow?.unoPending === true;
-      if (isAiUnoWindow) {
+      if (isAiPendingWindow) {
         break;
       }
       if (view.currentPlayerId === room.hostPlayerId) {
@@ -747,7 +747,7 @@ describe("定时器回调的异常防护与重试", () => {
 
   it("回合期限定时器回调抛异常：进程不崩、记日志（房间码+用途）、房主随后仍能出牌", () => {
     // 种子 1：房主先手且有牌可出；期限 1 秒
-    const room = createThreeSeatRoom(HOST_FIRST_SEED, { turnTimeoutMs: 1000 });
+    const room = createThreeSeatRoom(HOST_FIRST_SEED, { turnTimerMs: 1000 });
     expect(room.view.currentPlayerId).toBe(room.hostPlayerId);
     expect(room.view.phase).toBe("awaiting_play");
     sharedControl.bombSubmitDraw = true;

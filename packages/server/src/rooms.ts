@@ -59,7 +59,7 @@ export const AI_JUMP_IN_MAX_DELAY_MS = 1_600;
  * 所有阶段（等待出牌、等待出摸到的牌、等待选择、等待摸牌回应）；
  * 不因阶段切换重新计时，轮到的玩家变了才开始新的期限。
  */
-export const TURN_TIMEOUT_MS = 30_000;
+export const TURN_TIMER_MS = 30_000;
 
 /**
  * 大厅和结算里断线的座位保留多久：到期等同主动离开（移出座位，房主按
@@ -67,8 +67,8 @@ export const TURN_TIMEOUT_MS = 30_000;
  */
 export const LOBBY_DISCONNECT_GRACE_MS = 60_000;
 
-/** 响应窗口的时长：UNO 窗口（responseWindow.unoPending，有 UNO 要报）3 秒 */
-export const UNO_WINDOW_TIMEOUT_MS = 3_000;
+/** 响应窗口的时长：有 UNO 要报（responseWindow.unoPending）时 3 秒 */
+export const UNO_PENDING_WINDOW_TIMEOUT_MS = 3_000;
 
 /** 响应窗口的时长：跳牌窗口（没有 UNO 要报）2 秒 */
 export const JUMP_IN_WINDOW_TIMEOUT_MS = 2_000;
@@ -138,9 +138,9 @@ const ILLEGAL_ACTION_TEXTS: Record<IllegalActionReason, string> = {
   unknown_card: "没有这张牌",
 };
 /** 对局的随机种子取值空间：uint32，与规则引擎的种子归一化一致 */
-const MATCH_SEAT_SEED_EXCLUSIVE = 2 ** 32;
+const MATCH_SEED_EXCLUSIVE = 2 ** 32;
 
-interface RoomMember {
+interface RoomPlayer {
   playerId: string;
   nickname: string;
   isAi: boolean;
@@ -167,7 +167,7 @@ interface Room {
   state: RoomState;
   hostPlayerId: string;
   /** 座位按加入顺序排列 */
-  members: RoomMember[];
+  players: RoomPlayer[];
   houseRules: HouseRules;
   /** AI 昵称序号：房间级计数器，只增不减，保证同一房间里 AI 不重名 */
   nextAiNumber: number;
@@ -182,7 +182,7 @@ interface Room {
    * isRetry 标记失败后的那次重试：重试仍失败不再重排，直接走阶段回退。
    */
   autoActionTimers: Array<{
-    member: RoomMember;
+    player: RoomPlayer;
     cancel: () => void;
     isRetry?: boolean;
   }>;
@@ -193,7 +193,7 @@ interface Room {
    * 真人座位）。同一座位同一种用途至多一个；重连、移出、开局、删房时取消。
    */
   disconnectTimers: Array<{
-    member: RoomMember;
+    player: RoomPlayer;
     kind: DisconnectTimerKind;
     cancel: () => void;
   }>;
@@ -218,7 +218,7 @@ interface Room {
    * 变了，或从没有窗口进入窗口）时才重建记录，窗口关闭时清掉。
    * AI 抓 UNO 的「窗口第 2 秒」和跳牌延迟都以 at 起算。
    */
-  windowOpened?: {
+  responseWindow?: {
     playerId: string;
     at: number;
     timeoutMs: number;
@@ -245,15 +245,15 @@ export interface RoomRegistryOptions {
   aiJumpInMinDelayMs?: number;
   /** AI 跳牌延迟的上界（不含）；不传用 AI_JUMP_IN_MAX_DELAY_MS */
   aiJumpInMaxDelayMs?: number;
-  /** 回合计时的期限时长；不传用 TURN_TIMEOUT_MS */
-  turnTimeoutMs?: number;
+  /** 回合计时的期限时长；不传用 TURN_TIMER_MS */
+  turnTimerMs?: number;
   /**
    * 大厅和结算断线座位的保留时长（对局中断线房主的转移时限同用这一个）；
    * 不传用 LOBBY_DISCONNECT_GRACE_MS
    */
   lobbyDisconnectGraceMs?: number;
-  /** UNO 窗口（有 UNO 要报）的时长；不传用 UNO_WINDOW_TIMEOUT_MS */
-  unoWindowTimeoutMs?: number;
+  /** 响应窗口（有 UNO 要报）的时长；不传用 UNO_PENDING_WINDOW_TIMEOUT_MS */
+  unoPendingWindowTimeoutMs?: number;
   /** 跳牌窗口（没有 UNO 要报）的时长；不传用 JUMP_IN_WINDOW_TIMEOUT_MS */
   jumpInWindowTimeoutMs?: number;
   /**
@@ -277,11 +277,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     options.aiJumpInMinDelayMs ?? AI_JUMP_IN_MIN_DELAY_MS;
   const aiJumpInMaxDelayMs =
     options.aiJumpInMaxDelayMs ?? AI_JUMP_IN_MAX_DELAY_MS;
-  const turnTimeoutMs = options.turnTimeoutMs ?? TURN_TIMEOUT_MS;
+  const turnTimerMs = options.turnTimerMs ?? TURN_TIMER_MS;
   const lobbyDisconnectGraceMs =
     options.lobbyDisconnectGraceMs ?? LOBBY_DISCONNECT_GRACE_MS;
-  const unoWindowTimeoutMs =
-    options.unoWindowTimeoutMs ?? UNO_WINDOW_TIMEOUT_MS;
+  const unoPendingWindowTimeoutMs =
+    options.unoPendingWindowTimeoutMs ?? UNO_PENDING_WINDOW_TIMEOUT_MS;
   const jumpInWindowTimeoutMs =
     options.jumpInWindowTimeoutMs ?? JUMP_IN_WINDOW_TIMEOUT_MS;
   const onAutoActionRejected =
@@ -350,22 +350,22 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     return { ok: true, nickname: trimmed };
   }
 
-  function buildSnapshot(room: Room, viewer: RoomMember): RoomSnapshot {
+  function buildSnapshot(room: Room, viewer: RoomPlayer): RoomSnapshot {
     const snapshot: RoomSnapshot = {
       roomCode: room.code,
       state: room.state,
       hostPlayerId: room.hostPlayerId,
-      seats: room.members.map((member): RoomSeat => ({
-        playerId: member.playerId,
-        nickname: member.nickname,
-        isAi: member.isAi,
-        connected: member.isAi || member.session !== undefined,
+      seats: room.players.map((player): RoomSeat => ({
+        playerId: player.playerId,
+        nickname: player.nickname,
+        isAi: player.isAi,
+        connected: player.isAi || player.session !== undefined,
         // 托管＝对局中断线的真人座位：断线即接管、重连即收回，由在线状态
         // 推导所以永远不会漏改；大厅/结算里的断线座位按大厅规则保留，不标托管
         takeover:
           room.state === "match" &&
-          !member.isAi &&
-          member.session === undefined,
+          !player.isAi &&
+          player.session === undefined,
       })),
       houseRules: { ...room.houseRules },
       you: { playerId: viewer.playerId },
@@ -382,10 +382,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
 
   /** 状态变化后向房间里每位真人下发各自过滤后的快照；AI 没有连接，收不到 */
   function broadcastSnapshot(room: Room): void {
-    for (const member of room.members) {
+    for (const player of room.players) {
       const message: RoomSnapshotMessage = {
         type: "room_snapshot",
-        room: buildSnapshot(room, member),
+        room: buildSnapshot(room, player),
         // 每条快照都带服务器时间，客户端据此校准时钟
         serverTime: clock.now(),
         // 本回合的截止时间；不计时（大厅、单人加 AI、轮到 AI 或断线真人、
@@ -397,16 +397,16 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         // 响应窗口的截止时间（开窗时刻 + 开窗那一刻定下的时长）；
         // 没有响应窗口时是 null
         windowDeadline:
-          room.windowOpened !== undefined
-            ? room.windowOpened.at + room.windowOpened.timeoutMs
+          room.responseWindow !== undefined
+            ? room.responseWindow.at + room.responseWindow.timeoutMs
             : null,
       };
       // 对局事件随快照下发：发给本人后清掉他的积压队列
-      if (room.match !== undefined && member.pendingEvents.length > 0) {
-        message.events = member.pendingEvents;
-        member.pendingEvents = [];
+      if (room.match !== undefined && player.pendingEvents.length > 0) {
+        message.events = player.pendingEvents;
+        player.pendingEvents = [];
       }
-      member.session?.send(message);
+      player.session?.send(message);
     }
   }
 
@@ -415,8 +415,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (events.length === 0) {
       return;
     }
-    for (const member of room.members) {
-      member.pendingEvents.push(...events);
+    for (const player of room.players) {
+      player.pendingEvents.push(...events);
     }
   }
 
@@ -442,10 +442,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    * 取消一个座位名下的自动行动定时器（重连收回控制权时调用）：
    * 座位回到真人自己手里后，不再替他自动行动；其他座位的定时器保留。
    */
-  function cancelAutoActionTimersForSeat(room: Room, member: RoomMember): void {
-    const remaining: Array<{ member: RoomMember; cancel: () => void }> = [];
+  function cancelAutoActionTimersForSeat(room: Room, player: RoomPlayer): void {
+    const remaining: Array<{ player: RoomPlayer; cancel: () => void }> = [];
     for (const timer of room.autoActionTimers) {
-      if (timer.member === member) {
+      if (timer.player === player) {
         timer.cancel();
       } else {
         remaining.push(timer);
@@ -468,17 +468,17 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    */
   function cancelDisconnectTimersForSeat(
     room: Room,
-    member: RoomMember,
+    player: RoomPlayer,
     kind?: DisconnectTimerKind,
   ): void {
     const remaining: Array<{
-      member: RoomMember;
+      player: RoomPlayer;
       kind: DisconnectTimerKind;
       cancel: () => void;
     }> = [];
     for (const timer of room.disconnectTimers) {
       if (
-        timer.member === member &&
+        timer.player === player &&
         (kind === undefined || timer.kind === kind)
       ) {
         timer.cancel();
@@ -494,15 +494,15 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    * 他是房主则按现有的离开规则转移房主）。重复排时先取消旧的，
    * 保留期从最后一次断线重新起算。
    */
-  function scheduleLobbyGraceTimer(room: Room, member: RoomMember): void {
-    cancelDisconnectTimersForSeat(room, member, "lobby_grace");
+  function scheduleLobbyGraceTimer(room: Room, player: RoomPlayer): void {
+    cancelDisconnectTimersForSeat(room, player, "lobby_grace");
     const cancel = clock.setTimeout(() => {
       try {
         // 会话还在说明定时器本应已被取消（重连/移出路径）：兜底不再移出
-        if (member.session !== undefined) {
+        if (player.session !== undefined) {
           return;
         }
-        removeMember(room, member);
+        removePlayer(room, player);
       } catch (error) {
         console.error(
           `[uno-server] 房间 ${room.code} 的大厅保留定时器回调抛出异常`,
@@ -510,26 +510,26 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         );
       }
     }, lobbyDisconnectGraceMs);
-    room.disconnectTimers.push({ member, kind: "lobby_grace", cancel });
+    room.disconnectTimers.push({ player, kind: "lobby_grace", cancel });
   }
 
   /**
    * 对局中断线的是房主：排转移定时器，到期把房主转给加入最早的真人座位
    * （不论那个座位是否在线），不转回。座位本身保留到对局结束，对局不受影响。
    */
-  function scheduleHostTransferTimer(room: Room, member: RoomMember): void {
-    cancelDisconnectTimersForSeat(room, member, "host_transfer");
+  function scheduleHostTransferTimer(room: Room, player: RoomPlayer): void {
+    cancelDisconnectTimersForSeat(room, player, "host_transfer");
     const cancel = clock.setTimeout(() => {
       try {
         if (
-          room.hostPlayerId !== member.playerId ||
-          member.session !== undefined
+          room.hostPlayerId !== player.playerId ||
+          player.session !== undefined
         ) {
           // 已经不是房主或已重连（定时器本应已被取消）：什么都不做
           return;
         }
-        const earliestHuman = room.members.find(
-          (current) => !current.isAi && current !== member,
+        const earliestHuman = room.players.find(
+          (current) => !current.isAi && current !== player,
         );
         if (earliestHuman === undefined) {
           // 没有别的真人（例如房主加 AI 的房间）：房主身份保留，等对局结束
@@ -546,7 +546,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         );
       }
     }, lobbyDisconnectGraceMs);
-    room.disconnectTimers.push({ member, kind: "host_transfer", cancel });
+    room.disconnectTimers.push({ player, kind: "host_transfer", cancel });
   }
 
   function deleteRoom(room: Room): void {
@@ -556,17 +556,17 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     room.cancelTurnDeadlineTimer();
     room.cancelWindowTimer();
     rooms.delete(room.code);
-    for (const member of room.members) {
-      if (member.session !== undefined) {
-        unbind(room, member.session);
+    for (const player of room.players) {
+      if (player.session !== undefined) {
+        unbind(room, player.session);
       }
     }
   }
 
   /** 空闲过期：向仍在房间里的每位真人提示并删除房间（绑定随之解除） */
   function expireRoom(room: Room): void {
-    for (const member of room.members) {
-      member.session?.send({
+    for (const player of room.players) {
+      player.session?.send({
         type: "error",
         code: ERROR_CODES.ROOM_EXPIRED,
         message: ROOM_EXPIRED_TEXT,
@@ -596,30 +596,30 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    * 房主离开时房主立即转给加入最早的真人（不转回）；没有真人时删除房间。
    * 移出者与房间的绑定在这里解除，之后其连接可以建房或再加入。
    */
-  function removeMember(room: Room, member: RoomMember): void {
-    const index = room.members.indexOf(member);
+  function removePlayer(room: Room, player: RoomPlayer): void {
+    const index = room.players.indexOf(player);
     if (index === -1) {
       return;
     }
-    const wasHost = room.hostPlayerId === member.playerId;
-    room.members.splice(index, 1);
-    if (member.session !== undefined) {
-      unbind(room, member.session);
+    const wasHost = room.hostPlayerId === player.playerId;
+    room.players.splice(index, 1);
+    if (player.session !== undefined) {
+      unbind(room, player.session);
     }
     // 成员变动会改变座位的在线状态：作废旧的和被移出者名下的全部定时器
-    cancelDisconnectTimersForSeat(room, member);
+    cancelDisconnectTimersForSeat(room, player);
     cancelAutoActionTimers(room);
     room.cancelTurnDeadlineTimer();
     room.cancelWindowTimer();
     room.turnDeadline = undefined;
-    room.windowOpened = undefined;
-    if (!room.members.some((current) => !current.isAi)) {
+    room.responseWindow = undefined;
+    if (!room.players.some((current) => !current.isAi)) {
       // 房间里没有真人了：房间删除，无人需要通知
       deleteRoom(room);
       return;
     }
     if (wasHost) {
-      const earliestHuman = room.members.find((current) => !current.isAi);
+      const earliestHuman = room.players.find((current) => !current.isAi);
       if (earliestHuman !== undefined) {
         room.hostPlayerId = earliestHuman.playerId;
       }
@@ -634,8 +634,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       // 不在任何房间里：忽略
       return;
     }
-    const member = room.members.find((current) => current.session === session);
-    if (member === undefined) {
+    const player = room.players.find((current) => current.session === session);
+    if (player === undefined) {
       return;
     }
     if (room.state === "match") {
@@ -643,7 +643,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       handleDisconnectDuringMatch(session, room);
       return;
     }
-    removeMember(room, member);
+    removePlayer(room, player);
   }
 
   /**
@@ -652,14 +652,14 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    * 加入最早的真人，座位和对局都不受影响。解除绑定，其余真人收到新快照。
    */
   function handleDisconnectDuringMatch(session: Session, room: Room): void {
-    const member = room.members.find((current) => current.session === session);
-    if (member === undefined) {
+    const player = room.players.find((current) => current.session === session);
+    if (player === undefined) {
       return;
     }
-    member.session = undefined;
+    player.session = undefined;
     unbind(room, session);
-    if (room.hostPlayerId === member.playerId) {
-      scheduleHostTransferTimer(room, member);
+    if (room.hostPlayerId === player.playerId) {
+      scheduleHostTransferTimer(room, player);
     }
     touchRoom(room);
     // 先重排定时器再广播：快照要带座位在线状态变化之后的回合截止时间
@@ -674,14 +674,14 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    * 断线的新快照。绑定解除。
    */
   function handleDisconnectOutsideMatch(session: Session, room: Room): void {
-    const member = room.members.find((current) => current.session === session);
-    if (member === undefined) {
+    const player = room.players.find((current) => current.session === session);
+    if (player === undefined) {
       return;
     }
-    member.session = undefined;
+    player.session = undefined;
     unbind(room, session);
     touchRoom(room);
-    scheduleLobbyGraceTimer(room, member);
+    scheduleLobbyGraceTimer(room, player);
     broadcastSnapshot(room);
   }
 
@@ -695,7 +695,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
       return;
     }
-    const host = room.members.find(
+    const host = room.players.find(
       (current) => current.playerId === room.hostPlayerId,
     );
     if (host === undefined || host.session !== session) {
@@ -707,7 +707,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       sendError(session, ERROR_CODES.NOT_IN_LOBBY, NOT_IN_LOBBY_TEXT);
       return;
     }
-    const target = room.members.find(
+    const target = room.players.find(
       (current) => current.playerId === message.playerId,
     );
     if (target === undefined) {
@@ -716,16 +716,16 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
     if (target.session === session) {
       // 房主对自己调用等同主动离开：不发 kicked
-      removeMember(room, target);
+      removePlayer(room, target);
       return;
     }
     if (target.isAi) {
       // AI 座位直接移除，没有人需要收 kicked
-      removeMember(room, target);
+      removePlayer(room, target);
       return;
     }
     target.session?.send({ type: "kicked", reason: "removed" });
-    removeMember(room, target);
+    removePlayer(room, target);
   }
 
   /** AI 昵称：AI 加房间级递增序号，同一房间里不重名 */
@@ -742,7 +742,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
       return;
     }
-    const host = room.members.find(
+    const host = room.players.find(
       (current) => current.playerId === room.hostPlayerId,
     );
     if (host === undefined || host.session !== session) {
@@ -753,18 +753,18 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       sendError(session, ERROR_CODES.NOT_IN_LOBBY, NOT_IN_LOBBY_TEXT);
       return;
     }
-    if (room.members.length >= MAX_SEATS) {
+    if (room.players.length >= MAX_SEATS) {
       sendError(session, ERROR_CODES.ROOM_FULL, ROOM_FULL_TEXT);
       return;
     }
-    const member: RoomMember = {
+    const player: RoomPlayer = {
       playerId: newPlayerId(),
       nickname: nextAiNickname(room),
       isAi: true,
       credential: "",
       pendingEvents: [],
     };
-    room.members.push(member);
+    room.players.push(player);
     touchRoom(room);
     broadcastSnapshot(room);
   }
@@ -780,7 +780,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
       return;
     }
-    const host = room.members.find(
+    const host = room.players.find(
       (current) => current.playerId === room.hostPlayerId,
     );
     if (host === undefined || host.session !== session) {
@@ -828,7 +828,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       sendError(session, ERROR_CODES.INVALID_MESSAGE, INVALID_MESSAGE_TEXT);
       return;
     }
-    const member: RoomMember = {
+    const player: RoomPlayer = {
       playerId: newPlayerId(),
       nickname: resolved.nickname,
       isAi: false,
@@ -839,8 +839,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     const room: Room = {
       code: newRoomCode(),
       state: "lobby",
-      hostPlayerId: member.playerId,
-      members: [member],
+      hostPlayerId: player.playerId,
+      players: [player],
       houseRules: { stacking: false, sevenZero: false, jumpIn: false },
       nextAiNumber: 0,
       cancelIdleTimer: () => {},
@@ -852,7 +852,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     rooms.set(room.code, room);
     sessionRooms.set(session, room);
     touchRoom(room);
-    session.send({ type: "room_joined", credential: member.credential });
+    session.send({ type: "room_joined", credential: player.credential });
     broadcastSnapshot(room);
   }
 
@@ -882,11 +882,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       sendError(session, ERROR_CODES.ROOM_IN_MATCH, ROOM_IN_MATCH_TEXT);
       return;
     }
-    if (room.members.length >= MAX_SEATS) {
+    if (room.players.length >= MAX_SEATS) {
       sendError(session, ERROR_CODES.ROOM_FULL, ROOM_FULL_TEXT);
       return;
     }
-    const member: RoomMember = {
+    const player: RoomPlayer = {
       playerId: newPlayerId(),
       nickname: resolved.nickname,
       isAi: false,
@@ -894,10 +894,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       session,
       pendingEvents: [],
     };
-    room.members.push(member);
+    room.players.push(player);
     sessionRooms.set(session, room);
     touchRoom(room);
-    session.send({ type: "room_joined", credential: member.credential });
+    session.send({ type: "room_joined", credential: player.credential });
     broadcastSnapshot(room);
   }
 
@@ -917,14 +917,14 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       return;
     }
     let foundRoom: Room | undefined;
-    let foundMember: RoomMember | undefined;
+    let foundMember: RoomPlayer | undefined;
     for (const room of rooms.values()) {
-      const member = room.members.find(
+      const player = room.players.find(
         (current) => current.credential === message.credential,
       );
-      if (member !== undefined) {
+      if (player !== undefined) {
         foundRoom = room;
-        foundMember = member;
+        foundMember = player;
         break;
       }
     }
@@ -933,28 +933,28 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       return;
     }
     const room = foundRoom;
-    const member = foundMember;
+    const player = foundMember;
     // 同一座位以新连接为准：先解绑再关闭旧连接，它关闭时的 handleClose
     // 就碰不到这个房间了
-    const oldSession = member.session;
+    const oldSession = player.session;
     if (oldSession !== undefined) {
       oldSession.send({ type: "kicked", reason: "replaced" });
       unbind(room, oldSession);
       oldSession.close();
     }
-    member.session = session;
+    player.session = session;
     sessionRooms.set(session, room);
     touchRoom(room);
     // 收回控制权：座位回到真人手里，取消他名下的自动行动定时器和断线定时器
     //（大厅保留、房主转移，如有）；正轮到他且对局在限时阶段时，从重连时刻
     // 起给他这个回合排一个新的 30 秒期限（轮到别人时期限保持原样）
-    cancelAutoActionTimersForSeat(room, member);
-    cancelDisconnectTimersForSeat(room, member);
-    resumeTurnDeadlineOnReconnect(room, member);
-    session.send({ type: "room_joined", credential: member.credential });
+    cancelAutoActionTimersForSeat(room, player);
+    cancelDisconnectTimersForSeat(room, player);
+    resumeTurnDeadlineOnReconnect(room, player);
+    session.send({ type: "room_joined", credential: player.credential });
     // 重连的第一份快照不带事件：断线期间积攒的旧事件随重连清掉，界面以
     // 快照为准（其他人照常在这次广播里拿到各自的积压事件）
-    member.pendingEvents = [];
+    player.pendingEvents = [];
     broadcastSnapshot(room);
   }
 
@@ -990,16 +990,16 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     result: Extract<MatchResult, { ok: true }>,
   ): void {
     room.match = result.match;
-    const viewer = room.members[0];
+    const viewer = room.players[0];
     if (
       viewer !== undefined &&
       getView(result.match, viewer.playerId).phase === "finished"
     ) {
       room.state = "result";
       // 对局结束时仍断线的真人按大厅处理：排保留定时器，到期移出
-      for (const member of room.members) {
-        if (!member.isAi && member.session === undefined) {
-          scheduleLobbyGraceTimer(room, member);
+      for (const player of room.players) {
+        if (!player.isAi && player.session === undefined) {
+          scheduleLobbyGraceTimer(room, player);
         }
       }
     }
@@ -1015,11 +1015,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   /**
    * 响应窗口计时：窗口打开时排一个定时器，到点调规则引擎的
    * expireResponseWindow 并走 commitAction 的同一路径广播。
-   * 时长在开窗那一刻按窗口是否是 UNO 窗口（responseWindow.unoPending，
-   * 有 UNO 要报）定死，记进 room.windowOpened.timeoutMs；窗口因报 UNO
+   * 时长在开窗那一刻按窗口是否为有 UNO 要报的响应窗口（responseWindow
+   * .unoPending）定死，记进 room.responseWindow.timeoutMs；窗口因报 UNO
    * （跳牌房规关闭时）或抓 UNO 成功提前关闭后，下一次状态变化会在这里
    * 取消已无窗口的定时器。同一房间至多一个窗口定时器。
-   * 这里同时维护窗口记录（room.windowOpened）：只有窗口新开（出牌者变了，
+   * 这里同时维护窗口记录（room.responseWindow）：只有窗口新开（出牌者变了，
    * 或从没有窗口进入窗口）才重建记录；窗口里发生报 UNO、抓错、断线等
    * 状态变化时只按「开窗时刻 + 当时定下的时长」重排定时器——窗口时长
    * 固定，不会因为窗口内的动作续期（规格：只有跳牌才为新打出的牌重新开窗）。
@@ -1028,33 +1028,33 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     room.cancelWindowTimer();
     const match = room.match;
     if (room.state !== "match" || match === undefined) {
-      room.windowOpened = undefined;
+      room.responseWindow = undefined;
       return;
     }
-    const view = firstMemberView(room);
+    const view = firstPlayerView(room);
     const window = view?.responseWindow;
     if (
       view === undefined ||
       view.phase !== "response_window" ||
       window === undefined
     ) {
-      room.windowOpened = undefined;
+      room.responseWindow = undefined;
       return;
     }
     if (
-      room.windowOpened === undefined ||
-      room.windowOpened.playerId !== window.playerId
+      room.responseWindow === undefined ||
+      room.responseWindow.playerId !== window.playerId
     ) {
       // 窗口新开：时长在开窗那一刻定死，之后窗口内的动作不改变它
-      room.windowOpened = {
+      room.responseWindow = {
         playerId: window.playerId,
         at: clock.now(),
         timeoutMs: window.unoPending
-          ? unoWindowTimeoutMs
+          ? unoPendingWindowTimeoutMs
           : jumpInWindowTimeoutMs,
       };
     }
-    const opened = room.windowOpened;
+    const opened = room.responseWindow;
     const delayMs = Math.max(0, opened.at + opened.timeoutMs - clock.now());
     room.cancelWindowTimer = clock.setTimeout(() => {
       // 窗口到期结算的任何异常都不允许冒出定时器：吞掉并记录，
@@ -1073,7 +1073,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (room.state !== "match" || match === undefined) {
       return;
     }
-    const view = firstMemberView(room);
+    const view = firstPlayerView(room);
     if (view === undefined || view.phase !== "response_window") {
       // 窗口已被报 UNO 或抓 UNO 关闭：什么都不做
       return;
@@ -1085,9 +1085,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   }
 
   /** 用第一位成员的视角取当前对局视图（阶段与公共字段对所有成员一致） */
-  function firstMemberView(room: Room): MatchView | undefined {
+  function firstPlayerView(room: Room): MatchView | undefined {
     const match = room.match;
-    const viewer = room.members[0];
+    const viewer = room.players[0];
     if (match === undefined || viewer === undefined) {
       return undefined;
     }
@@ -1107,7 +1107,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (room.state !== "match" || match === undefined) {
       return;
     }
-    const viewer = room.members[0];
+    const viewer = room.players[0];
     if (viewer === undefined) {
       return;
     }
@@ -1116,22 +1116,22 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       return;
     }
     if (view.phase === "response_window") {
-      for (const member of room.members) {
-        if (!member.isAi && member.session !== undefined) {
+      for (const player of room.players) {
+        if (!player.isAi && player.session !== undefined) {
           // 在线真人自己行动
           continue;
         }
-        const delayMs = windowAutoActionDelayMs(room, member, match);
+        const delayMs = windowAutoActionDelayMs(room, player, match);
         if (delayMs === undefined) {
           // 策略没有要做的动作（例如已报过 UNO 的出牌者）：不排
           continue;
         }
-        scheduleAutoAction(room, member, delayMs);
+        scheduleAutoAction(room, player, delayMs);
       }
       return;
     }
-    const current = room.members.find(
-      (member) => member.playerId === view.currentPlayerId,
+    const current = room.players.find(
+      (player) => player.playerId === view.currentPlayerId,
     );
     if (current === undefined) {
       return;
@@ -1148,15 +1148,15 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    */
   function scheduleAutoAction(
     room: Room,
-    member: RoomMember,
+    player: RoomPlayer,
     delayMs: number,
     isRetry = false,
   ): void {
     room.autoActionTimers.push({
-      member,
+      player,
       isRetry: isRetry || undefined,
       cancel: clock.setTimeout(() => {
-        runAutoAction(room, member, isRetry);
+        runAutoAction(room, player, isRetry);
       }, delayMs),
     });
   }
@@ -1164,7 +1164,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   /**
    * 响应窗口里一个自动行动座位的延迟，按策略此刻会给出的动作区分：
    * 报 UNO 立刻（aiCallUnoDelayMs）；跳牌的目标时刻以开窗那一刻
-   * （room.windowOpened.at）加 aiJumpInMinDelayMs 到 aiJumpInMaxDelayMs
+   * （room.responseWindow.at）加 aiJumpInMinDelayMs 到 aiJumpInMaxDelayMs
    * 之间注入随机源的值起算，重排时只把延迟收缩为 max(0, 目标时刻 − now)，
    * 不从重排时刻重新起算；抓 UNO 排到窗口打开后的第 aiCatchUnoAtMs 毫秒
    * （窗口已开了一阵时用 max(0, …) 补抓）。
@@ -1174,15 +1174,15 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    */
   function windowAutoActionDelayMs(
     room: Room,
-    member: RoomMember,
+    player: RoomPlayer,
     match: Match,
   ): number | undefined {
-    const view = getView(match, member.playerId);
+    const view = getView(match, player.playerId);
     const chosen = chooseAiAction(view, random);
     if (chosen === null) {
       return undefined;
     }
-    const openedAt = room.windowOpened?.at ?? clock.now();
+    const openedAt = room.responseWindow?.at ?? clock.now();
     if (chosen.type === "call_uno") {
       return aiCallUnoDelayMs;
     }
@@ -1205,14 +1205,14 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    */
   function handleAutoActionFailure(
     room: Room,
-    member: RoomMember,
+    player: RoomPlayer,
     isRetry: boolean,
   ): void {
     if (isRetry) {
-      runAutoActionFallback(room, member);
+      runAutoActionFallback(room, player);
       return;
     }
-    scheduleAutoAction(room, member, AUTO_ACTION_RETRY_DELAY_MS, true);
+    scheduleAutoAction(room, player, AUTO_ACTION_RETRY_DELAY_MS, true);
   }
 
   /**
@@ -1221,38 +1221,38 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    * 这里。响应窗口不回退——窗口里的可选动作不发生即视为放弃，由窗口计时
    * 兜底；其余阶段提交失败（例如回退动作同样被拒）就保持当前状态。
    */
-  function runAutoActionFallback(room: Room, member: RoomMember): void {
+  function runAutoActionFallback(room: Room, player: RoomPlayer): void {
     const match = room.match;
     if (room.state !== "match" || match === undefined) {
       return;
     }
-    const view = getView(match, member.playerId);
+    const view = getView(match, player.playerId);
     if (view.phase === "awaiting_play") {
-      commitAction(room, member.playerId, { type: "draw" });
+      commitAction(room, player.playerId, { type: "draw" });
       return;
     }
     if (view.phase === "awaiting_play_drawn") {
-      commitAction(room, member.playerId, { type: "keep_drawn" });
+      commitAction(room, player.playerId, { type: "keep_drawn" });
       return;
     }
     if (view.phase === "awaiting_choice") {
       // 选颜色按 AI 的规则（手里最多的颜色）；7/0 换牌按规则引擎的自动选择
       //（手牌最少的其他玩家，并列取座位靠前）
       if (view.pendingChoice?.kind === "swap_target") {
-        commitAction(room, member.playerId, {
+        commitAction(room, player.playerId, {
           type: "choose_swap_target",
-          targetPlayerId: pickAutoSwapTarget(match, member.playerId),
+          targetPlayerId: pickAutoSwapTarget(match, player.playerId),
         });
         return;
       }
-      commitAction(room, member.playerId, {
+      commitAction(room, player.playerId, {
         type: "choose_color",
-        color: pickAutoColor(match, member.playerId),
+        color: pickAutoColor(match, player.playerId),
       });
       return;
     }
     if (view.phase === "awaiting_draw_response") {
-      commitAction(room, member.playerId, { type: "accept_draw" });
+      commitAction(room, player.playerId, { type: "accept_draw" });
       return;
     }
     // 响应窗口和已结束：不回退
@@ -1270,7 +1270,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    */
   function runAutoAction(
     room: Room,
-    member: RoomMember,
+    player: RoomPlayer,
     isRetry: boolean,
   ): void {
     const match = room.match;
@@ -1278,7 +1278,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       return;
     }
     try {
-      const view = getView(match, member.playerId);
+      const view = getView(match, player.playerId);
       if (view.phase === "finished") {
         return;
       }
@@ -1291,14 +1291,14 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         console.error(
           `[uno-server] 房间 ${room.code} 的自动行动没有给出动作（策略返回 null）`,
         );
-        handleAutoActionFailure(room, member, isRetry);
+        handleAutoActionFailure(room, player, isRetry);
         return;
       }
-      const result = commitAction(room, member.playerId, chosen);
+      const result = commitAction(room, player.playerId, chosen);
       if (!result.ok) {
-        runAutoActionFallback(room, member);
+        runAutoActionFallback(room, player);
         try {
-          onAutoActionRejected(member.playerId, chosen, result.reason);
+          onAutoActionRejected(player.playerId, chosen, result.reason);
         } catch (error) {
           console.error(
             `[uno-server] 房间 ${room.code} 的 onAutoActionRejected 回调抛出异常`,
@@ -1311,20 +1311,20 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         `[uno-server] 房间 ${room.code} 的自动行动定时器回调抛出异常`,
         error,
       );
-      handleAutoActionFailure(room, member, isRetry);
+      handleAutoActionFailure(room, player, isRetry);
     }
   }
 
   /** 轮到的座位是否由期限计时：必须是轮到的在线真人，且房间里有至少 2 名真人 */
   function turnDeadlineEligible(
     room: Room,
-    current: RoomMember | undefined,
-  ): current is RoomMember {
+    current: RoomPlayer | undefined,
+  ): current is RoomPlayer {
     return (
       current !== undefined &&
       !current.isAi &&
       current.session !== undefined &&
-      room.members.filter((member) => !member.isAi).length >= 2
+      room.players.filter((player) => !player.isAi).length >= 2
     );
   }
 
@@ -1332,7 +1332,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    * 按当前的期限记录排定时器；记录缺失或已因超时代作过（中间快照不再
    * 计时）就不排。同一房间同一时间至多一个期限定时器。
    */
-  function armTurnDeadlineTimer(room: Room, current: RoomMember): void {
+  function armTurnDeadlineTimer(room: Room, current: RoomPlayer): void {
     if (room.turnDeadline === undefined || room.turnDeadline.actedOnTimeout) {
       return;
     }
@@ -1350,11 +1350,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }, deadlineAt - clock.now());
   }
 
-  /** 开一个新期限：从当前时刻起算 turnTimeoutMs */
-  function startTurnDeadline(room: Room, current: RoomMember): void {
+  /** 开一个新期限：从当前时刻起算 turnTimerMs */
+  function startTurnDeadline(room: Room, current: RoomPlayer): void {
     room.turnDeadline = {
       playerId: current.playerId,
-      at: clock.now() + turnTimeoutMs,
+      at: clock.now() + turnTimerMs,
       actedOnTimeout: false,
     };
   }
@@ -1373,13 +1373,13 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    */
   function scheduleTurnDeadlineIfNeeded(room: Room): void {
     room.cancelTurnDeadlineTimer();
-    const current = currentTurnMember(room);
+    const current = currentTurnPlayer(room);
     if (!turnDeadlineEligible(room, current)) {
       // 不计时：清掉上一回合可能残留的期限记录
       room.turnDeadline = undefined;
       return;
     }
-    const phase = firstMemberView(room)?.phase;
+    const phase = firstPlayerView(room)?.phase;
     if (
       phase === "awaiting_play" ||
       room.turnDeadline === undefined ||
@@ -1397,7 +1397,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    */
   function reevaluateTurnDeadlineOnDisconnect(room: Room): void {
     room.cancelTurnDeadlineTimer();
-    const current = currentTurnMember(room);
+    const current = currentTurnPlayer(room);
     if (!turnDeadlineEligible(room, current)) {
       room.turnDeadline = undefined;
       return;
@@ -1416,9 +1416,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    * 这个真人就从重连时刻起给他排一个新的 30 秒期限——断线期间他的期限
    * 已被清掉交给托管，收回了控制权就要重新计时；轮到别人时期限原样保留。
    */
-  function resumeTurnDeadlineOnReconnect(room: Room, member: RoomMember): void {
-    const current = currentTurnMember(room);
-    if (current !== member) {
+  function resumeTurnDeadlineOnReconnect(room: Room, player: RoomPlayer): void {
+    const current = currentTurnPlayer(room);
+    if (current !== player) {
       return;
     }
     room.cancelTurnDeadlineTimer();
@@ -1431,12 +1431,12 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   }
 
   /** 轮到谁：对局不在进行中、已结束或座位不存在时是 undefined */
-  function currentTurnMember(room: Room): RoomMember | undefined {
+  function currentTurnPlayer(room: Room): RoomPlayer | undefined {
     const match = room.match;
     if (room.state !== "match" || match === undefined) {
       return undefined;
     }
-    const viewer = room.members[0];
+    const viewer = room.players[0];
     if (viewer === undefined) {
       return undefined;
     }
@@ -1445,15 +1445,15 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (view.phase === "finished" || view.phase === "response_window") {
       return undefined;
     }
-    return room.members.find(
-      (member) => member.playerId === view.currentPlayerId,
+    return room.players.find(
+      (player) => player.playerId === view.currentPlayerId,
     );
   }
 
   /** 回合期限到点：按当前阶段代为提交，走和真人完全相同的提交路径 */
   function runTurnDeadline(
     room: Room,
-    member: RoomMember,
+    player: RoomPlayer,
     deadlineAt: number,
   ): void {
     const match = room.match;
@@ -1467,41 +1467,41 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
     // 这个回合的期限已经用掉：即使代作后仍轮到他，也不再重新计时
     room.turnDeadline.actedOnTimeout = true;
-    const view = getView(match, member.playerId);
+    const view = getView(match, player.playerId);
     if (view.phase === "awaiting_play") {
       // 等待出牌超时：代为摸一张；摸到能出的牌也不出，紧接着放弃出牌
-      const result = commitAction(room, member.playerId, { type: "draw" });
+      const result = commitAction(room, player.playerId, { type: "draw" });
       const after =
         result.ok && room.match !== undefined
-          ? getView(room.match, member.playerId)
+          ? getView(room.match, player.playerId)
           : undefined;
       if (after?.phase === "awaiting_play_drawn") {
-        commitAction(room, member.playerId, { type: "keep_drawn" });
+        commitAction(room, player.playerId, { type: "keep_drawn" });
       }
       return;
     }
     if (view.phase === "awaiting_play_drawn") {
-      commitAction(room, member.playerId, { type: "keep_drawn" });
+      commitAction(room, player.playerId, { type: "keep_drawn" });
       return;
     }
     if (view.phase === "awaiting_choice") {
       // 按等待的东西分流：选颜色按 AI 的规则（手里最多的颜色，平局按固定
       // 顺序）；7/0 换牌选对象选手牌最少的其他玩家
       if (view.pendingChoice?.kind === "swap_target") {
-        commitAction(room, member.playerId, {
+        commitAction(room, player.playerId, {
           type: "choose_swap_target",
-          targetPlayerId: pickAutoSwapTarget(match, member.playerId),
+          targetPlayerId: pickAutoSwapTarget(match, player.playerId),
         });
         return;
       }
-      commitAction(room, member.playerId, {
+      commitAction(room, player.playerId, {
         type: "choose_color",
-        color: pickAutoColor(match, member.playerId),
+        color: pickAutoColor(match, player.playerId),
       });
       return;
     }
     if (view.phase === "awaiting_draw_response") {
-      commitAction(room, member.playerId, { type: "accept_draw" });
+      commitAction(room, player.playerId, { type: "accept_draw" });
       return;
     }
     // 其余阶段（响应窗口等）还没有接入：什么都不做，期限视为已耗尽
@@ -1518,8 +1518,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       );
       return;
     }
-    const member = room.members.find((current) => current.session === session);
-    if (member === undefined) {
+    const player = room.players.find((current) => current.session === session);
+    if (player === undefined) {
       sendError(
         session,
         ERROR_CODES.ILLEGAL_ACTION,
@@ -1527,7 +1527,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       );
       return;
     }
-    const result = commitAction(room, member.playerId, action);
+    const result = commitAction(room, player.playerId, action);
     if (!result.ok) {
       sendError(
         session,
@@ -1545,7 +1545,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
       return;
     }
-    const host = room.members.find(
+    const host = room.players.find(
       (current) => current.playerId === room.hostPlayerId,
     );
     if (host === undefined || host.session !== session) {
@@ -1565,10 +1565,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     room.cancelTurnDeadlineTimer();
     room.cancelWindowTimer();
     room.turnDeadline = undefined;
-    room.windowOpened = undefined;
+    room.responseWindow = undefined;
     // 对局的事件队列随对局一起清掉，下一局从开局事件重新开始
-    for (const member of room.members) {
-      member.pendingEvents = [];
+    for (const player of room.players) {
+      player.pendingEvents = [];
     }
     touchRoom(room);
     broadcastSnapshot(room);
@@ -1582,7 +1582,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
       return;
     }
-    const host = room.members.find(
+    const host = room.players.find(
       (current) => current.playerId === room.hostPlayerId,
     );
     if (host === undefined || host.session !== session) {
@@ -1593,7 +1593,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       sendError(session, ERROR_CODES.NOT_IN_LOBBY, NOT_IN_LOBBY_TEXT);
       return;
     }
-    if (room.members.length < 2) {
+    if (room.players.length < 2) {
       sendError(
         session,
         ERROR_CODES.NOT_ENOUGH_PLAYERS,
@@ -1602,18 +1602,18 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       return;
     }
     const match = createMatch({
-      seed: random.nextInt(MATCH_SEAT_SEED_EXCLUSIVE),
+      seed: random.nextInt(MATCH_SEED_EXCLUSIVE),
       houseRules: room.houseRules,
-      players: room.members.map((member) => ({
-        playerId: member.playerId,
-        isAi: member.isAi,
+      players: room.players.map((player) => ({
+        playerId: player.playerId,
+        isAi: player.isAi,
       })),
     });
     room.state = "match";
     room.match = match;
     // 新对局从零开始：上一局的窗口打开时刻不带走；大厅里断线座位的保留
     // 定时器随之作废——对局中断线座位保留到对局结束，到期移出改在结算时重新排
-    room.windowOpened = undefined;
+    room.responseWindow = undefined;
     cancelDisconnectTimers(room);
     // 开局事件（match_started 加首张效果）随开局那次广播下发
     appendEvents(room, getOpeningEvents(match));
