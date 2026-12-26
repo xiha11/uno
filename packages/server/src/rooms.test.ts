@@ -1476,6 +1476,135 @@ describe("自动行动", () => {
   });
 });
 
+describe("对局中的离开与房间删除", () => {
+  /** 种子 1：房主先手且有牌可出 */
+  const HOST_FIRST_SEED = 1;
+  /** 种子 2：AI 先手 */
+  const AI_FIRST_SEED = 2;
+  const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+  // 心跳超时放大到 24 小时：空闲过期只由房间空闲驱动，不被心跳超时打断
+  const HEARTBEAT_NEVER_MS = 24 * 60 * 60 * 1000;
+
+  function createServerWithClock(seed: number): {
+    clock: FakeClock;
+    server: TestServer;
+  } {
+    const clock = createFakeClock();
+    return {
+      clock,
+      server: createTestServer({
+        clock,
+        random: createFakeRandomSource(seed),
+        heartbeatTimeoutMs: HEARTBEAT_NEVER_MS,
+      }),
+    };
+  }
+
+  /** 建房、加入、加 AI、开局，返回双方和座位 id（含 AI） */
+  function startThreeSeatMatch(test: { server: TestServer }): {
+    host: FakeClient;
+    guest: FakeClient;
+    ids: string[];
+  } {
+    const host = test.server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = test.server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+    host.send({ type: "add_ai" });
+    const aiPlayerId = snapshotOf(host.receive()).seats[2]?.playerId ?? "";
+    guest.receive();
+    host.send({ type: "start_match" });
+    const ids = [
+      snapshotOf(host.receive()).you.playerId,
+      snapshotOf(guest.receive()).you.playerId,
+      aiPlayerId,
+    ];
+    return { host, guest, ids };
+  }
+
+  it("对局中 leave_room 等同断线：座位保留、标为断线，随后由自动行动接管", () => {
+    const test = createServerWithClock(HOST_FIRST_SEED);
+    const { host, guest, ids } = startThreeSeatMatch(test);
+    const hostPlayerId = ids[0] ?? "";
+
+    host.send({ type: "leave_room" });
+    // 主动离开对局不收到任何消息，连接也还开着
+    expect(host.receive()).toEqual([]);
+    expect(host.isOpen).toBe(true);
+    const guestRoom = snapshotOf(guest.receive());
+    expect(guestRoom.state).toBe("match");
+    expect(guestRoom.seats).toHaveLength(3);
+    expect(guestRoom.seats.map((seat) => seat.nickname)).toEqual([
+      "房主",
+      "小明",
+      "AI1",
+    ]);
+    expect(
+      guestRoom.seats.find((seat) => seat.playerId === hostPlayerId)?.connected,
+    ).toBe(false);
+
+    // 轮到房主的座位时由自动行动接管
+    test.clock.advance(1500);
+    const guestMessages = guest.receive();
+    const firstEvent = eventsOf(guestMessages)?.[0];
+    if (firstEvent === undefined || !("playerId" in firstEvent)) {
+      throw new Error("托管行动没有产生带玩家的事件");
+    }
+    expect(firstEvent.playerId).toBe(hostPlayerId);
+    expect(snapshotOf(guestMessages).state).toBe("match");
+    test.server.close();
+  });
+
+  it("房间删除后推进时钟不会出错也没有消息发出：没有残留的定时器", () => {
+    const test = createServerWithClock(AI_FIRST_SEED);
+    const { host, guest } = startThreeSeatMatch(test);
+
+    // AI 先行动；AI 可能连走（摸到能出的牌还轮到自己），推进到静止：轮到真人为止
+    for (let i = 0; i < 20; i += 1) {
+      test.clock.advance(1500);
+      const messages = host.receive();
+      guest.receive();
+      if (messages.length === 0) {
+        break;
+      }
+      expect(snapshotOf(messages).state).toBe("match");
+    }
+
+    // 房间空闲 2 小时过期删除：留守的两位真人都收到提示
+    test.clock.advance(TWO_HOURS_MS);
+    const expired = [
+      {
+        type: "error",
+        code: "room_expired",
+        message: "房间因长时间空闲已关闭",
+      },
+    ];
+    expect(host.receive()).toEqual(expired);
+    expect(guest.receive()).toEqual(expired);
+
+    // 删除后再推进时钟：没有残留定时器触发，也不出错
+    test.clock.advance(TWO_HOURS_MS);
+    expect(host.receive()).toEqual([]);
+    expect(guest.receive()).toEqual([]);
+    expect(host.isOpen).toBe(true);
+    expect(guest.isOpen).toBe(true);
+
+    // 两人都已解绑：发对局动作按「不在房间里」拒绝
+    host.send({ type: "draw" });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "illegal_action",
+        message: "现在不能这样操作",
+      },
+    ]);
+    test.server.close();
+  });
+});
+
 describe("断线", () => {
   it("非房主断线等同离开：其余人收到少一人的快照，新连接可凭码再加入", () => {
     const server = createServer(7);

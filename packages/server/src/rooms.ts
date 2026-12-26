@@ -293,6 +293,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (member === undefined) {
       return;
     }
+    if (room.state === "match") {
+      // 对局中离开等同断线：座位保留到对局结束，托管由自动行动接管
+      handleDisconnectDuringMatch(session, room);
+      return;
+    }
     removeMember(room, member);
   }
 
