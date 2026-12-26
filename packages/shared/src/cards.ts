@@ -11,7 +11,8 @@ export type Card = { id: string } & (
   | { kind: "number"; color: Color; value: number }
   | { kind: "skip" | "reverse" | "draw_two"; color: Color }
   | { kind: "wild" }
-  | { kind: "wild_draw_four" });
+  | { kind: "wild_draw_four" }
+);
 
 /** 数字牌的牌面取值 0 到 9 */
 const NUMBER_VALUES: readonly number[] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];

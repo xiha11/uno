@@ -49,7 +49,9 @@ describe("手牌排序", () => {
     expect(hand).toEqual(snapshot);
     expect(sorted).not.toBe(hand);
     // 单样本里带上同面的两张牌：一旦排序改写了入参顺序，这里就会变样
-    expect(hand.map((card) => card.id)).toEqual(snapshot.map((card) => card.id));
+    expect(hand.map((card) => card.id)).toEqual(
+      snapshot.map((card) => card.id),
+    );
   });
 
   it("空手牌返回空数组", () => {

@@ -128,19 +128,22 @@ describe("确定性", () => {
 
 describe("发牌人数", () => {
   // 2、3、8 名玩家各创建一次；座位里混入 AI 座位
-  it.each([2, 3, 8])("%i 名玩家时每人 7 张，手牌、摸牌堆、弃牌堆合计 108 张", (count) => {
-    const players = Array.from({ length: count }, (_, index) => ({
-      playerId: `p${index + 1}`,
-      isAi: index % 2 === 1,
-    }));
-    const match = createMatch({ seed: 7, houseRules: HOUSE_RULES, players });
-    const view = getView(match, "p1");
-    expect(view.players.map((seat) => seat.handCount)).toEqual(
-      Array<number>(count).fill(7),
-    );
-    // 弃牌堆恰有顶牌一张，摸牌堆是其余的牌
-    expect(view.drawPileCount).toBe(108 - 7 * count - 1);
-  });
+  it.each([2, 3, 8])(
+    "%i 名玩家时每人 7 张，手牌、摸牌堆、弃牌堆合计 108 张",
+    (count) => {
+      const players = Array.from({ length: count }, (_, index) => ({
+        playerId: `p${index + 1}`,
+        isAi: index % 2 === 1,
+      }));
+      const match = createMatch({ seed: 7, houseRules: HOUSE_RULES, players });
+      const view = getView(match, "p1");
+      expect(view.players.map((seat) => seat.handCount)).toEqual(
+        Array<number>(count).fill(7),
+      );
+      // 弃牌堆恰有顶牌一张，摸牌堆是其余的牌
+      expect(view.drawPileCount).toBe(108 - 7 * count - 1);
+    },
+  );
 
   it("玩家数量不在 2 到 8 之间时抛错", () => {
     const players = [{ playerId: "p1", isAi: false }];
@@ -163,15 +166,18 @@ describe("发牌人数", () => {
 describe("首张翻牌", () => {
   // 种子是一次性脚本枚举出来的（已删）：种子 9、11、42 第一次翻出的牌都是 +4
   // （11 重洗了两次才翻到普通牌），种子 51 第一次翻出的是万能牌
-  it.each([9, 11, 42])("种子 %i：首张是 +4 时放回摸牌堆重洗重翻，牌数守恒", (seed) => {
-    const match = createTwoPlayerMatchWithSeed(seed);
-    const view = getView(match, "p1");
-    expect(["wild", "wild_draw_four"]).not.toContain(view.discardTop.kind);
-    expect(view.drawPileCount).toBe(108 - 14 - 1);
-    expect(view.currentColor).toBe(
-      "color" in view.discardTop ? view.discardTop.color : undefined,
-    );
-  });
+  it.each([9, 11, 42])(
+    "种子 %i：首张是 +4 时放回摸牌堆重洗重翻，牌数守恒",
+    (seed) => {
+      const match = createTwoPlayerMatchWithSeed(seed);
+      const view = getView(match, "p1");
+      expect(["wild", "wild_draw_four"]).not.toContain(view.discardTop.kind);
+      expect(view.drawPileCount).toBe(108 - 14 - 1);
+      expect(view.currentColor).toBe(
+        "color" in view.discardTop ? view.discardTop.color : undefined,
+      );
+    },
+  );
 
   it.each([51, 52])("种子 %i：首张是万能牌时同样重洗重翻，牌数守恒", (seed) => {
     const match = createTwoPlayerMatchWithSeed(seed);
@@ -193,7 +199,10 @@ describe("视图过滤", () => {
     const text = JSON.stringify(view);
     // 整副牌里除自己的手牌和弃牌堆顶之外的所有 id（含对手手牌和摸牌堆的实际内容）
     // 都不该出现在文本里
-    const visible = new Set([...view.hand.map((card) => card.id), view.discardTop.id]);
+    const visible = new Set([
+      ...view.hand.map((card) => card.id),
+      view.discardTop.id,
+    ]);
     for (const card of createDeck()) {
       if (!visible.has(card.id)) {
         expect(text).not.toContain(card.id);
