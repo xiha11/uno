@@ -1,0 +1,211 @@
+import type { Color, MatchView } from "@uno/client-core";
+import CardFace from "./CardFace";
+import { computeSeatPositions } from "./tableSeats";
+import styles from "./MatchTable.module.css";
+
+// 牌桌展示组件（issue #6）：把一份对局视图画出来，只看不动——
+// 不含操作按钮、不发送任何动作（出牌、摸牌等由之后的任务接入）。
+// 三块结构：围桌的座位（其他玩家 + 标「我」的桌边位置）、中央信息区、底部我的手牌。
+// 可出的高亮、回合计时、最近动作、动画都留给之后的任务。
+
+interface MatchTableProps {
+  /** 我的对局视图，即房间快照里的 room.match */
+  match: MatchView;
+  /** 我自己的 playerId */
+  meId: string;
+  /** 来自房间快照的 seats */
+  nicknames: ReadonlyArray<{ playerId: string; nickname: string }>;
+}
+
+// 颜色中文名（界面文案；与 cardFaceLabel 里的映射一致，那边面向读屏标签，暂不互相依赖）
+const COLOR_NAMES: Record<Color, string> = {
+  red: "红色",
+  yellow: "黄色",
+  green: "绿色",
+  blue: "蓝色",
+};
+
+// 当前颜色的形状标记：与卡面一致的四色形状（红=三角、黄=圆、绿=方、蓝=五角星），
+// 灰度下只凭形状可辨。这是界面标记，不是牌面，形状路径独立放在这里。
+function CurrentColorShape({ color }: { color: Color }) {
+  switch (color) {
+    case "red":
+      return (
+        <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+          <path d="M50 9 L92 85 L8 85 Z" fill="currentColor" />
+        </svg>
+      );
+    case "yellow":
+      return (
+        <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+          <circle cx="50" cy="50" r="41" fill="currentColor" />
+        </svg>
+      );
+    case "green":
+      return (
+        <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+          <rect
+            x="11"
+            y="11"
+            width="78"
+            height="78"
+            rx="10"
+            fill="currentColor"
+          />
+        </svg>
+      );
+    case "blue":
+      return (
+        <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
+          <path
+            d="M50 8 L60 38.2 L91.8 38.4 L66.2 57.3 L75.9 87.6 L50 69 L24.1 87.6 L33.8 57.3 L8.2 38.4 L40 38.2 Z"
+            fill="currentColor"
+          />
+        </svg>
+      );
+  }
+}
+
+// 出牌方向箭头：forward 顺时针绕（屏幕坐标 sweep=1），backward 逆时针绕（sweep=0），
+// 两条弧绕行方向相反、箭头落点分别在左、右侧，配合文字可辨。
+function DirectionArrow({ forward }: { forward: boolean }) {
+  return (
+    <svg
+      viewBox="0 0 100 100"
+      className={styles.directionArrow}
+      aria-hidden="true"
+      focusable="false"
+    >
+      {forward ? (
+        <>
+          {/* 顶 → 右 → 底 → 左，缺右上 90°，箭头指向行进切线（向上） */}
+          <path
+            d="M 50 10 A 40 40 0 1 1 10 50"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="10"
+          />
+          <path d="M 4 62 L 10 36 L 22 56 Z" fill="currentColor" />
+        </>
+      ) : (
+        <>
+          {/* 顶 → 左 → 底 → 右，缺右上 90°，箭头落点在右侧 */}
+          <path
+            d="M 50 10 A 40 40 0 1 0 90 50"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="10"
+          />
+          <path d="M 78 56 L 90 36 L 96 62 Z" fill="currentColor" />
+        </>
+      )}
+    </svg>
+  );
+}
+
+export default function MatchTable({
+  match,
+  meId,
+  nicknames,
+}: MatchTableProps) {
+  const nicknameById = new Map(
+    nicknames.map((entry) => [entry.playerId, entry.nickname]),
+  );
+  // 我的座位下标不在座位列表时（正常不会发生）按 0 处理，保证布局函数拿到合法输入
+  const myIndex = match.players.findIndex((seat) => seat.playerId === meId);
+  const positions = computeSeatPositions(
+    match.players.length,
+    myIndex < 0 ? 0 : myIndex,
+    match.direction,
+  );
+
+  return (
+    <section className={styles.matchTable} aria-label="牌桌">
+      <div className={styles.table}>
+        <div className={styles.seatLayer}>
+          {match.players.map((seat, index) => {
+            const position = positions[index];
+            if (position === undefined) {
+              return null;
+            }
+            const isMe = seat.playerId === meId;
+            const isCurrent = seat.playerId === match.currentPlayerId;
+            const handCount = isMe ? match.hand.length : seat.handCount;
+            const name = isMe
+              ? "我"
+              : (nicknameById.get(seat.playerId) ?? "未知玩家");
+            return (
+              <div
+                key={seat.playerId}
+                className={[
+                  styles.seat,
+                  isMe ? styles.mySeat : "",
+                  isCurrent ? styles.currentSeat : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ")}
+                style={{
+                  left: `${position.xPercent}%`,
+                  top: `${position.yPercent}%`,
+                }}
+              >
+                <span className={styles.seatName}>{name}</span>
+                <span className={styles.seatHandCount}>
+                  手牌 {handCount} 张
+                </span>
+                {isCurrent && (
+                  <span className={styles.turnBadge}>
+                    {isMe ? "轮到你出牌" : "出牌中"}
+                  </span>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className={styles.center}>
+          <div className={styles.pile}>
+            <CardFace
+              card={match.discardTop}
+              size="discard"
+              chosenColor={match.currentColor}
+            />
+            <p className={styles.pileLabel}>弃牌堆</p>
+          </div>
+          <div className={styles.pile}>
+            <div className={styles.drawPileBack} aria-hidden="true" />
+            <p className={styles.pileLabel}>
+              摸牌堆 <strong>{match.drawPileCount}</strong> 张
+            </p>
+          </div>
+          <div className={styles.centerInfo}>
+            <div
+              className={[
+                styles.currentColor,
+                styles[`currentColor_${match.currentColor}`],
+              ].join(" ")}
+            >
+              <CurrentColorShape color={match.currentColor} />
+            </div>
+            <p className={styles.infoText}>
+              当前颜色：{COLOR_NAMES[match.currentColor]}
+            </p>
+            <DirectionArrow forward={match.direction === "forward"} />
+            <p className={styles.infoText}>
+              出牌方向：
+              {match.direction === "forward" ? "顺时针" : "逆时针"}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* 我的手牌：按 match.hand 的顺序（服务器已排好）一行排开，
+          现在全部 state="normal"，可出/不可出的高亮由之后的任务加 */}
+      <div className={styles.handRow}>
+        {match.hand.map((card) => (
+          <CardFace key={card.id} card={card} size="hand" state="normal" />
+        ))}
+      </div>
+    </section>
+  );
+}

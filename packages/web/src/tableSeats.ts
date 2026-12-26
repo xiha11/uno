@@ -30,8 +30,7 @@ export function computeSeatPositions(
   const positions: SeatPosition[] = [];
   for (let seatIndex = 0; seatIndex < playerCount; seatIndex += 1) {
     const angleDegrees =
-      MY_ANGLE_DEGREES +
-      clockwise * (seatIndex - meIndex) * stepDegrees;
+      MY_ANGLE_DEGREES + clockwise * (seatIndex - meIndex) * stepDegrees;
     const angle = toRadians(angleDegrees);
     positions.push({
       xPercent: 50 + RADIUS_X * Math.cos(angle),

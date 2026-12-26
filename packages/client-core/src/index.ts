@@ -9,6 +9,7 @@ export type {
   Card,
   Color,
   ErrorMessage,
+  MatchView,
   RoomSeat,
   RoomSnapshot,
 } from "@uno/shared";
