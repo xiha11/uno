@@ -126,6 +126,12 @@ describe("编码", () => {
     );
   });
 
+  it("质疑消息编码为 JSON 文本", () => {
+    expect(encodeClientMessage({ type: "challenge" })).toBe(
+      '{"type":"challenge"}',
+    );
+  });
+
   it("带对局事件的快照编码为 JSON 文本", () => {
     const room: RoomSnapshot = {
       roomCode: "AB2D",
@@ -362,6 +368,21 @@ describe("解码客户端消息", () => {
       ok: true,
       message: { type: "accept_draw" },
     });
+  });
+
+  it("质疑消息解码成功，多余字段忽略", () => {
+    expect(decodeClientMessage('{"type":"challenge","extra":1}')).toEqual({
+      ok: true,
+      message: { type: "challenge" },
+    });
+  });
+
+  it.each([
+    ["质疑 type 拼错", '{"type":"challenges"}'],
+    ["质疑 type 是数字", '{"type":42}'],
+    ["质疑不是对象", '"challenge"'],
+  ])("质疑非法输入（%s）返回失败", (_name, text) => {
+    expect(decodeClientMessage(text)).toEqual({ ok: false });
   });
 
   it("再来一局消息解码成功，多余字段忽略", () => {
