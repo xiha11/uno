@@ -65,6 +65,7 @@ describe("建房", () => {
       playerId: expect.any(String),
       nickname: expect.any(String),
       isAi: false,
+      connected: true,
     });
     expect(room.hostPlayerId).toBe(room.you.playerId);
     expect(room.hostPlayerId).toBe(room.seats[0]?.playerId);
@@ -507,6 +508,143 @@ describe("移除座位", () => {
         message: "只有房主可以这样做",
       },
     ]);
+    server.close();
+  });
+});
+
+describe("添加 AI", () => {
+  it("房主添加 AI：快照里多出 isAi、connected 为 true 的 AI 座位，昵称是 AI 加递增序号", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const room = snapshotOf(host.receive());
+    expect(room.seats[0]).toEqual({
+      playerId: expect.any(String),
+      nickname: "房主",
+      isAi: false,
+      connected: true,
+    });
+
+    host.send({ type: "add_ai" });
+    const roomWithAi = snapshotOf(host.receive());
+    expect(roomWithAi.seats).toHaveLength(2);
+    expect(roomWithAi.seats[1]).toEqual({
+      playerId: expect.any(String),
+      nickname: "AI1",
+      isAi: true,
+      connected: true,
+    });
+
+    host.send({ type: "add_ai" });
+    const roomWithTwo = snapshotOf(host.receive());
+    expect(roomWithTwo.seats[2]).toEqual({
+      playerId: expect.any(String),
+      nickname: "AI2",
+      isAi: true,
+      connected: true,
+    });
+    server.close();
+  });
+
+  it("移除 AI 后序号继续递增，同一个房间里 AI 不重名", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+
+    host.send({ type: "add_ai" });
+    const firstAiPlayerId = snapshotOf(host.receive()).seats[1]?.playerId;
+    host.send({ type: "remove_seat", playerId: firstAiPlayerId ?? "" });
+    expect(snapshotOf(host.receive()).seats.map(nicknameOf)).toEqual(["房主"]);
+
+    host.send({ type: "add_ai" });
+    expect(snapshotOf(host.receive()).seats.map(nicknameOf)).toEqual([
+      "房主",
+      "AI2",
+    ]);
+    server.close();
+  });
+
+  it("加满 8 个座位后再添加收到 room_full，其余座位不收到新快照", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    for (let i = 2; i <= 8; i += 1) {
+      host.send({ type: "add_ai" });
+      expect(snapshotOf(host.receive()).seats).toHaveLength(i);
+    }
+
+    host.send({ type: "add_ai" });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_full",
+        message: "房间已满（最多 8 个座位）",
+      },
+    ]);
+
+    // 已满的房间里别人也加不进来
+    const joiner = server.connect();
+    joiner.send({ type: "join_room", roomCode });
+    expect(joiner.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_full",
+        message: "房间已满（最多 8 个座位）",
+      },
+    ]);
+    server.close();
+  });
+
+  it("非房主添加 AI 收到 not_host，座位不变", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+
+    guest.send({ type: "add_ai" });
+    expect(guest.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_host",
+        message: "只有房主可以这样做",
+      },
+    ]);
+    expect(host.receive()).toEqual([]);
+    server.close();
+  });
+
+  it("不在任何房间里时添加 AI 收到 not_host", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.send({ type: "add_ai" });
+    expect(client.receive()).toEqual([
+      {
+        type: "error",
+        code: "not_host",
+        message: "只有房主可以这样做",
+      },
+    ]);
+    server.close();
+  });
+
+  it("房主移除 AI：直接移除，快照里少了它", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    host.send({ type: "add_ai" });
+    const aiPlayerId = snapshotOf(host.receive()).seats[1]?.playerId;
+
+    host.send({ type: "remove_seat", playerId: aiPlayerId ?? "" });
+    const room = snapshotOf(host.receive());
+    expect(room.seats.map(nicknameOf)).toEqual(["房主"]);
+    expect(room.seats.map((seat) => seat.playerId)).not.toContain(aiPlayerId);
     server.close();
   });
 });
