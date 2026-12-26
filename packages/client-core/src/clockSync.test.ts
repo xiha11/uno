@@ -46,4 +46,18 @@ describe("时钟同步", () => {
     sync.onServerTime(1_007_500); // 偏移 +5500，这条延迟更小、更准
     expect(sync.now()).toBe(1_007_500); // 1_002_000 + 5500
   });
+
+  it("deadline 为 null（该房间不计时）返回 null", () => {
+    const clock = createFakeClock(1_000_000);
+    const sync = createClockSync({ clock });
+    expect(sync.remainingMs(null)).toBe(null);
+  });
+
+  it("已过期的 deadline 返回 0，不为负", () => {
+    const clock = createFakeClock(1_000_000);
+    const sync = createClockSync({ clock });
+    sync.onServerTime(1_005_000); // 偏移 +5000
+    clock.advance(9_000); // 本地 1_009_000，估出服务器时间 1_014_000
+    expect(sync.remainingMs(1_010_000)).toBe(0);
+  });
 });
