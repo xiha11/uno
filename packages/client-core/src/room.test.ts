@@ -146,6 +146,14 @@ describe("对局动作", () => {
     expect(transport.sent).toEqual(['{"type":"challenge"}']);
   });
 
+  it("叠加发出 stack，带上 cardId", () => {
+    const { transport, rooms } = setup();
+    rooms.stack("green-draw_two-2");
+    expect(transport.sent).toEqual([
+      '{"type":"stack","cardId":"green-draw_two-2"}',
+    ]);
+  });
+
   it("选颜色发出 choose_color，接受摸牌发出 accept_draw", () => {
     const { transport, rooms } = setup();
     rooms.chooseColor("green");
@@ -186,6 +194,7 @@ describe("对局动作", () => {
     rooms.draw();
     rooms.playDrawn("blue-7-2");
     rooms.keepDrawn();
+    rooms.stack("green-draw_two-2");
     rooms.callUno();
     rooms.catchUno("p2");
     rooms.chooseSwapTarget("p3");

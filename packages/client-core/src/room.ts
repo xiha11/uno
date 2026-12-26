@@ -47,6 +47,11 @@ export interface RoomClient {
   rematch(): void;
   /** 出一张手牌；服务器校验回合与合法性，被拒收到错误（illegal_action） */
   play(cardId: string): void;
+  /**
+   * 叠加：等待摸牌回应阶段出一张 +2/+4 把累计张数转给下一位（叠加房规）；
+   * 服务器校验回合、阶段与这张牌能不能接，被拒收到错误（illegal_action）
+   */
+  stack(cardId: string): void;
   /** 摸一张牌；摸到能出的牌后服务器进入「等待出摸到的牌」阶段 */
   draw(): void;
   /** 打出刚摸到的那张牌；cardId 不是刚摸到的那张会被拒 */
@@ -306,6 +311,9 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     },
     play(cardId) {
       client.send({ type: "play", cardId });
+    },
+    stack(cardId) {
+      client.send({ type: "stack", cardId });
     },
     draw() {
       client.send({ type: "draw" });
