@@ -495,28 +495,32 @@ describe("跳牌的合法性", () => {
   });
 
   it("数字相同但颜色不同不能跳", () => {
-    // 种子 4（kw1）：顶 blue-4-2（p2 打出，backward），p1 手里的 red-4-1 同数字但不同色
-    const { match } = driveToJumpableWindow(4, true);
-    const before = getView(match, "p1");
+    // 种子 4：顶 red-4-1（p1 打出，backward），p2 是跳入者，手里的 blue-4-2
+    // 同数字但不同色。（旧种子 4 的局面在开局修复后走不到了，换种子重扫。）
+    const { match, jumperId } = driveToJumpableWindow(4);
+    expect(jumperId).toBe("p2");
+    const before = getView(match, "p2");
     expect(
-      submitAction(match, "p1", { type: "play", cardId: "red-4-1" }),
+      submitAction(match, "p2", { type: "play", cardId: "blue-4-2" }),
     ).toEqual({ ok: false, reason: "illegal_card" });
-    expect(getView(match, "p1")).toEqual(before);
+    expect(getView(match, "p2")).toEqual(before);
   });
 
   it("万能牌不能跳", () => {
-    // 种子 3（kw0）：顶 yellow-draw_two-2（p2 打出，forward），p1 手里有 wild-2
-    const { match } = driveToJumpableWindow(3);
-    const before = getView(match, "p1");
+    // 种子 4：顶 red-4-1（p1 打出，backward），p2 是跳入者，手里有 wild-4
+    const { match, jumperId } = driveToJumpableWindow(4);
+    expect(jumperId).toBe("p2");
+    const before = getView(match, "p2");
     expect(
-      submitAction(match, "p1", { type: "play", cardId: "wild-2" }),
+      submitAction(match, "p2", { type: "play", cardId: "wild-4" }),
     ).toEqual({ ok: false, reason: "illegal_card" });
-    expect(getView(match, "p1")).toEqual(before);
+    expect(getView(match, "p2")).toEqual(before);
   });
 
   it("+4 不能跳", () => {
-    // 种子 4（kw1）：顶 blue-4-2，p1 手里有 wild_draw_four-4
-    const { match } = driveToJumpableWindow(4, true);
+    // 种子 12：顶 red-1-1（p2 打出，backward），p1 是跳入者，手里有 wild_draw_four-4
+    const { match, jumperId } = driveToJumpableWindow(12);
+    expect(jumperId).toBe("p1");
     const before = getView(match, "p1");
     expect(
       submitAction(match, "p1", { type: "play", cardId: "wild_draw_four-4" }),
@@ -701,34 +705,38 @@ describe("跳牌之后", () => {
   });
 
   it("跳入的 +2 照常结算：下一位摸两张并失去回合", () => {
-    // 种子 3：p1 跳入 yellow-draw_two-1（forward），窗口到期后 p2 摸 2 张并失去回合，轮到 p1
-    const { match, cardId } = driveToJumpableWindow(3);
-    const played = submitAction(match, "p1", { type: "play", cardId });
+    // 种子 19：p2 跳入 green-draw_two-1（forward），窗口到期后 p2 的下一位 p1
+    // 摸 2 张并失去回合，轮到 p2。（旧种子 3 的局面在开局修复后走不到了。）
+    const { match, jumperId, cardId } = driveToJumpableWindow(19);
+    expect(jumperId).toBe("p2");
+    expect(cardId).toBe("green-draw_two-1");
+    const played = submitAction(match, "p2", { type: "play", cardId });
     if (!played.ok) {
       throw new Error(`合法动作被拒：${played.reason}`);
     }
-    const before = getView(played.match, "p1");
-    const p2HandCount =
-      before.players.find((seat) => seat.playerId === "p2")?.handCount ?? 0;
+    const before = getView(played.match, "p2");
+    const p1HandCount =
+      before.players.find((seat) => seat.playerId === "p1")?.handCount ?? 0;
     const result = expireResponseWindow(played.match);
     if (!result.ok) {
       throw new Error(`到期被拒：${result.reason}`);
     }
-    expect(result.events).toEqual([{ type: "drew", playerId: "p2", count: 2 }]);
-    const view = getView(result.match, "p1");
+    expect(result.events).toEqual([{ type: "drew", playerId: "p1", count: 2 }]);
+    const view = getView(result.match, "p2");
     expect(view.phase).toBe("awaiting_play");
-    expect(view.currentPlayerId).toBe("p1");
-    expect(view.players.find((seat) => seat.playerId === "p2")?.handCount).toBe(
-      p2HandCount + 2,
+    expect(view.currentPlayerId).toBe("p2");
+    expect(view.players.find((seat) => seat.playerId === "p1")?.handCount).toBe(
+      p1HandCount + 2,
     );
   });
 
   it("跳牌打断了 UNO 窗口：原来没报 UNO 的打出者既不能补报，也不会被抓（钉住现状）", () => {
-    // 种子 24（kw0）：窗口顶 green-7-2 是 p2 打出的倒数第二张（UNO 窗口，还没报），
-    // p1 手里有 green-7-1 能跳入——跳入后窗口被新窗口顶掉。
+    // 种子 82：窗口顶 blue-8-1 是 p2 打出的倒数第二张（UNO 窗口，还没报），
+    // p1 手里有 blue-8-2 能跳入——跳入后窗口被新窗口顶掉。
+    //（旧种子 24 的局面在开局修复后走不到了，换种子重扫。）
     // 主会话决定保持现状：跳牌打断了窗口，原来打出者的报 UNO 义务随之解除
     //（既不能补报，也不会被抓）；新窗口是跳入者 p1 的窗口。
-    const { match, cardId } = driveToJumpableWindow(24);
+    const { match, cardId } = driveToJumpableWindow(82);
     // 跳入前的窗口确实是 p2 的 UNO 窗口
     const before = getView(match, "p1");
     expect(before.responseWindow).toEqual({
@@ -742,15 +750,21 @@ describe("跳牌之后", () => {
     if (!played.ok) {
       throw new Error(`合法动作被拒：${played.reason}`);
     }
-    // 新窗口是跳入者 p1 的（顶牌换成 green-7-1）
+    // 新窗口是跳入者 p1 的（顶牌换成 blue-8-2；p1 跳入后还有 7 张，不是 UNO 窗口）
     const view = getView(played.match, "p1");
     expect(view.phase).toBe("response_window");
     expect(view.currentPlayerId).toBe("p1");
     expect(view.discardTop).toEqual({
-      id: "green-7-1",
+      id: "blue-8-2",
       kind: "number",
-      color: "green",
-      value: 7,
+      color: "blue",
+      value: 8,
+    });
+    expect(view.responseWindow).toEqual({
+      playerId: "p1",
+      unoCalled: false,
+      jumpIn: true,
+      unoPending: false,
     });
     // p2 补报 UNO 被拒；抓 p2 的 UNO 也被拒；状态都不变
     expect(submitAction(played.match, "p2", { type: "call_uno" })).toEqual({
@@ -892,11 +906,12 @@ describe("跳牌之后", () => {
   });
 
   it("跳入的是自己的最后一张：直接获胜，不开窗口", () => {
-    // 种子 132（kw1）：窗口顶 blue-9-2（p2 打出，backward），p1 手里只有 blue-9-1
-    const { match, jumperId, cardId } = driveToJumpableWindow(132, true);
-    expect(jumperId).toBe("p1");
-    expect(cardId).toBe("blue-9-1");
-    const result = submitAction(match, "p1", { type: "play", cardId });
+    // 种子 242：窗口顶 green-2-2（p1 打出，backward），p2 手里只有 green-2-1，
+    // 跳入即出完最后一张直接获胜。（旧种子 132 的局面在开局修复后走不到了。）
+    const { match, jumperId, cardId } = driveToJumpableWindow(242);
+    expect(jumperId).toBe("p2");
+    expect(cardId).toBe("green-2-1");
+    const result = submitAction(match, "p2", { type: "play", cardId });
     if (!result.ok) {
       throw new Error(`合法动作被拒：${result.reason}`);
     }
@@ -906,7 +921,7 @@ describe("跳牌之后", () => {
     ]);
     const view = getView(result.match, "p1");
     expect(view.phase).toBe("finished");
-    expect(view.result?.winnerId).toBe("p1");
+    expect(view.result?.winnerId).toBe("p2");
     expect("responseWindow" in view).toBe(false);
   });
 });

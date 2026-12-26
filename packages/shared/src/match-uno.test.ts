@@ -315,9 +315,10 @@ describe("报 UNO", () => {
     });
   });
 
-  // 种子 15：p1 轮到出牌、手牌 2 张，可出的是 +2。
+  // 种子 20：p1 轮到出牌、手牌 2 张，可出的是 +2。
+  // （旧种子 15 首张是反转，「两人局反转跳起始玩家」修复后轨迹变了。）
   it("报 UNO（+2）：uno_called、窗口立即关闭、下一位摸两张并失去回合", () => {
-    const { match, cardId, card } = driveToPenultimatePlay(15, "draw_two");
+    const { match, cardId, card } = driveToPenultimatePlay(20, "draw_two");
     expect(card.kind).toBe("draw_two");
     const played = submitAction(match, "p1", { type: "play", cardId });
     if (!played.ok) {
@@ -385,6 +386,48 @@ describe("报 UNO", () => {
     expect(result.events).toEqual([{ type: "uno_called", playerId: "p1" }]);
     const view = getView(result.match, "p1");
     // 万能牌的效果：轮到下一位
+    expect(view.phase).toBe("awaiting_play");
+    expect(view.currentPlayerId).toBe("p2");
+    expect(view.currentColor).toBe("red");
+    expect("responseWindow" in view).toBe(false);
+  });
+
+  // 种子 13：p1 打出倒数第二张的万能牌（跳牌房规开启）。顶牌是万能牌、不能跳：
+  // 窗口里报完 UNO 没有任何人的合法动作，窗口立即关闭并结算（统一规则）。
+  it("报 UNO（跳牌开启但顶牌不可跳）：窗口立即关闭并轮到下一位", () => {
+    const { match, cardId, card } = driveToPenultimatePlay(
+      13,
+      "wild",
+      JUMP_IN_ON,
+    );
+    expect(card.kind).toBe("wild");
+    const played = submitAction(match, "p1", { type: "play", cardId });
+    if (!played.ok) {
+      throw new Error(`合法动作被拒：${played.reason}`);
+    }
+    const chosen = submitAction(played.match, "p1", {
+      type: "choose_color",
+      color: "red",
+    });
+    if (!chosen.ok) {
+      throw new Error(`合法动作被拒：${chosen.reason}`);
+    }
+    const window = getView(chosen.match, "p1");
+    expect(window.phase).toBe("response_window");
+    expect(window.responseWindow).toEqual({
+      playerId: "p1",
+      unoCalled: false,
+      // 顶牌是万能牌：窗口不能用来跳牌
+      jumpIn: false,
+      unoPending: true,
+    });
+    const result = submitAction(chosen.match, "p1", { type: "call_uno" });
+    if (!result.ok) {
+      throw new Error(`合法动作被拒：${result.reason}`);
+    }
+    expect(result.events).toEqual([{ type: "uno_called", playerId: "p1" }]);
+    const view = getView(result.match, "p1");
+    // 没有合法动作留在窗口里：立即关闭并结算（万能牌轮到下一位）
     expect(view.phase).toBe("awaiting_play");
     expect(view.currentPlayerId).toBe("p2");
     expect(view.currentColor).toBe("red");
@@ -500,6 +543,139 @@ describe("抓 UNO", () => {
       { type: "catch_uno", targetPlayerId: "p1" },
     ]);
   });
+
+  // 种子 25：p1 打出倒数第二张的 green-7-2 开出 UNO 窗口（跳牌房规开启），
+  // p2 手里有完全相同的 green-7-1。抓 UNO 成功后窗口里还有 p2 的跳牌动作：
+  // 窗口不关（UNO 已决、不能再抓），留到窗口到期才结算这张数字牌。
+  it("抓 UNO 成功（跳牌开启、顶牌可跳）：窗口不关、不能再抓，别人跳入后到期才结算", () => {
+    const { match, cardId, card } = driveToPenultimatePlay(
+      25,
+      "number",
+      JUMP_IN_ON,
+    );
+    expect(card).toEqual({
+      id: "green-7-2",
+      kind: "number",
+      color: "green",
+      value: 7,
+    });
+    const played = submitAction(match, "p1", { type: "play", cardId });
+    if (!played.ok) {
+      throw new Error(`合法动作被拒：${played.reason}`);
+    }
+    const window = getView(played.match, "p1");
+    expect(window.phase).toBe("response_window");
+    expect(window.responseWindow).toEqual({
+      playerId: "p1",
+      unoCalled: false,
+      jumpIn: true,
+      unoPending: true,
+    });
+    // p2 的合法动作：跳牌在前、抓 UNO 在后
+    expect(getLegalActions(played.match, "p2")).toEqual([
+      { type: "play", cardId: "green-7-1" },
+      { type: "catch_uno", targetPlayerId: "p1" },
+    ]);
+    const caught = submitAction(played.match, "p2", {
+      type: "catch_uno",
+      targetPlayerId: "p1",
+    });
+    if (!caught.ok) {
+      throw new Error(`合法动作被拒：${caught.reason}`);
+    }
+    expect(caught.events).toEqual([
+      { type: "uno_caught", playerId: "p1", byPlayerId: "p2" },
+      { type: "drew", playerId: "p1", count: 2 },
+    ]);
+    const view = getView(caught.match, "p1");
+    // 窗口里还有 p2 的跳牌动作：窗口保持打开，UNO 已决（不能再抓、打出者不能补报）
+    expect(view.phase).toBe("response_window");
+    expect(view.responseWindow).toEqual({
+      playerId: "p1",
+      unoCalled: false,
+      jumpIn: true,
+      unoPending: false,
+    });
+    // 罚摸已生效：p1 手牌 1 + 2 = 3 张
+    expect(view.players.find((seat) => seat.playerId === "p1")?.handCount).toBe(
+      3,
+    );
+    expect(getLegalActions(caught.match, "p2")).toEqual([
+      { type: "play", cardId: "green-7-1" },
+    ]);
+    expect(getLegalActions(caught.match, "p1")).toEqual([]);
+    // p2 跳入：牌落地，为这张新顶牌重新打开响应窗口（出牌者是 p2）
+    const jumped = submitAction(caught.match, "p2", {
+      type: "play",
+      cardId: "green-7-1",
+    });
+    if (!jumped.ok) {
+      throw new Error(`合法动作被拒：${jumped.reason}`);
+    }
+    const jumpView = getView(jumped.match, "p1");
+    expect(jumpView.phase).toBe("response_window");
+    expect(jumpView.currentPlayerId).toBe("p2");
+    expect(jumpView.discardTop).toEqual({
+      id: "green-7-1",
+      kind: "number",
+      color: "green",
+      value: 7,
+    });
+    expect(jumpView.responseWindow).toEqual({
+      playerId: "p2",
+      unoCalled: false,
+      jumpIn: true,
+      // p2 跳入后还剩 5 张：新窗口不是 UNO 窗口
+      unoPending: false,
+    });
+    // 新窗口到期：数字牌结算，两人局里 p2 的下一位是 p1
+    const expired = expireResponseWindow(jumped.match);
+    if (!expired.ok) {
+      throw new Error(`到期被拒：${expired.reason}`);
+    }
+    expect(expired.events).toEqual([]);
+    const afterExpire = getView(expired.match, "p1");
+    expect(afterExpire.phase).toBe("awaiting_play");
+    expect(afterExpire.currentPlayerId).toBe("p1");
+    expect("responseWindow" in afterExpire).toBe(false);
+  });
+
+  // 种子 13：p1 打出倒数第二张的万能牌（跳牌房规开启）。顶牌是万能牌、不能跳：
+  // 抓 UNO 成功后窗口里没有任何人的合法动作，窗口立即关闭并结算。
+  it("抓 UNO 成功（跳牌开启但顶牌不可跳）：窗口立即关闭并轮到下一位", () => {
+    const { match, cardId } = driveToPenultimatePlay(13, "wild", JUMP_IN_ON);
+    const played = submitAction(match, "p1", { type: "play", cardId });
+    if (!played.ok) {
+      throw new Error(`合法动作被拒：${played.reason}`);
+    }
+    const chosen = submitAction(played.match, "p1", {
+      type: "choose_color",
+      color: "red",
+    });
+    if (!chosen.ok) {
+      throw new Error(`合法动作被拒：${chosen.reason}`);
+    }
+    const result = submitAction(chosen.match, "p2", {
+      type: "catch_uno",
+      targetPlayerId: "p1",
+    });
+    if (!result.ok) {
+      throw new Error(`合法动作被拒：${result.reason}`);
+    }
+    expect(result.events).toEqual([
+      { type: "uno_caught", playerId: "p1", byPlayerId: "p2" },
+      { type: "drew", playerId: "p1", count: 2 },
+    ]);
+    const view = getView(result.match, "p1");
+    // 立即离开响应窗口：万能牌结算轮到下一位
+    expect(view.phase).toBe("awaiting_play");
+    expect(view.currentPlayerId).toBe("p2");
+    expect(view.currentColor).toBe("red");
+    expect("responseWindow" in view).toBe(false);
+    expect(view.players.find((seat) => seat.playerId === "p1")?.handCount).toBe(
+      3,
+    );
+  });
 });
 
 describe("倒数第二张是 +4", () => {
@@ -601,10 +777,11 @@ describe("倒数第二张是 +4", () => {
 });
 
 describe("叠加房规下的响应窗口", () => {
-  // 种子 11（叠加开启）：p1 轮到出牌、手牌 2 张，可出的是 +2（一次性扫描）。
+  // 种子 50（叠加开启）：p1 轮到出牌、手牌 2 张，可出的是 +2（一次性扫描；
+  // 旧种子 11 首张是 +2，「首张 +2 跳起始玩家」修复后轨迹变了）。
   it("倒数第二张是 +2：报 UNO 关闭后下一位带着累计 2 进入等待摸牌回应", () => {
     const { match, cardId, card } = driveToPenultimatePlay(
-      11,
+      50,
       "draw_two",
       STACKING_ON,
     );

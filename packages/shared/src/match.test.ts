@@ -238,9 +238,9 @@ describe("首张翻牌", () => {
     expect(getLegalActions(chosen.match, "p1").length).toBeGreaterThan(1);
   });
 
-  it("种子 11：重洗后翻到反转，效果照常结算（两人局等同跳过）", () => {
+  it("种子 11：重洗后翻到反转，效果照常结算（两人局起始玩家失去回合，方向反过来）", () => {
     // 首张 +4 重洗后翻到 yellow-reverse-1，起始玩家 p2，方向 backward；
-    // 两人局的反转等同跳过：p1 失去回合，方向不变
+    // 两人局的反转等同跳过且作用于起始玩家：p2 失去回合，对方 p1 先出，方向反过来
     const match = createTwoPlayerMatchWithSeed(11);
     expect(getOpeningEvents(match)).toEqual([
       {
@@ -252,7 +252,8 @@ describe("首张翻牌", () => {
         },
         direction: "backward",
       },
-      { type: "skipped", playerId: "p1" },
+      { type: "direction_reversed", direction: "forward" },
+      { type: "skipped", playerId: "p2" },
     ]);
     const view = getView(match, "p1");
     expect(view.discardTop).toEqual({
@@ -261,9 +262,9 @@ describe("首张翻牌", () => {
       color: "yellow",
     });
     expect(view.currentColor).toBe("yellow");
-    // 起始玩家 p2 出牌，p1 被跳过
-    expect(view.currentPlayerId).toBe("p2");
-    expect(view.direction).toBe("backward");
+    // 起始玩家 p2 被跳过，先出牌的是对方 p1
+    expect(view.currentPlayerId).toBe("p1");
+    expect(view.direction).toBe("forward");
     expect(view.players.map((seat) => seat.handCount)).toEqual([7, 7]);
     expect(view.drawPileCount).toBe(108 - 14 - 1);
   });
@@ -289,9 +290,10 @@ describe("首张功能牌", () => {
     expect(view.direction).toBe("forward");
   });
 
-  // 种子 15：首张 red-reverse-1（方向 backward），起始玩家 p1，
-  // 两人局的反转等同跳过：p2 失去回合，方向不变
-  it("首张是反转（两人局）：下一位失去回合，方向不变", () => {
+  // 种子 15：首张 red-reverse-1（方向 backward），起始玩家 p1。
+  // 规格第 205 行：两人对局时反转等同于跳过，且首张效果作用于起始玩家——
+  // 起始玩家 p1 失去回合，对方 p2 先出，方向反过来。
+  it("首张是反转（两人局）：起始玩家失去回合，对方先出，方向反过来", () => {
     const match = createTwoPlayerMatchWithSeed(15);
     expect(getOpeningEvents(match)).toEqual([
       {
@@ -299,16 +301,18 @@ describe("首张功能牌", () => {
         openingCard: { id: "red-reverse-1", kind: "reverse", color: "red" },
         direction: "backward",
       },
-      { type: "skipped", playerId: "p2" },
+      { type: "direction_reversed", direction: "forward" },
+      { type: "skipped", playerId: "p1" },
     ]);
     const view = getView(match, "p1");
-    expect(view.currentPlayerId).toBe("p1");
-    expect(view.direction).toBe("backward");
+    expect(view.currentPlayerId).toBe("p2");
+    expect(view.direction).toBe("forward");
   });
 
-  // 种子 3（三人局）：首张 green-reverse-2（方向 forward），起始玩家 p3，
-  // 反转调换方向后回合沿 backward 传给 p2
-  it("首张是反转（三人局）：调换出牌方向", () => {
+  // 种子 3（三人局）：首张 green-reverse-2（方向 forward），起始玩家 p3。
+  // 现状（钉住）：方向反过来，没有人失去回合，先出的是起始玩家沿
+  // 新方向的下一位 p2（把起始玩家当发牌者，与官方规则一致）。
+  it("首张是反转（三人局）：调换出牌方向，先出的是起始玩家沿新方向的下一位", () => {
     const match = createMatch({
       seed: 3,
       houseRules: HOUSE_RULES,
@@ -329,10 +333,13 @@ describe("首张功能牌", () => {
     const view = getView(match, "p1");
     expect(view.direction).toBe("backward");
     expect(view.currentPlayerId).toBe("p2");
+    // 没有人失去回合：三人的手牌都是发牌时的 7 张
+    expect(view.players.map((seat) => seat.handCount)).toEqual([7, 7, 7]);
   });
 
-  // 种子 1：首张 red-draw_two-1（方向 backward），起始玩家 p1 摸两张并失去回合，
-  // 回合沿 backward 传给 p2
+  // 种子 1：首张 red-draw_two-1（方向 backward），起始玩家 p2。
+  // 规格第 212 行：首张 +2 作用于起始玩家——p2 摸两张并失去回合，
+  // 回合沿 backward 交给他的下一位 p1。
   it("首张是 +2：起始玩家摸两张并失去回合", () => {
     const match = createTwoPlayerMatchWithSeed(1);
     expect(getOpeningEvents(match)).toEqual([
@@ -341,14 +348,42 @@ describe("首张功能牌", () => {
         openingCard: { id: "red-draw_two-1", kind: "draw_two", color: "red" },
         direction: "backward",
       },
-      { type: "drew", playerId: "p1", count: 2 },
+      { type: "drew", playerId: "p2", count: 2 },
     ]);
     const view = getView(match, "p1");
     expect(view.phase).toBe("awaiting_play");
-    expect(view.currentPlayerId).toBe("p2");
+    expect(view.currentPlayerId).toBe("p1");
     expect(view.direction).toBe("backward");
-    expect(view.players.map((seat) => seat.handCount)).toEqual([9, 7]);
+    expect(view.players.map((seat) => seat.handCount)).toEqual([7, 9]);
     expect(view.drawPileCount).toBe(108 - 14 - 1 - 2);
+  });
+
+  // 种子 20（三人局）：首张 blue-draw_two-1（方向 forward），起始玩家 p2。
+  // 起始玩家摸两张并失去回合，回合沿 forward 交给他的下一位 p3。
+  it("首张是 +2（三人局）：起始玩家摸两张并失去回合，回合交给他的下一位", () => {
+    const match = createMatch({
+      seed: 20,
+      houseRules: HOUSE_RULES,
+      players: [
+        { playerId: "p1", isAi: false },
+        { playerId: "p2", isAi: false },
+        { playerId: "p3", isAi: false },
+      ],
+    });
+    expect(getOpeningEvents(match)).toEqual([
+      {
+        type: "match_started",
+        openingCard: { id: "blue-draw_two-1", kind: "draw_two", color: "blue" },
+        direction: "forward",
+      },
+      { type: "drew", playerId: "p2", count: 2 },
+    ]);
+    const view = getView(match, "p1");
+    expect(view.phase).toBe("awaiting_play");
+    expect(view.currentPlayerId).toBe("p3");
+    expect(view.direction).toBe("forward");
+    expect(view.players.map((seat) => seat.handCount)).toEqual([7, 9, 7]);
+    expect(view.drawPileCount).toBe(108 - 21 - 1 - 2);
   });
 
   it("首张是数字牌：开局事件只有 match_started", () => {

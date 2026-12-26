@@ -456,10 +456,11 @@ describe("打出 0：按出牌方向轮换手牌", () => {
     expect(view.currentColor).toBe("green");
   });
 
-  // 种子 26（三人局，方向 forward）：首张 red-draw_two-1（起始玩家摸了两张），
+  // 种子 181（三人局，方向 forward）：首张 red-8-2（数字牌，无开局效果），
   // p1 先手，手里有 red-0-1（同色，可出）。
+  //（旧种子 26 首张是 +2，「首张 +2 跳起始玩家」修复后 p1 不再先手，换种子重扫。）
   it("三人局 forward：每个人的手牌传给沿方向的下一位（p2 拿 p1 的，p3 拿 p2 的，p1 拿 p3 的）", () => {
-    const match = makeMatch(26, SEVEN_ZERO_ON, 3);
+    const match = makeMatch(181, SEVEN_ZERO_ON, 3);
     const before = handsSnapshot(match, 3);
     const beforeCounts = getView(match, "p1").players.map(
       (seat) => seat.handCount,
@@ -625,9 +626,10 @@ describe("房规关闭时 7 和 0 是普通数字牌", () => {
 });
 
 describe("打出的 7 或 0 是最后一张牌", () => {
-  // 种子 32：p2 轮到出牌，手牌只剩 1 张 red-7-2 且可出（方向 forward，p1 剩 2 张）。
+  // 种子 20：p2 轮到出牌，手牌只剩 1 张 yellow-7-2 且可出（方向 forward，p1 剩 11 张）。
+  //（旧种子 32 的局面在开局修复后走不到了，换种子重扫。）
   it("最后一张是 7：直接结束，不选换牌对象、不产生换牌事件", () => {
-    const { match, playerId, cardId } = driveToLastNumberCard(32, 7);
+    const { match, playerId, cardId } = driveToLastNumberCard(20, 7);
     expect(playerId).toBe("p2");
     const before = getView(match, "p1");
     const { match: after, events } = submit(match, playerId, {
@@ -638,14 +640,14 @@ describe("打出的 7 或 0 是最后一张牌", () => {
       {
         type: "played",
         playerId,
-        card: { id: cardId, kind: "number", color: "red", value: 7 },
+        card: { id: cardId, kind: "number", color: "yellow", value: 7 },
       },
       {
         type: "finished",
         winnerId: playerId,
         rankings: [
           { playerId: "p2", handCount: 0 },
-          { playerId: "p1", handCount: 2 },
+          { playerId: "p1", handCount: 11 },
         ],
       },
     ]);
@@ -653,8 +655,8 @@ describe("打出的 7 或 0 是最后一张牌", () => {
     expect(view.phase).toBe("finished");
     expect(view.result?.winnerId).toBe("p2");
     // 没有换牌：p1 的手牌张数不变
-    expect(view.players.map((seat) => seat.handCount)).toEqual([2, 0]);
-    expect(before.players.map((seat) => seat.handCount)).toEqual([2, 1]);
+    expect(view.players.map((seat) => seat.handCount)).toEqual([11, 0]);
+    expect(before.players.map((seat) => seat.handCount)).toEqual([11, 1]);
     expect("pendingChoice" in view).toBe(false);
     expect("responseWindow" in view).toBe(false);
   });
@@ -813,14 +815,15 @@ describe("自动选换牌对象", () => {
     expect(pickAutoSwapTarget(match, "p3")).toBe("p1");
   });
 
-  // 种子 26（三人局）：首张 red-draw_two-1，p3 摸了两张（7、7、9 张）；
+  // 种子 26（三人局）：首张 red-draw_two-1，p2 摸了两张（7、9、7 张）——
+  // 首张 +2 作用于起始玩家（开局修复后摸牌的人从 p3 变成起始玩家 p2）；
   // 种子 39（两人局）：驱动到 p1 手牌 2 张（p2 手牌 4 张）。
   it("选手牌最少的其他玩家（哪怕自己最少也不选自己），只读对局状态", () => {
     const threePlayers = makeMatch(26, SEVEN_ZERO_ON, 3);
     expect(
       getView(threePlayers, "p1").players.map((seat) => seat.handCount),
-    ).toEqual([7, 7, 9]);
-    expect(pickAutoSwapTarget(threePlayers, "p1")).toBe("p2");
+    ).toEqual([7, 9, 7]);
+    expect(pickAutoSwapTarget(threePlayers, "p1")).toBe("p3");
     expect(pickAutoSwapTarget(threePlayers, "p2")).toBe("p1");
     expect(pickAutoSwapTarget(threePlayers, "p3")).toBe("p1");
     const twoPlayers = driveToPenultimateSeven(39).match;
