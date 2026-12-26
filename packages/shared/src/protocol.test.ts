@@ -412,14 +412,25 @@ describe("解码客户端消息", () => {
 
   it("抓 UNO 消息解码成功，多余字段忽略", () => {
     expect(
-      decodeClientMessage('{"type":"catch_uno","targetPlayerId":"p2","extra":1}'),
-    ).toEqual({ ok: true, message: { type: "catch_uno", targetPlayerId: "p2" } });
+      decodeClientMessage(
+        '{"type":"catch_uno","targetPlayerId":"p2","extra":1}',
+      ),
+    ).toEqual({
+      ok: true,
+      message: { type: "catch_uno", targetPlayerId: "p2" },
+    });
   });
 
   it.each([
     ["抓 UNO 缺 targetPlayerId", '{"type":"catch_uno"}'],
-    ["抓 UNO targetPlayerId 是数字", '{"type":"catch_uno","targetPlayerId":42}'],
-    ["抓 UNO targetPlayerId 是 null", '{"type":"catch_uno","targetPlayerId":null}'],
+    [
+      "抓 UNO targetPlayerId 是数字",
+      '{"type":"catch_uno","targetPlayerId":42}',
+    ],
+    [
+      "抓 UNO targetPlayerId 是 null",
+      '{"type":"catch_uno","targetPlayerId":null}',
+    ],
   ])("非法输入（%s）返回失败", (_name, text) => {
     expect(decodeClientMessage(text)).toEqual({ ok: false });
   });

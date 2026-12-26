@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type {
+  HouseRules,
+  MatchAction,
   MatchEvent,
   MatchView,
   RoomSeat,
@@ -202,6 +204,52 @@ function eventsOf(messages: ServerMessage[]): MatchEvent[] | undefined {
     return undefined;
   }
   return found.events;
+}
+
+/**
+ * 把视图里给出的一个合法动作映射成协议消息发出。
+ * 真人驱动的公共逻辑：覆盖全部动作类型，含响应窗口的报 UNO、抓 UNO、跳牌
+ * （跳牌就是普通 play 消息）和 7/0 换牌的选对象。
+ */
+function sendActionMessage(client: FakeClient, action: MatchAction): void {
+  switch (action.type) {
+    case "play":
+      client.send({ type: "play", cardId: action.cardId });
+      return;
+    case "play_drawn":
+      client.send({ type: "play_drawn", cardId: action.cardId });
+      return;
+    case "choose_color":
+      client.send({ type: "choose_color", color: action.color });
+      return;
+    case "choose_swap_target":
+      client.send({
+        type: "choose_swap_target",
+        targetPlayerId: action.targetPlayerId,
+      });
+      return;
+    case "catch_uno":
+      client.send({ type: "catch_uno", targetPlayerId: action.targetPlayerId });
+      return;
+    case "draw":
+      client.send({ type: "draw" });
+      return;
+    case "keep_drawn":
+      client.send({ type: "keep_drawn" });
+      return;
+    case "accept_draw":
+      client.send({ type: "accept_draw" });
+      return;
+    case "challenge":
+      client.send({ type: "challenge" });
+      return;
+    case "call_uno":
+      client.send({ type: "call_uno" });
+      return;
+    case "stack":
+      // 本文件的驱动对局都不开叠加房规，不会轮到这个动作
+      throw new Error("驱动器没有接 stack 动作的协议消息");
+  }
 }
 
 describe("建房", () => {
@@ -1749,10 +1797,12 @@ describe("质疑", () => {
   /** 种子 102：房主先手，第一个合法动作是出 +4，手里没有当前颜色的牌（质疑必败） */
   const HOST_PLUS4_SEED = 102;
   /**
-   * 种子 26：房主先手、当前颜色蓝；房主先出一张蓝牌（blue-9-2），客人摸一张
-   * 摸到的不能出、回合交回，房主再出 +4（选红）——他手里仍留有蓝牌，质疑成功。
+   * 种子 152：房主先手、当前颜色蓝；房主先出一张蓝数字牌，客人摸一张摸到的
+   * 不能出、回合交回，房主再出 +4（选红）——他手里仍留有蓝牌，质疑成功。
+   * （旧种子 26 在规则审查修复后失效：它开局翻出的是蓝色跳过，首张跳过改为
+   * 「跳过起始玩家」后起始玩家不再是房主，前提不成立；152 是 0-400 重扫出来的。）
    */
-  const CHALLENGE_SUCCESS_SEED = 26;
+  const CHALLENGE_SUCCESS_SEED = 152;
   /** 等待阶段超时：30 秒，见 rooms.ts 的 TURN_TIMEOUT_MS */
   const TURN_TIMEOUT_MS = 30_000;
   // 心跳超时放大到 24 小时：推进时钟到超时点时不被默认 30 秒心跳超时打断
@@ -2192,17 +2242,7 @@ describe("等待阶段的超时", () => {
         if (action === undefined) {
           throw new Error("轮到房主但没有合法动作");
         }
-        if (action.type === "play" || action.type === "play_drawn") {
-          host.send({ type: action.type, cardId: action.cardId });
-        } else if (action.type === "draw") {
-          host.send({ type: "draw" });
-        } else if (action.type === "choose_color") {
-          host.send({ type: "choose_color", color: action.color });
-        } else if (action.type === "accept_draw") {
-          host.send({ type: "accept_draw" });
-        } else {
-          host.send({ type: "keep_drawn" });
-        }
+        sendActionMessage(host, action);
       } else {
         clock.advance(AUTO_ACTION_DELAY_MS);
       }
@@ -2236,6 +2276,439 @@ describe("等待阶段的超时", () => {
     );
     clock.advance(5000);
     expect(host.receive()).toEqual([]);
+    server.close();
+  });
+});
+
+describe("响应窗口", () => {
+  /**
+   * 种子 9：两真人房（房主 + 小明）用「真人各发自己视图里的第一个合法动作」
+   * 驱动 11 步到第一个 UNO 窗口：房主打出倒数第二张（数字牌），窗口牌是数字牌。
+   */
+  const UNO_WINDOW_SEED = 9;
+  /** 种子 14：两真人房开局轮到房主等待出牌，且第一个合法动作是出数字牌 */
+  const JUMP_IN_SEED = 14;
+  /** 种子 6：两真人房开局轮到房主，他的合法动作里有能出的数字 7 */
+  const SWAP_SEED = 6;
+  /** UNO 窗口时长：3 秒（有 UNO 要报），见 rooms.ts 的 UNO_WINDOW_TIMEOUT_MS */
+  const UNO_WINDOW_MS = 3_000;
+  /** 跳牌窗口时长：2 秒（没有 UNO 要报），见 rooms.ts 的 JUMP_IN_WINDOW_TIMEOUT_MS */
+  const JUMP_IN_WINDOW_MS = 2_000;
+  /** 期限时长：30 秒，见 rooms.ts 的 TURN_TIMEOUT_MS */
+  const TURN_TIMEOUT_MS = 30_000;
+  // 心跳超时放大到 24 小时：推进时钟时不被默认 30 秒心跳超时打断
+  const HEARTBEAT_NEVER_MS = 24 * 60 * 60 * 1000;
+
+  interface WindowRoom {
+    server: TestServer;
+    clock: FakeClock;
+    host: FakeClient;
+    guest: FakeClient;
+    roomCode: string;
+    hostPlayerId: string;
+    guestPlayerId: string;
+    hostView: MatchView;
+    guestView: MatchView;
+  }
+
+  /**
+   * 建一个「房主 + 小明」两真人房间并开始对局；可设房规。
+   * 限流容量放大：驱动一整段对局要连发几十条消息，限流不是本组的被测行为。
+   */
+  function createWindowRoom(
+    seed: number,
+    options?: { houseRules?: HouseRules },
+  ): WindowRoom {
+    const clock = createFakeClock();
+    const server = createTestServer({
+      clock,
+      random: createFakeRandomSource(seed),
+      heartbeatTimeoutMs: HEARTBEAT_NEVER_MS,
+      rateLimit: { capacity: 1000, refillPerSecond: 1000 },
+    });
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+    if (options?.houseRules !== undefined) {
+      host.send({ type: "set_house_rules", houseRules: options.houseRules });
+      host.receive();
+      guest.receive();
+    }
+    host.send({ type: "start_match" });
+    const hostRoom = snapshotOf(host.receive());
+    const guestRoom = snapshotOf(guest.receive());
+    const hostView = hostRoom.match;
+    const guestView = guestRoom.match;
+    if (hostView === undefined || guestView === undefined) {
+      throw new Error("开局后没有对局视图");
+    }
+    return {
+      server,
+      clock,
+      host,
+      guest,
+      roomCode,
+      hostPlayerId: hostRoom.you.playerId,
+      guestPlayerId: guestRoom.you.playerId,
+      hostView,
+      guestView,
+    };
+  }
+
+  /**
+   * 两真人轮流发各自最新视图里的第一个合法动作（窗口动作也照发），直到打出
+   * 倒数第二张开出 UNO 窗口；返回窗口打开那一刻双方的视图和最后一批消息。
+   */
+  function driveToUnoWindow(seed: number): {
+    room: WindowRoom;
+    hostView: MatchView;
+    guestView: MatchView;
+    hostMessages: ServerMessage[];
+    guestMessages: ServerMessage[];
+  } {
+    const room = createWindowRoom(seed);
+    const { host, guest } = room;
+    let hostView = room.hostView;
+    let guestView = room.guestView;
+    let hostMessages: ServerMessage[] = [];
+    let guestMessages: ServerMessage[] = [];
+    let guard = 0;
+    while (hostView.phase !== "response_window" && guard < 60) {
+      guard += 1;
+      if (hostView.phase === "finished") {
+        throw new Error("没到响应窗口对局就结束了");
+      }
+      const isHost = hostView.currentPlayerId === room.hostPlayerId;
+      const actorView = isHost ? hostView : guestView;
+      const action = actorView.legalActions[0];
+      if (action === undefined) {
+        throw new Error("轮到真人但没有合法动作");
+      }
+      sendActionMessage(isHost ? host : guest, action);
+      hostMessages = host.receive();
+      guestMessages = guest.receive();
+      const nextHostView = snapshotOf(hostMessages).match;
+      const nextGuestView = snapshotOf(guestMessages).match;
+      if (nextHostView === undefined || nextGuestView === undefined) {
+        throw new Error("对局中快照没有对局视图");
+      }
+      hostView = nextHostView;
+      guestView = nextGuestView;
+    }
+    if (hostView.phase !== "response_window") {
+      throw new Error("没有驱动到响应窗口");
+    }
+    return { room, hostView, guestView, hostMessages, guestMessages };
+  }
+
+  it("真人打出倒数第二张开出 3 秒 UNO 窗口：窗口期间下一位被拒，到期结算并开始下一位的 30 秒期限", () => {
+    const { room, hostView, guestView, hostMessages, guestMessages } =
+      driveToUnoWindow(UNO_WINDOW_SEED);
+    const { server, clock, host, guest, hostPlayerId, guestPlayerId } = room;
+    // 窗口信息：出牌者是房主、还没报、不是跳牌窗口、有 UNO 要报
+    expect(hostView.phase).toBe("response_window");
+    expect(hostView.responseWindow).toEqual({
+      playerId: hostPlayerId,
+      unoCalled: false,
+      jumpIn: false,
+      unoPending: true,
+    });
+    // 种子前提：窗口牌是数字牌（到期结算就是轮到下一位）
+    expect(hostView.discardTop.kind).toBe("number");
+    expect(hostView.legalActions).toEqual([{ type: "call_uno" }]);
+    // 窗口期间不排回合计时：快照的 turnDeadline 是 null
+    expect(snapshotMessageOf(hostMessages).turnDeadline).toBeNull();
+    expect(snapshotMessageOf(guestMessages).turnDeadline).toBeNull();
+
+    // 窗口期间下一位真人摸牌被拒，状态不变
+    guest.send({ type: "draw" });
+    expect(guest.receive()).toEqual([
+      { type: "error", code: "illegal_action", message: "现在不能这样操作" },
+    ]);
+    expect(host.receive()).toEqual([]);
+    // 窗口期间下一位真人出牌（跳牌房规关闭）同样被拒
+    const guestCard = guestView.hand[0];
+    if (guestCard === undefined) {
+      throw new Error("种子前提不成立：小明没有手牌");
+    }
+    guest.send({ type: "play", cardId: guestCard.id });
+    expect(guest.receive()).toEqual([
+      { type: "error", code: "illegal_action", message: "现在不能这样操作" },
+    ]);
+    expect(host.receive()).toEqual([]);
+
+    // 到期前 1 毫秒没有任何变化
+    clock.advance(UNO_WINDOW_MS - 1);
+    expect(host.receive()).toEqual([]);
+    expect(guest.receive()).toEqual([]);
+
+    // 到期：窗口关闭并结算这张数字牌（轮到下一位），没有 UNO 惩罚
+    clock.advance(1);
+    const expiredHostMessages = host.receive();
+    const afterExpire = snapshotOf(expiredHostMessages);
+    expect(afterExpire.match?.phase).toBe("awaiting_play");
+    expect(afterExpire.match?.currentPlayerId).toBe(guestPlayerId);
+    expect(afterExpire.match?.responseWindow).toBeUndefined();
+    expect(afterExpire.match?.discardTop).toEqual(hostView.discardTop);
+    expect(
+      afterExpire.match?.players.find((seat) => seat.playerId === hostPlayerId)
+        ?.handCount,
+    ).toBe(1);
+    expect("events" in snapshotMessageOf(expiredHostMessages)).toBe(false);
+    const expiredGuestMessages = guest.receive();
+    expect(snapshotOf(expiredGuestMessages).match?.currentPlayerId).toBe(
+      guestPlayerId,
+    );
+    // 窗口结束、轮到在线真人：他的 30 秒期限从这一刻开始算
+    const guestSnapshot = snapshotMessageOf(expiredGuestMessages);
+    expect(guestSnapshot.serverTime).toBe(UNO_WINDOW_MS);
+    expect(guestSnapshot.turnDeadline).toBe(UNO_WINDOW_MS + TURN_TIMEOUT_MS);
+    server.close();
+  });
+
+  it("出牌者报 UNO：窗口立即关闭并结算，窗口定时器不再触发", () => {
+    const { room, hostView } = driveToUnoWindow(UNO_WINDOW_SEED);
+    const { server, clock, host, guest, hostPlayerId, guestPlayerId } = room;
+    host.receive();
+    guest.receive();
+    host.send({ type: "call_uno" });
+    const hostMessages = host.receive();
+    // 事件只有 uno_called；跳牌房规关闭时报了就安全，窗口立即关闭并结算
+    expect(eventsOf(hostMessages)).toEqual([
+      { type: "uno_called", playerId: hostPlayerId },
+    ]);
+    const afterCall = snapshotOf(hostMessages);
+    expect(afterCall.match?.phase).toBe("awaiting_play");
+    expect(afterCall.match?.currentPlayerId).toBe(guestPlayerId);
+    expect(afterCall.match?.responseWindow).toBeUndefined();
+    expect(afterCall.match?.discardTop).toEqual(hostView.discardTop);
+    expect(
+      afterCall.match?.players.find((seat) => seat.playerId === hostPlayerId)
+        ?.handCount,
+    ).toBe(1);
+    guest.receive();
+
+    // 窗口定时器已取消：原本 3 秒到点的那次触发不再发生
+    clock.advance(UNO_WINDOW_MS);
+    expect(host.receive()).toEqual([]);
+    expect(guest.receive()).toEqual([]);
+    server.close();
+  });
+
+  it("另一名真人抓 UNO 成功：出牌者罚摸 2 张，窗口关闭并结算", () => {
+    const { room, hostView } = driveToUnoWindow(UNO_WINDOW_SEED);
+    const { server, clock, host, guest, hostPlayerId, guestPlayerId } = room;
+    host.receive();
+    guest.receive();
+    guest.send({ type: "catch_uno", targetPlayerId: hostPlayerId });
+    const guestMessages = guest.receive();
+    expect(eventsOf(guestMessages)).toEqual([
+      { type: "uno_caught", playerId: hostPlayerId, byPlayerId: guestPlayerId },
+      { type: "drew", playerId: hostPlayerId, count: 2 },
+    ]);
+    const afterCatch = snapshotOf(guestMessages);
+    // 窗口立即关闭并结算这张数字牌（轮到下一位）
+    expect(afterCatch.match?.phase).toBe("awaiting_play");
+    expect(afterCatch.match?.currentPlayerId).toBe(guestPlayerId);
+    expect(afterCatch.match?.responseWindow).toBeUndefined();
+    expect(afterCatch.match?.discardTop).toEqual(hostView.discardTop);
+    expect(
+      afterCatch.match?.players.find((seat) => seat.playerId === hostPlayerId)
+        ?.handCount,
+    ).toBe(3);
+    expect(
+      snapshotOf(host.receive()).match?.players.find(
+        (seat) => seat.playerId === hostPlayerId,
+      )?.handCount,
+    ).toBe(3);
+
+    // 窗口定时器已取消：原本 3 秒到点的那次触发不再发生
+    clock.advance(UNO_WINDOW_MS);
+    expect(host.receive()).toEqual([]);
+    expect(guest.receive()).toEqual([]);
+    server.close();
+  });
+
+  it("不合法的窗口动作：各自收到 illegal_action，状态不变", () => {
+    const { room } = driveToUnoWindow(UNO_WINDOW_SEED);
+    const { server, host, guest, hostPlayerId } = room;
+    // 不是出牌者的真人报 UNO：拒绝且不广播
+    guest.send({ type: "call_uno" });
+    expect(guest.receive()).toEqual([
+      { type: "error", code: "illegal_action", message: "现在不能这样操作" },
+    ]);
+    expect(host.receive()).toEqual([]);
+    // 出牌者抓自己：拒绝且不广播
+    host.send({ type: "catch_uno", targetPlayerId: hostPlayerId });
+    expect(host.receive()).toEqual([
+      { type: "error", code: "illegal_action", message: "现在不能这样操作" },
+    ]);
+    expect(guest.receive()).toEqual([]);
+    // 状态不变：窗口仍开着，出牌者照样能报
+    host.send({ type: "call_uno" });
+    expect(eventsOf(host.receive())).toEqual([
+      { type: "uno_called", playerId: hostPlayerId },
+    ]);
+    server.close();
+  });
+
+  it("不在窗口期间发报/抓 UNO、不在选对象阶段选换牌对象：收到 illegal_action，状态不变", () => {
+    const room = createWindowRoom(UNO_WINDOW_SEED);
+    const { server, host, guest, hostPlayerId, guestPlayerId, hostView } = room;
+    // 种子前提：开局还不是响应窗口
+    expect(hostView.phase).not.toBe("response_window");
+    const play = hostView.legalActions[0];
+    if (play?.type !== "play") {
+      throw new Error("种子前提不成立：房主的第一个合法动作不是出牌");
+    }
+    const playedCard = hostView.hand.find((card) => card.id === play.cardId);
+    if (playedCard === undefined) {
+      throw new Error("种子前提不成立：要出的牌不在手牌里");
+    }
+
+    host.send({ type: "call_uno" });
+    expect(host.receive()).toEqual([
+      { type: "error", code: "illegal_action", message: "现在不能这样操作" },
+    ]);
+    guest.send({ type: "catch_uno", targetPlayerId: hostPlayerId });
+    expect(guest.receive()).toEqual([
+      { type: "error", code: "illegal_action", message: "现在不能这样操作" },
+    ]);
+    host.send({ type: "choose_swap_target", targetPlayerId: guestPlayerId });
+    expect(host.receive()).toEqual([
+      { type: "error", code: "illegal_action", message: "现在不能这样操作" },
+    ]);
+    expect(guest.receive()).toEqual([]);
+
+    // 状态不变：正常的出牌照常被接受，弃牌堆顶就是刚出的那张
+    host.send({ type: "play", cardId: play.cardId });
+    expect(snapshotOf(host.receive()).match?.discardTop).toEqual(playedCard);
+    guest.receive();
+    server.close();
+  });
+
+  it("跳牌房规开启时打出数字牌开出 2 秒窗口：不到 2 秒没有任何变化，到期轮到下一位", () => {
+    const room = createWindowRoom(JUMP_IN_SEED, {
+      houseRules: { stacking: false, sevenZero: false, jumpIn: true },
+    });
+    const {
+      server,
+      clock,
+      host,
+      guest,
+      hostPlayerId,
+      guestPlayerId,
+      hostView,
+    } = room;
+    // 种子前提：开局轮到房主且第一个合法动作是出数字牌
+    expect(hostView.phase).toBe("awaiting_play");
+    expect(hostView.currentPlayerId).toBe(hostPlayerId);
+    const play = hostView.legalActions[0];
+    if (play?.type !== "play") {
+      throw new Error("种子前提不成立：房主的第一个合法动作不是出牌");
+    }
+    const playedCard = hostView.hand.find((card) => card.id === play.cardId);
+    if (playedCard === undefined || playedCard.kind !== "number") {
+      throw new Error("种子前提不成立：打出的不是数字牌");
+    }
+
+    host.send({ type: "play", cardId: play.cardId });
+    const hostMessages = host.receive();
+    const windowRoom = snapshotOf(hostMessages);
+    expect(windowRoom.match?.phase).toBe("response_window");
+    expect(windowRoom.match?.responseWindow).toEqual({
+      playerId: hostPlayerId,
+      unoCalled: false,
+      jumpIn: true,
+      unoPending: false,
+    });
+    // 窗口期间不排回合计时
+    expect(snapshotMessageOf(hostMessages).turnDeadline).toBeNull();
+    // 出牌者没有动作；小明的合法动作里只有跳牌（没有报/抓 UNO）
+    expect(windowRoom.match?.legalActions).toEqual([]);
+    const guestRoom = snapshotOf(guest.receive());
+    expect(
+      guestRoom.match?.legalActions.every((action) => action.type === "play"),
+    ).toBe(true);
+
+    // 不到 2 秒没有任何变化
+    clock.advance(JUMP_IN_WINDOW_MS - 1);
+    expect(host.receive()).toEqual([]);
+    expect(guest.receive()).toEqual([]);
+
+    // 到期：窗口关闭并结算这张数字牌（轮到下一位）
+    clock.advance(1);
+    const afterMessages = host.receive();
+    const afterExpire = snapshotOf(afterMessages);
+    expect(afterExpire.match?.phase).toBe("awaiting_play");
+    expect(afterExpire.match?.currentPlayerId).toBe(guestPlayerId);
+    expect(afterExpire.match?.responseWindow).toBeUndefined();
+    expect(afterExpire.match?.discardTop).toEqual(playedCard);
+    expect("events" in snapshotMessageOf(afterMessages)).toBe(false);
+    const guestSnapshot = snapshotMessageOf(guest.receive());
+    expect(guestSnapshot.serverTime).toBe(JUMP_IN_WINDOW_MS);
+    expect(guestSnapshot.turnDeadline).toBe(
+      JUMP_IN_WINDOW_MS + TURN_TIMEOUT_MS,
+    );
+    server.close();
+  });
+
+  it("真人打出 7 后选换牌对象：交换手牌，之后轮到打出者的下一位", () => {
+    const room = createWindowRoom(SWAP_SEED, {
+      houseRules: { stacking: false, sevenZero: true, jumpIn: false },
+    });
+    const { server, host, guest, hostPlayerId, guestPlayerId, hostView } = room;
+    // 种子前提：房主先手，合法动作里有能出的数字 7
+    expect(hostView.currentPlayerId).toBe(hostPlayerId);
+    const sevenAction = hostView.legalActions.find((action) => {
+      if (action.type !== "play") {
+        return false;
+      }
+      const card = hostView.hand.find((entry) => entry.id === action.cardId);
+      return card !== undefined && card.kind === "number" && card.value === 7;
+    });
+    if (sevenAction?.type !== "play") {
+      throw new Error("种子前提不成立：房主出不了数字 7");
+    }
+    const guestHandBefore = room.guestView.hand.map((card) => card.id);
+    const hostHandBefore = hostView.hand.map((card) => card.id);
+
+    host.send({ type: "play", cardId: sevenAction.cardId });
+    const afterPlay = snapshotOf(host.receive());
+    expect(afterPlay.match?.phase).toBe("awaiting_choice");
+    expect(afterPlay.match?.pendingChoice).toEqual({ kind: "swap_target" });
+    expect(afterPlay.match?.currentPlayerId).toBe(hostPlayerId);
+    expect(afterPlay.match?.legalActions).toEqual([
+      { type: "choose_swap_target", targetPlayerId: guestPlayerId },
+    ]);
+    guest.receive();
+
+    host.send({ type: "choose_swap_target", targetPlayerId: guestPlayerId });
+    const hostMessages = host.receive();
+    expect(eventsOf(hostMessages)).toEqual([
+      {
+        type: "hands_swapped",
+        playerId: hostPlayerId,
+        targetPlayerId: guestPlayerId,
+      },
+    ]);
+    const afterSwap = snapshotOf(hostMessages);
+    // 换牌后轮到打出者的下一位（两人局就是小明）
+    expect(afterSwap.match?.phase).toBe("awaiting_play");
+    expect(afterSwap.match?.currentPlayerId).toBe(guestPlayerId);
+    // 房主拿到的是小明的整手牌
+    expect(afterSwap.match?.hand.map((card) => card.id)).toEqual(
+      guestHandBefore,
+    );
+    // 小明拿到房主打出的 7 之外的那部分手牌
+    const guestAfter = snapshotOf(guest.receive());
+    expect(guestAfter.match?.hand.map((card) => card.id)).toEqual(
+      hostHandBefore.filter((id) => id !== sevenAction.cardId),
+    );
     server.close();
   });
 });
@@ -2625,19 +3098,7 @@ describe("自动行动", () => {
         if (action === undefined) {
           throw new Error("种子前提不成立：轮到房主但没有合法动作");
         }
-        if (action.type === "play" || action.type === "play_drawn") {
-          host.send({ type: action.type, cardId: action.cardId });
-        } else if (action.type === "draw") {
-          host.send({ type: "draw" });
-        } else if (action.type === "choose_color") {
-          host.send({ type: "choose_color", color: action.color });
-        } else if (action.type === "accept_draw") {
-          host.send({ type: "accept_draw" });
-        } else if (action.type === "challenge") {
-          host.send({ type: "challenge" });
-        } else {
-          host.send({ type: "keep_drawn" });
-        }
+        sendActionMessage(host, action);
         messages = host.receive();
       } else {
         clock.advance(AUTO_ACTION_DELAY_MS);
@@ -2882,19 +3343,7 @@ describe("对局中的离开与房间删除", () => {
         if (action === undefined) {
           throw new Error("轮到真人但没有合法动作");
         }
-        if (action.type === "play" || action.type === "play_drawn") {
-          client.send({ type: action.type, cardId: action.cardId });
-        } else if (action.type === "choose_color") {
-          client.send({ type: "choose_color", color: action.color });
-        } else if (action.type === "accept_draw") {
-          client.send({ type: "accept_draw" });
-        } else if (action.type === "challenge") {
-          client.send({ type: "challenge" });
-        } else if (action.type === "draw") {
-          client.send({ type: "draw" });
-        } else {
-          client.send({ type: "keep_drawn" });
-        }
+        sendActionMessage(client, action);
       }
       for (const [playerId, client] of clients) {
         const messages = client.receive();
@@ -3077,19 +3526,11 @@ function driveWholeMatch(seed: number): WholeMatchDrive {
       if (action === undefined) {
         throw new Error("轮到真人但没有合法动作");
       }
-      if (action.type === "play" || action.type === "play_drawn") {
-        clients[index]?.send({ type: action.type, cardId: action.cardId });
-      } else if (action.type === "draw") {
-        clients[index]?.send({ type: "draw" });
-      } else if (action.type === "choose_color") {
-        clients[index]?.send({ type: "choose_color", color: action.color });
-      } else if (action.type === "accept_draw") {
-        clients[index]?.send({ type: "accept_draw" });
-      } else if (action.type === "challenge") {
-        clients[index]?.send({ type: "challenge" });
-      } else {
-        clients[index]?.send({ type: "keep_drawn" });
+      const client = clients[index];
+      if (client === undefined) {
+        throw new Error("真人客户端丢失");
       }
+      sendActionMessage(client, action);
     };
     if (current === hostPlayerId) {
       sendFirstAction(0);
@@ -3237,19 +3678,7 @@ describe("结算与再来一局", () => {
         if (action === undefined) {
           throw new Error("轮到房主但没有合法动作");
         }
-        if (action.type === "play" || action.type === "play_drawn") {
-          host.send({ type: action.type, cardId: action.cardId });
-        } else if (action.type === "draw") {
-          host.send({ type: "draw" });
-        } else if (action.type === "choose_color") {
-          host.send({ type: "choose_color", color: action.color });
-        } else if (action.type === "accept_draw") {
-          host.send({ type: "accept_draw" });
-        } else if (action.type === "challenge") {
-          host.send({ type: "challenge" });
-        } else {
-          host.send({ type: "keep_drawn" });
-        }
+        sendActionMessage(host, action);
       } else {
         clock.advance(AUTO_ACTION_DELAY_MS);
       }
@@ -3379,19 +3808,7 @@ describe("结算与再来一局", () => {
         if (action === undefined) {
           throw new Error("轮到房主但没有合法动作");
         }
-        if (action.type === "play" || action.type === "play_drawn") {
-          host.send({ type: action.type, cardId: action.cardId });
-        } else if (action.type === "draw") {
-          host.send({ type: "draw" });
-        } else if (action.type === "choose_color") {
-          host.send({ type: "choose_color", color: action.color });
-        } else if (action.type === "accept_draw") {
-          host.send({ type: "accept_draw" });
-        } else if (action.type === "challenge") {
-          host.send({ type: "challenge" });
-        } else {
-          host.send({ type: "keep_drawn" });
-        }
+        sendActionMessage(host, action);
       } else {
         clock.advance(AUTO_ACTION_DELAY_MS);
       }

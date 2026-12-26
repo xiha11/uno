@@ -9,6 +9,8 @@ import {
   type Match,
   type MatchAction,
   type MatchEvent,
+  type MatchResult,
+  type MatchView,
   type RemoveSeatMessage,
   type RoomSeat,
   type RoomSnapshot,
@@ -16,10 +18,12 @@ import {
   type RoomState,
   type SetHouseRulesMessage,
   createMatch,
+  expireResponseWindow,
   getLegalActions,
   getOpeningEvents,
   getView,
   pickAutoColor,
+  pickAutoSwapTarget,
   submitAction,
 } from "@uno/shared";
 import type { Clock, Session } from "./connection.js";
@@ -40,6 +44,12 @@ export const AUTO_ACTION_DELAY_MS = 1500;
  * 不因阶段切换重新计时，轮到的玩家变了才开始新的期限。
  */
 export const TURN_TIMEOUT_MS = 30_000;
+
+/** 响应窗口的时长：UNO 窗口（responseWindow.unoPending，有 UNO 要报）3 秒 */
+export const UNO_WINDOW_TIMEOUT_MS = 3_000;
+
+/** 响应窗口的时长：跳牌窗口（没有 UNO 要报）2 秒 */
+export const JUMP_IN_WINDOW_TIMEOUT_MS = 2_000;
 
 export const MAX_SEATS = 8;
 export const NICKNAME_MAX_LENGTH = 16;
@@ -100,6 +110,8 @@ interface Room {
   cancelAutoActionTimer: () => void;
   /** 回合期限定时器的取消函数；同一时间至多一个，先取消再重排 */
   cancelTurnDeadlineTimer: () => void;
+  /** 响应窗口定时器的取消函数；同一时间至多一个，窗口开合时先取消再按需重排 */
+  cancelWindowTimer: () => void;
   /**
    * 当前回合的期限：轮到的玩家、绝对截止时间（服务器时间）、是否已因到期
    * 代为行动过。同一回合内阶段切换不重置；代作过一次后本回合不再计时。
@@ -126,12 +138,20 @@ export interface RoomRegistryOptions {
   autoActionDelayMs?: number;
   /** 回合计时的期限时长；不传用 TURN_TIMEOUT_MS */
   turnTimeoutMs?: number;
+  /** UNO 窗口（有 UNO 要报）的时长；不传用 UNO_WINDOW_TIMEOUT_MS */
+  unoWindowTimeoutMs?: number;
+  /** 跳牌窗口（没有 UNO 要报）的时长；不传用 JUMP_IN_WINDOW_TIMEOUT_MS */
+  jumpInWindowTimeoutMs?: number;
 }
 
 export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   const { random, clock } = options;
   const autoActionDelayMs = options.autoActionDelayMs ?? AUTO_ACTION_DELAY_MS;
   const turnTimeoutMs = options.turnTimeoutMs ?? TURN_TIMEOUT_MS;
+  const unoWindowTimeoutMs =
+    options.unoWindowTimeoutMs ?? UNO_WINDOW_TIMEOUT_MS;
+  const jumpInWindowTimeoutMs =
+    options.jumpInWindowTimeoutMs ?? JUMP_IN_WINDOW_TIMEOUT_MS;
   const rooms = new Map<string, Room>();
   let nextPlayerNumber = 0;
 
@@ -260,6 +280,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     room.cancelIdleTimer();
     room.cancelAutoActionTimer();
     room.cancelTurnDeadlineTimer();
+    room.cancelWindowTimer();
     rooms.delete(room.code);
     for (const member of room.members) {
       if (member.session !== undefined) {
@@ -304,9 +325,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (member.session !== undefined) {
       unbind(room, member.session);
     }
-    // 成员变动会改变座位的在线状态：作废旧的自动行动与回合期限定时器
+    // 成员变动会改变座位的在线状态：作废旧的自动行动、回合期限与响应窗口定时器
     room.cancelAutoActionTimer();
     room.cancelTurnDeadlineTimer();
+    room.cancelWindowTimer();
     room.turnDeadline = undefined;
     if (!room.members.some((current) => !current.isAi)) {
       // 房间里没有真人了：房间删除，无人需要通知
@@ -517,6 +539,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       cancelIdleTimer: () => {},
       cancelAutoActionTimer: () => {},
       cancelTurnDeadlineTimer: () => {},
+      cancelWindowTimer: () => {},
     };
     rooms.set(room.code, room);
     sessionRooms.set(session, room);
@@ -588,18 +611,91 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (!result.ok) {
       return result;
     }
+    applyMatchResult(room, result);
+    return { ok: true };
+  }
+
+  /**
+   * 把规则引擎的成功结果落进房间（commitAction 和响应窗口到期共用）：
+   * 更新对局、事件记到成员名下、重排空闲定时器、广播带事件的快照。
+   * 规则引擎进入已结束时房间切到结算，对局对象保留，快照继续带各人的结算视图。
+   */
+  function applyMatchResult(
+    room: Room,
+    result: Extract<MatchResult, { ok: true }>,
+  ): void {
     room.match = result.match;
-    // 规则引擎进入已结束：房间切到结算，对局对象保留，快照继续带各人的结算视图
-    if (getView(result.match, playerId).phase === "finished") {
+    const viewer = room.members[0];
+    if (
+      viewer !== undefined &&
+      getView(result.match, viewer.playerId).phase === "finished"
+    ) {
       room.state = "result";
     }
     appendEvents(room, result.events);
     touchRoom(room);
     // 先重排定时器再广播：快照要带本次状态变化之后的回合截止时间
+    scheduleWindowTimerIfNeeded(room);
     scheduleAutoActionIfNeeded(room);
     scheduleTurnDeadlineIfNeeded(room);
     broadcastSnapshot(room);
-    return { ok: true };
+  }
+
+  /**
+   * 响应窗口计时：窗口打开时排一个定时器，到点调规则引擎的
+   * expireResponseWindow 并走 commitAction 的同一路径广播。
+   * 时长按窗口是否是 UNO 窗口（responseWindow.unoPending，有 UNO 要报）取
+   * 3 秒或 2 秒；窗口因报 UNO（跳牌房规关闭时）或抓 UNO 成功提前关闭后，
+   * 下一次状态变化会在这里取消已无窗口的定时器。同一房间至多一个窗口定时器。
+   */
+  function scheduleWindowTimerIfNeeded(room: Room): void {
+    room.cancelWindowTimer();
+    const match = room.match;
+    if (room.state !== "match" || match === undefined) {
+      return;
+    }
+    const view = firstMemberView(room);
+    const window = view?.responseWindow;
+    if (
+      view === undefined ||
+      view.phase !== "response_window" ||
+      window === undefined
+    ) {
+      return;
+    }
+    const timeoutMs = window.unoPending
+      ? unoWindowTimeoutMs
+      : jumpInWindowTimeoutMs;
+    room.cancelWindowTimer = clock.setTimeout(() => {
+      expireResponseWindowAndBroadcast(room);
+    }, timeoutMs);
+  }
+
+  /** 响应窗口到点：调规则引擎的到期结算并走 commitAction 的同一路径广播 */
+  function expireResponseWindowAndBroadcast(room: Room): void {
+    const match = room.match;
+    if (room.state !== "match" || match === undefined) {
+      return;
+    }
+    const view = firstMemberView(room);
+    if (view === undefined || view.phase !== "response_window") {
+      // 窗口已被报 UNO 或抓 UNO 关闭：什么都不做
+      return;
+    }
+    const result = expireResponseWindow(match);
+    if (result.ok) {
+      applyMatchResult(room, result);
+    }
+  }
+
+  /** 用第一位成员的视角取当前对局视图（阶段与公共字段对所有成员一致） */
+  function firstMemberView(room: Room): MatchView | undefined {
+    const match = room.match;
+    const viewer = room.members[0];
+    if (match === undefined || viewer === undefined) {
+      return undefined;
+    }
+    return getView(match, viewer.playerId);
   }
 
   /**
@@ -641,12 +737,19 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (room.state !== "match" || match === undefined) {
       return;
     }
-    // 等待选择阶段不随机：选色按 AI 的规则（手里最多的颜色）来
+    // 等待选择阶段不随机：按等待的东西分流——选色按 AI 的规则（手里最多的
+    // 颜色）；7/0 换牌选对象按 pickAutoSwapTarget（手牌最少的其他玩家）
     const viewer = room.members[0];
-    if (
-      viewer !== undefined &&
-      getView(match, viewer.playerId).phase === "awaiting_choice"
-    ) {
+    const viewerView =
+      viewer !== undefined ? getView(match, viewer.playerId) : undefined;
+    if (viewerView?.phase === "awaiting_choice") {
+      if (viewerView.pendingChoice?.kind === "swap_target") {
+        commitAction(room, member.playerId, {
+          type: "choose_swap_target",
+          targetPlayerId: pickAutoSwapTarget(match, member.playerId),
+        });
+        return;
+      }
       commitAction(room, member.playerId, {
         type: "choose_color",
         color: pickAutoColor(match, member.playerId),
@@ -761,7 +864,15 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       return;
     }
     if (view.phase === "awaiting_choice") {
-      // 按 AI 的规则自动选颜色（手里最多的颜色，平局按固定顺序）
+      // 按等待的东西分流：选颜色按 AI 的规则（手里最多的颜色，平局按固定
+      // 顺序）；7/0 换牌选对象选手牌最少的其他玩家
+      if (view.pendingChoice?.kind === "swap_target") {
+        commitAction(room, member.playerId, {
+          type: "choose_swap_target",
+          targetPlayerId: pickAutoSwapTarget(match, member.playerId),
+        });
+        return;
+      }
       commitAction(room, member.playerId, {
         type: "choose_color",
         color: pickAutoColor(match, member.playerId),
@@ -827,8 +938,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
     room.state = "lobby";
     room.match = undefined;
-    // 对局清掉，回合期限的定时器随之作废
+    // 对局清掉，回合期限与响应窗口的定时器随之作废
     room.cancelTurnDeadlineTimer();
+    room.cancelWindowTimer();
     room.turnDeadline = undefined;
     // 对局的事件队列随对局一起清掉，下一局从开局事件重新开始
     for (const member of room.members) {
@@ -918,6 +1030,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         case "choose_color":
         case "accept_draw":
         case "challenge":
+        case "call_uno":
+        case "catch_uno":
+        case "choose_swap_target":
           handleMatchAction(session, message);
           return;
       }
