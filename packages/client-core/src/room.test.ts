@@ -438,7 +438,9 @@ describe("回合计时", () => {
 
     // 本地时钟从 0 开始，serverTime 200_000 → 偏移估计 200_000，
     // 剩余 = 230_000 − 200_000 = 30_000（serverTime 经时钟同步保存，从这里可观察）
-    transport.fireText(timeSnapshotText({ serverTime: 200_000, turnDeadline: 230_000 }));
+    transport.fireText(
+      timeSnapshotText({ serverTime: 200_000, turnDeadline: 230_000 }),
+    );
     expect(rooms.getTurnDeadline()).toBe(230_000);
     expect(seen).toEqual([30_000]);
     expect(rooms.remainingMs()).toBe(30_000);
@@ -464,7 +466,9 @@ describe("回合计时", () => {
     const { clock, transport, rooms } = setup();
     const seen: Array<number | null> = [];
     rooms.onTurnTick((remainingMs) => seen.push(remainingMs));
-    transport.fireText(timeSnapshotText({ serverTime: 0, turnDeadline: 30_000 }));
+    transport.fireText(
+      timeSnapshotText({ serverTime: 0, turnDeadline: 30_000 }),
+    );
     seen.length = 0; // 快照到达的通知不计入，这里只数每秒的
 
     clock.advance(1000);
@@ -496,7 +500,9 @@ describe("回合计时", () => {
     const { clock, transport, rooms } = setup();
     const seen: Array<number | null> = [];
     rooms.onTurnTick((remainingMs) => seen.push(remainingMs));
-    transport.fireText(timeSnapshotText({ serverTime: 0, turnDeadline: 30_000 }));
+    transport.fireText(
+      timeSnapshotText({ serverTime: 0, turnDeadline: 30_000 }),
+    );
     transport.fireText(timeSnapshotText({ serverTime: 0, turnDeadline: null }));
     seen.length = 0;
     clock.advance(5000);
@@ -508,7 +514,9 @@ describe("回合计时", () => {
     const { clock, transport, rooms } = setup();
     const seen: Array<number | null> = [];
     rooms.onTurnTick((remainingMs) => seen.push(remainingMs));
-    transport.fireText(timeSnapshotText({ serverTime: 0, turnDeadline: 30_000 }));
+    transport.fireText(
+      timeSnapshotText({ serverTime: 0, turnDeadline: 30_000 }),
+    );
     rooms.leaveRoom();
     seen.length = 0;
     clock.advance(5000);
