@@ -744,7 +744,9 @@ describe("快照的时间字段", () => {
 
   it("两个时间字段都缺失时解码成功（旧格式快照保持兼容）", () => {
     expect(
-      decodeServerMessage(JSON.stringify({ type: "room_snapshot", room: validRoom })),
+      decodeServerMessage(
+        JSON.stringify({ type: "room_snapshot", room: validRoom }),
+      ),
     ).toEqual({
       ok: true,
       message: { type: "room_snapshot", room: { ...validRoom } },
@@ -752,11 +754,26 @@ describe("快照的时间字段", () => {
   });
 
   it.each([
-    ["serverTime 是字符串", '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"serverTime":"500"}'],
-    ["serverTime 超出有限范围（1e999）", '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"serverTime":1e999}'],
-    ["turnDeadline 是字符串", '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"serverTime":500,"turnDeadline":"30500"}'],
-    ["turnDeadline 是对象", '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"turnDeadline":{"at":30500}}'],
-    ["turnDeadline 超出有限范围（1e999）", '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"turnDeadline":1e999}'],
+    [
+      "serverTime 是字符串",
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"serverTime":"500"}',
+    ],
+    [
+      "serverTime 超出有限范围（1e999）",
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"serverTime":1e999}',
+    ],
+    [
+      "turnDeadline 是字符串",
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"serverTime":500,"turnDeadline":"30500"}',
+    ],
+    [
+      "turnDeadline 是对象",
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"turnDeadline":{"at":30500}}',
+    ],
+    [
+      "turnDeadline 超出有限范围（1e999）",
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"turnDeadline":1e999}',
+    ],
   ])("非法时间字段（%s）返回失败", (_name, text) => {
     expect(decodeServerMessage(text)).toEqual({ ok: false });
   });

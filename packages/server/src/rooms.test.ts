@@ -998,7 +998,7 @@ describe("房规开关", () => {
     // ticket 合入）：引擎侧只能验证 createMatch 原样收到这份房规。
     // 这里验证「设置 → 开局」整条链路走得通、开局快照带设置的房规；
     // 叠加合入后在这里补「+2 不再直接摸两张」的行为断言。
-    const { server, host, guest, roomCode } = createTwoHumanRoom(1);
+    const { server, host, guest } = createTwoHumanRoom(1);
     host.send({ type: "set_house_rules", houseRules: NEW_HOUSE_RULES });
     host.receive();
     guest.receive();

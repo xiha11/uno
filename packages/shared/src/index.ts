@@ -41,6 +41,7 @@ export {
   type RoomSnapshotMessage,
   type RoomState,
   type ServerMessage,
+  type SetHouseRulesMessage,
   type StartMatchMessage,
   decodeClientMessage,
   decodeServerMessage,
