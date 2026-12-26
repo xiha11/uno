@@ -29,15 +29,17 @@ function twoPlayerMatch(seed: number): Match {
 
 describe("出牌合法性", () => {
   // 种子 226：p1 先手，弃牌堆顶 blue-8-1（当前颜色 blue，方向 forward）。
-  // p1 手牌：green-8-2（同数字）、blue-5-2 和 blue-6-2（同色）可出；
-  // red-4-2、red-2-2（不同色不同数字）、blue-skip-1、red-skip-2（功能牌）不可出。
-  it("合法动作按手牌顺序列出所有能出的数字牌，最后是摸牌", () => {
+  // p1 手牌：green-8-2（同数字）、blue-5-2、blue-6-2（同色）和 blue-skip-1（同色功能牌）可出；
+  // red-4-2、red-2-2（不同色不同数字）、red-skip-2（不同色且牌面不同）不可出。
+  it("合法动作按手牌顺序列出所有能出的牌（数字牌与功能牌），最后是摸牌", () => {
     const match = twoPlayerMatch(226);
-    // 手牌排序是红黄绿蓝；可出的依次是 green-8-2（同数字）、blue-5-2 和 blue-6-2（同色）
+    // 手牌排序是红黄绿蓝；可出的依次是 green-8-2（同数字）、
+    // blue-5-2、blue-6-2、blue-skip-1（同色）
     expect(getLegalActions(match, "p1")).toEqual([
       { type: "play", cardId: "green-8-2" },
       { type: "play", cardId: "blue-5-2" },
       { type: "play", cardId: "blue-6-2" },
+      { type: "play", cardId: "blue-skip-1" },
       { type: "draw" },
     ]);
   });
@@ -95,8 +97,9 @@ describe("出牌合法性", () => {
     });
   });
 
-  // 种子 6：p1 先手，手牌里有 wild_draw_four-4、wild-4、green-skip-2，弃牌堆顶 yellow-9-1
-  it("功能牌和万能牌被拒为 illegal_card", () => {
+  // 种子 6：p1 先手，手牌里有 wild_draw_four-4、wild-4、green-skip-2，弃牌堆顶 yellow-9-1。
+  // green-skip-2 与黄色数字顶既不同色也不同面，不可出；万能牌/+4 本段还不能出。
+  it("不同色且不同面的功能牌和万能牌被拒为 illegal_card", () => {
     const match = twoPlayerMatch(6);
     expect(
       submitAction(match, "p1", { type: "play", cardId: "green-skip-2" }),
@@ -158,6 +161,137 @@ describe("出牌合法性", () => {
     }
     expect(getView(match, "p1")).toEqual(before);
     expect(getView(accepted.match, "p1")).not.toEqual(before);
+  });
+});
+
+describe("功能牌：跳过", () => {
+  // 种子 21：首张是数字牌 red-5-1（方向 backward，p1 先手），本节的局面不依赖
+  // 首张效果。p1 摸到 blue-5-2（同数字）出掉，p2 出 yellow-5-1（同数字）之后
+  // 弃牌堆顶是 yellow-5-1，p1 手里的黄色牌全部同色可出。
+  it("与当前颜色同色的功能牌在合法动作里", () => {
+    const match = twoPlayerMatch(21);
+    const drawn = submitAction(match, "p1", { type: "draw" });
+    if (!drawn.ok) {
+      throw new Error(`摸牌被拒：${drawn.reason}`);
+    }
+    const first = submitAction(drawn.match, "p1", {
+      type: "play_drawn",
+      cardId: "blue-5-2",
+    });
+    if (!first.ok) {
+      throw new Error(`合法动作被拒：${first.reason}`);
+    }
+    const second = submitAction(first.match, "p2", {
+      type: "play",
+      cardId: "yellow-5-1",
+    });
+    if (!second.ok) {
+      throw new Error(`合法动作被拒：${second.reason}`);
+    }
+    // 手牌排序是红黄绿蓝，同色内按数字、跳过、反转、+2 排
+    expect(getLegalActions(second.match, "p1")).toEqual([
+      { type: "play", cardId: "yellow-3-1" },
+      { type: "play", cardId: "yellow-skip-1" },
+      { type: "play", cardId: "yellow-reverse-1" },
+      { type: "play", cardId: "yellow-draw_two-2" },
+      { type: "draw" },
+    ]);
+  });
+
+  it("出跳过后下一位失去回合，轮到他的下一位，方向不变", () => {
+    const match = twoPlayerMatch(21);
+    const drawn = submitAction(match, "p1", { type: "draw" });
+    if (!drawn.ok) {
+      throw new Error(`摸牌被拒：${drawn.reason}`);
+    }
+    const first = submitAction(drawn.match, "p1", {
+      type: "play_drawn",
+      cardId: "blue-5-2",
+    });
+    if (!first.ok) {
+      throw new Error(`合法动作被拒：${first.reason}`);
+    }
+    const second = submitAction(first.match, "p2", {
+      type: "play",
+      cardId: "yellow-5-1",
+    });
+    if (!second.ok) {
+      throw new Error(`合法动作被拒：${second.reason}`);
+    }
+    const third = submitAction(second.match, "p1", {
+      type: "play",
+      cardId: "yellow-skip-1",
+    });
+    if (!third.ok) {
+      throw new Error(`合法动作被拒：${third.reason}`);
+    }
+    expect(third.events).toEqual([
+      {
+        type: "played",
+        playerId: "p1",
+        card: { id: "yellow-skip-1", kind: "skip", color: "yellow" },
+      },
+      { type: "skipped", playerId: "p2" },
+    ]);
+    const view = getView(third.match, "p1");
+    expect(view.phase).toBe("awaiting_play");
+    expect(view.currentPlayerId).toBe("p1");
+    expect(view.direction).toBe("backward");
+    expect(view.currentColor).toBe("yellow");
+    expect(view.players.map((seat) => seat.handCount)).toEqual([6, 6]);
+  });
+
+  // 种子 61（三人局）：首张是数字牌 green-2-1（方向 forward，p1 先手）。
+  // p1 出同色的 green-skip-2 跳过 p2，轮到 p3；p3 手里的 red-skip-2 与绿色跳过顶
+  // 不同色，但牌面相同（都是跳过），可以出。
+  it("与弃牌堆顶牌面相同的功能牌可以出（不同色）", () => {
+    const match = createMatch({
+      seed: 61,
+      houseRules: HOUSE_RULES,
+      players: [
+        { playerId: "p1", isAi: false },
+        { playerId: "p2", isAi: false },
+        { playerId: "p3", isAi: false },
+      ],
+    });
+    const first = submitAction(match, "p1", {
+      type: "play",
+      cardId: "green-skip-2",
+    });
+    if (!first.ok) {
+      throw new Error(`合法动作被拒：${first.reason}`);
+    }
+    expect(first.events).toEqual([
+      {
+        type: "played",
+        playerId: "p1",
+        card: { id: "green-skip-2", kind: "skip", color: "green" },
+      },
+      { type: "skipped", playerId: "p2" },
+    ]);
+    expect(getView(first.match, "p1").currentPlayerId).toBe("p3");
+    expect(getLegalActions(first.match, "p3")).toContainEqual({
+      type: "play",
+      cardId: "red-skip-2",
+    });
+    const second = submitAction(first.match, "p3", {
+      type: "play",
+      cardId: "red-skip-2",
+    });
+    if (!second.ok) {
+      throw new Error(`合法动作被拒：${second.reason}`);
+    }
+    expect(second.events).toEqual([
+      {
+        type: "played",
+        playerId: "p3",
+        card: { id: "red-skip-2", kind: "skip", color: "red" },
+      },
+      { type: "skipped", playerId: "p1" },
+    ]);
+    const view = getView(second.match, "p1");
+    expect(view.currentPlayerId).toBe("p2");
+    expect(view.direction).toBe("forward");
   });
 });
 
@@ -621,10 +755,14 @@ describe("确定性与一致性", () => {
         const discardTop = own.discardTop;
         for (const card of own.hand) {
           const playable =
-            card.kind === "number" &&
-            (card.color === view.currentColor ||
-              (discardTop.kind === "number" &&
-                card.value === discardTop.value));
+            ("color" in card && card.color === view.currentColor) ||
+            (card.kind === "number" &&
+              discardTop.kind === "number" &&
+              card.value === discardTop.value) ||
+            (card.kind !== "number" &&
+              card.kind !== "wild" &&
+              card.kind !== "wild_draw_four" &&
+              discardTop.kind === card.kind);
           if (!playable) {
             expect(
               submitAction(match, current, { type: "play", cardId: card.id }),
