@@ -13,7 +13,7 @@ const validRoom: Record<string, unknown> = {
   roomCode: "AB2D",
   state: "lobby",
   hostPlayerId: "p1",
-  seats: [{ playerId: "p1", nickname: "阿明", isAi: false }],
+  seats: [{ playerId: "p1", nickname: "阿明", isAi: false, connected: false }],
   houseRules: { stacking: false, sevenZero: false, jumpIn: false },
   you: { playerId: "p1" },
 };
@@ -75,6 +75,16 @@ describe("编码", () => {
     );
   });
 
+  it("添加 AI 消息编码为 JSON 文本", () => {
+    expect(encodeClientMessage({ type: "add_ai" })).toBe('{"type":"add_ai"}');
+  });
+
+  it("开始对局消息编码为 JSON 文本", () => {
+    expect(encodeClientMessage({ type: "start_match" })).toBe(
+      '{"type":"start_match"}',
+    );
+  });
+
   it("被移出消息编码为 JSON 文本", () => {
     expect(encodeServerMessage({ type: "kicked" })).toBe('{"type":"kicked"}');
   });
@@ -90,12 +100,14 @@ describe("编码", () => {
       roomCode: "AB2D",
       state: "lobby",
       hostPlayerId: "p1",
-      seats: [{ playerId: "p1", nickname: "阿明", isAi: false }],
+      seats: [
+        { playerId: "p1", nickname: "阿明", isAi: false, connected: false },
+      ],
       houseRules: { stacking: false, sevenZero: false, jumpIn: false },
       you: { playerId: "p1" },
     };
     expect(encodeServerMessage({ type: "room_snapshot", room })).toBe(
-      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
     );
   });
 });
@@ -196,6 +208,20 @@ describe("解码客户端消息", () => {
   ])("非法输入（%s）返回失败", (_name, text) => {
     expect(decodeClientMessage(text)).toEqual({ ok: false });
   });
+
+  it("添加 AI 消息解码成功，多余字段忽略", () => {
+    expect(decodeClientMessage('{"type":"add_ai","extra":1}')).toEqual({
+      ok: true,
+      message: { type: "add_ai" },
+    });
+  });
+
+  it("开始对局消息解码成功，多余字段忽略", () => {
+    expect(decodeClientMessage('{"type":"start_match","extra":1}')).toEqual({
+      ok: true,
+      message: { type: "start_match" },
+    });
+  });
 });
 
 describe("解码服务器消息", () => {
@@ -246,7 +272,7 @@ describe("解码服务器消息", () => {
   it("大厅快照解码成功，多余字段忽略", () => {
     expect(
       decodeServerMessage(
-        '{"type":"room_snapshot","extra":9,"room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false},{"playerId":"p2","nickname":"小明","isAi":true,"extra":1}],"houseRules":{"stacking":true,"sevenZero":false,"jumpIn":true},"you":{"playerId":"p2"},"extra":8}}',
+        '{"type":"room_snapshot","extra":9,"room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":false},{"playerId":"p2","nickname":"小明","isAi":true,"connected":true,"extra":1}],"houseRules":{"stacking":true,"sevenZero":false,"jumpIn":true},"you":{"playerId":"p2"},"extra":8}}',
       ),
     ).toEqual({
       ok: true,
@@ -257,14 +283,63 @@ describe("解码服务器消息", () => {
           state: "lobby",
           hostPlayerId: "p1",
           seats: [
-            { playerId: "p1", nickname: "阿明", isAi: false },
-            { playerId: "p2", nickname: "小明", isAi: true },
+            { playerId: "p1", nickname: "阿明", isAi: false, connected: false },
+            { playerId: "p2", nickname: "小明", isAi: true, connected: true },
           ],
           houseRules: { stacking: true, sevenZero: false, jumpIn: true },
           you: { playerId: "p2" },
         },
       },
     });
+  });
+
+  it("快照带对局视图时解码成功：match 只要求非空对象，未知字段原样放行", () => {
+    const room = {
+      ...validRoom,
+      state: "match",
+      match: {
+        phase: "awaiting_play",
+        currentPlayerId: "p1",
+        direction: "forward",
+        currentColor: "red",
+        discardTop: { id: "red-5-1", kind: "number", color: "red", value: 5 },
+        drawPileCount: 94,
+        hand: [],
+        players: [],
+        // 规则线之后新加的字段，协议层不校验、原样保留
+        someFutureField: { nested: true },
+      },
+    };
+    expect(
+      decodeServerMessage(JSON.stringify({ type: "room_snapshot", room })),
+    ).toEqual({
+      ok: true,
+      message: { type: "room_snapshot", room },
+    });
+  });
+
+  it("快照不带对局视图时解码成功，match 为 undefined", () => {
+    expect(
+      decodeServerMessage(
+        JSON.stringify({ type: "room_snapshot", room: validRoom }),
+      ),
+    ).toEqual({
+      ok: true,
+      message: { type: "room_snapshot", room: { ...validRoom } },
+    });
+  });
+
+  it.each([
+    ["match 是数组", []],
+    ["match 是空对象", {}],
+    ["match 是 null", null],
+    ["match 是数字", 42],
+    ["match 是字符串", "nope"],
+  ])("非法快照（%s）返回失败", (_name, match) => {
+    const room = { ...validRoom, state: "match", match };
+    expect(
+      decodeServerMessage(JSON.stringify({ type: "room_snapshot", room })),
+    ).toEqual({ ok: false });
   });
 
   it.each(["match", "result"])("快照状态 %s 解码成功", (state) => {
@@ -312,6 +387,22 @@ describe("解码服务器消息", () => {
       {
         ...validRoom,
         seats: [{ playerId: "p1", nickname: "阿明", isAi: "no" }],
+      },
+    ],
+    [
+      "座位缺 connected",
+      {
+        ...validRoom,
+        seats: [{ playerId: "p1", nickname: "阿明", isAi: false }],
+      },
+    ],
+    [
+      "座位 connected 不是布尔",
+      {
+        ...validRoom,
+        seats: [
+          { playerId: "p1", nickname: "阿明", isAi: false, connected: 1 },
+        ],
       },
     ],
     ["座位缺昵称", { ...validRoom, seats: [{ playerId: "p1", isAi: false }] }],

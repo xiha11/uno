@@ -11,6 +11,7 @@ export {
 } from "./match.js";
 export {
   ERROR_CODES,
+  type AddAiMessage,
   type ClientMessage,
   type CreateRoomMessage,
   type DecodeResult,
@@ -29,6 +30,7 @@ export {
   type RoomSnapshotMessage,
   type RoomState,
   type ServerMessage,
+  type StartMatchMessage,
   decodeClientMessage,
   decodeServerMessage,
   encodeClientMessage,
