@@ -697,11 +697,10 @@ describe("UNO 窗口的条件", () => {
   // 种子 226（跳牌开启）：p1 先手、手牌 7 张，green-8-2 与顶牌 blue-8-1 同数字可出
   // ——打出的不是倒数第二张，只开跳牌窗口，没有 UNO 要报。
   it("不是 UNO 窗口（跳牌窗口）：打出者没有动作，别人只能跳牌，报/抓 UNO 都被拒", () => {
-    const opened = submitAction(
-      twoPlayerMatch(226, JUMP_IN_ON),
-      "p1",
-      { type: "play", cardId: "green-8-2" },
-    );
+    const opened = submitAction(twoPlayerMatch(226, JUMP_IN_ON), "p1", {
+      type: "play",
+      cardId: "green-8-2",
+    });
     if (!opened.ok) {
       throw new Error(`合法动作被拒：${opened.reason}`);
     }

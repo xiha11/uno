@@ -404,7 +404,12 @@ function windowView(overrides: Partial<MatchView>): MatchView {
     currentPlayerId: "p2",
     discardTop: red5,
     legalActions: [catchUnoAction],
-    responseWindow: { playerId: "p2", unoCalled: false, jumpIn: true },
+    responseWindow: {
+      playerId: "p2",
+      unoCalled: false,
+      jumpIn: true,
+      unoPending: false,
+    },
     ...overrides,
   });
 }
@@ -446,7 +451,12 @@ describe("响应窗口期间的手牌状态", () => {
   it("窗口不可跳（jumpIn 为 false，比如 UNO 窗口）：全部正常显示", () => {
     const view = windowView({
       hand: [red5Jump, blue7],
-      responseWindow: { playerId: "p2", unoCalled: false, jumpIn: false },
+      responseWindow: {
+        playerId: "p2",
+        unoCalled: false,
+        jumpIn: false,
+        unoPending: true,
+      },
     });
     const states = handCardStates(view, "p1");
     expect(states.get("red-5-2")).toBe("normal");
@@ -458,7 +468,12 @@ describe("响应窗口期间的手牌状态", () => {
       currentPlayerId: "p1",
       hand: [red5Jump, blue7],
       legalActions: [{ type: "call_uno" }],
-      responseWindow: { playerId: "p1", unoCalled: false, jumpIn: true },
+      responseWindow: {
+        playerId: "p1",
+        unoCalled: false,
+        jumpIn: true,
+        unoPending: true,
+      },
     });
     const states = handCardStates(view, "p1");
     expect(states.get("red-5-2")).toBe("normal");
@@ -494,7 +509,12 @@ describe("响应窗口期间的等待提示", () => {
     const view = windowView({
       currentPlayerId: "p1",
       legalActions: [{ type: "call_uno" }],
-      responseWindow: { playerId: "p1", unoCalled: false, jumpIn: true },
+      responseWindow: {
+        playerId: "p1",
+        unoCalled: false,
+        jumpIn: true,
+        unoPending: true,
+      },
     });
     expect(responseWindowHint(view, "p1")).toBe(
       "等待其他玩家回应…（报 UNO 的按钮随后可用）",
@@ -505,7 +525,12 @@ describe("响应窗口期间的等待提示", () => {
     const view = windowView({
       currentPlayerId: "p1",
       legalActions: [],
-      responseWindow: { playerId: "p1", unoCalled: true, jumpIn: true },
+      responseWindow: {
+        playerId: "p1",
+        unoCalled: true,
+        jumpIn: true,
+        unoPending: true,
+      },
     });
     expect(responseWindowHint(view, "p1")).toBe("等待其他玩家回应…");
   });
@@ -521,13 +546,23 @@ describe("响应窗口期间的等待提示", () => {
 
   it("窗口不可跳（jumpIn 为 false 的 UNO 窗口）：不显示提示，包括我是出牌者", () => {
     const others = windowView({
-      responseWindow: { playerId: "p2", unoCalled: false, jumpIn: false },
+      responseWindow: {
+        playerId: "p2",
+        unoCalled: false,
+        jumpIn: false,
+        unoPending: true,
+      },
     });
     expect(responseWindowHint(others, "p1")).toBeUndefined();
     const me = windowView({
       currentPlayerId: "p1",
       legalActions: [{ type: "call_uno" }],
-      responseWindow: { playerId: "p1", unoCalled: false, jumpIn: false },
+      responseWindow: {
+        playerId: "p1",
+        unoCalled: false,
+        jumpIn: false,
+        unoPending: true,
+      },
     });
     expect(responseWindowHint(me, "p1")).toBeUndefined();
   });

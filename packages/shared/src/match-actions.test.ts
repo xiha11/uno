@@ -3131,7 +3131,11 @@ describe("不变量：随机对局检查", () => {
                   );
                 }
               }
-              result = submitAction(match, playerId, legal[pick(legal.length)]!);
+              result = submitAction(
+                match,
+                playerId,
+                legal[pick(legal.length)]!,
+              );
             }
             if (!result.ok) {
               throw new Error(

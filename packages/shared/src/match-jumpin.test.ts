@@ -832,9 +832,8 @@ describe("跳牌之后", () => {
     const stack = getLegalActions(current, stacker).find(
       (action): action is Extract<MatchAction, { type: "stack" }> =>
         action.type === "stack" &&
-        getView(current, stacker).hand.find(
-          (card) => card.id === action.cardId,
-        )?.kind === "draw_two",
+        getView(current, stacker).hand.find((card) => card.id === action.cardId)
+          ?.kind === "draw_two",
     );
     if (stack === undefined) {
       throw new Error("局面不对：被指到的玩家手里没有能接的 +2");
