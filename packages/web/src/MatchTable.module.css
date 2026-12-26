@@ -2,10 +2,11 @@
    颜色一律用 App.module.css :root 里 #18 定义的 CSS 变量；
    桌面宽度优先，手机竖屏的适配由之后的任务做。 */
 
-/* 整体（issue #19 布局整理）：自上而下依次是最近动作一行（固定高、内部滚动）、
+/* 整体（issue #19 布局整理）：自上而下依次是最近动作一行（高度正好容纳 4 行）、
    桌区（座位围绕中央、弹性占剩余高度）、操作区（固定最小高占位）、手牌一行。
-   牌桌撑满容器（Room.module.css 的 matchView，宽 72rem、高为视口减框架），
-   目标是 1280×720 的桌面窗口从上到下不用滚动全部可见；更矮的窗口整页滚动 */
+   牌桌撑满容器（Room.module.css 的 matchView，flex: 1 占满视口减标题框架的
+   剩余高度），目标是 1280×720 的桌面窗口从上到下不用滚动全部可见；
+   更矮的窗口整页滚动（matchView 的 min-height: 0 + 各段最小高度兜底） */
 .matchTable {
   display: flex;
   flex-direction: column;
@@ -16,12 +17,14 @@
 }
 
 /* 桌区：座位沿椭圆均布（百分比由 tableSeats.ts 计算），中央信息居中；
-   高度弹性（剩余全给桌区），min-height 保底——更矮的窗口交给整页滚动 */
+   高度弹性（剩余全给桌区），min-height 保底——更矮的窗口交给整页滚动。
+   16.5rem：1280×720 下各段最小高度之和要收在一屏里（第二轮浏览器测试
+   布局修复，原 17rem 会把「离开」按钮顶出视口） */
 .table {
   position: relative;
   flex: 1 1 auto;
   width: 100%;
-  min-height: 17rem;
+  min-height: 16.5rem;
 }
 
 .seatLayer {
@@ -372,7 +375,6 @@
   justify-content: center;
   flex-shrink: 0;
   width: 100%;
-  padding: 0.25rem 0;
 }
 
 /* 手牌是可点的按钮：去掉按钮默认样式，只留卡面本身（高亮/变暗在卡面上）；

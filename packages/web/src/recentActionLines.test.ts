@@ -144,7 +144,12 @@ describe("最近动作的跨批次累积", () => {
       "阿明 摸了 3 张牌",
       "阿明 摸了 4 张牌",
     ];
-    const update = appendRecentActionLines(existing, [skippedP1], nicknames, "p2");
+    const update = appendRecentActionLines(
+      existing,
+      [skippedP1],
+      nicknames,
+      "p2",
+    );
     expect(update.lines).toEqual([
       "阿明 摸了 2 张牌",
       "阿明 摸了 3 张牌",

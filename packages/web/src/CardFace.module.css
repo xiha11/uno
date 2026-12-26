@@ -87,6 +87,10 @@
 }
 
 .face {
+  /* height: 100% 指卡框内容区的高度，上下 padding 要算进这 100% 之内
+     （border-box）——否则牌面比卡框高出约 35px（手牌档），把 aspect-ratio
+     的卡框撑高，牌桌页整体高度失真（第二轮浏览器测试修复） */
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   align-items: center;

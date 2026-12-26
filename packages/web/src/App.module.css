@@ -18,11 +18,6 @@
   --uno-card-width-hand: 6.5rem;
   --uno-card-width-discard: 8.5rem;
   --uno-card-width-mini: 3rem;
-
-  /* 房间页的页面框架合计高度（紧凑排版的上下留白 + 标题行 + 间距，见 .appInRoom），
-     对局视图用它算「视口高度减框架」的可用高度（issue #19 布局整理）；
-     手机竖屏的专门适配按需调整这个值 */
-  --uno-room-chrome: 3.5rem;
 }
 
 body {
@@ -59,16 +54,21 @@ body {
   letter-spacing: 0.1em;
 }
 
-/* 房间页（大厅/对局/结算）的紧凑框架：标题缩小、留白收窄，
-   让大厅和对局在桌面窗口一屏放得下（issue #19 布局整理）；
-   首页与加入页保持原排版 */
+/* 房间页（大厅/对局/结算）的紧凑框架：标题缩小、留白收窄（issue #19 布局整理）。
+   第二轮浏览器测试修复（牌桌页比视口高 27px）：不再用「min-height + 写死的
+   框架高度 calc」算牌桌可用高度——房间页整体就是占满视口高度的纵向 flex
+   容器，标题与留白占自然高度，牌桌视图（Room.module.css 的 .matchView）
+   flex: 1 吃掉剩余高度；内容放不下（更矮的窗口）时照旧整页滚动。
+   首页与加入页保持原排版（min-height + 垂直居中） */
 .appInRoom {
+  height: 100vh;
   padding: var(--uno-space-sm) 1rem;
   gap: var(--uno-space-sm);
 }
 
 .titleInRoom {
   font-size: 1.5rem;
+  line-height: 1.2;
 }
 
 .panel {
