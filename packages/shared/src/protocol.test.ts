@@ -971,8 +971,114 @@ describe("快照的时间字段", () => {
       "turnDeadline 超出有限范围（1e999）",
       '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"turnDeadline":1e999}',
     ],
+    [
+      "windowDeadline 是字符串",
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"serverTime":500,"windowDeadline":"3000"}',
+    ],
+    [
+      "windowDeadline 是对象",
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"windowDeadline":{"at":3000}}',
+    ],
+    [
+      "windowDeadline 超出有限范围（1e999）",
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}},"windowDeadline":1e999}',
+    ],
   ])("非法时间字段（%s）返回失败", (_name, text) => {
     expect(decodeServerMessage(text)).toEqual({ ok: false });
+  });
+
+  it("快照带 windowDeadline（响应窗口截止时间）编码为 JSON 文本", () => {
+    const room: RoomSnapshot = { ...validRoom } as unknown as RoomSnapshot;
+    expect(
+      encodeServerMessage({
+        type: "room_snapshot",
+        room,
+        serverTime: 1_000,
+        turnDeadline: null,
+        windowDeadline: 3_000,
+      }),
+    ).toContain(
+      ',"serverTime":1000,"turnDeadline":null,"windowDeadline":3000}',
+    );
+  });
+
+  it("windowDeadline 为 null（没有响应窗口）时编码为 null", () => {
+    const room: RoomSnapshot = { ...validRoom } as unknown as RoomSnapshot;
+    expect(
+      encodeServerMessage({
+        type: "room_snapshot",
+        room,
+        serverTime: 1_000,
+        turnDeadline: null,
+        windowDeadline: null,
+      }),
+    ).toContain(',"turnDeadline":null,"windowDeadline":null}');
+  });
+
+  it("带 windowDeadline 的快照解码成功（数字与 null 都行）", () => {
+    const roomJson =
+      '{"roomCode":"AB2D","state":"match","hostPlayerId":"p1","seats":[],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}';
+    expect(
+      decodeServerMessage(
+        `{"type":"room_snapshot","room":${roomJson},"serverTime":500,"turnDeadline":30500,"windowDeadline":3500}`,
+      ),
+    ).toEqual({
+      ok: true,
+      message: {
+        type: "room_snapshot",
+        room: {
+          roomCode: "AB2D",
+          state: "match",
+          hostPlayerId: "p1",
+          seats: [],
+          houseRules: { stacking: false, sevenZero: false, jumpIn: false },
+          you: { playerId: "p1" },
+        },
+        serverTime: 500,
+        turnDeadline: 30500,
+        windowDeadline: 3500,
+      },
+    });
+    expect(
+      decodeServerMessage(
+        `{"type":"room_snapshot","room":${roomJson},"windowDeadline":null}`,
+      ),
+    ).toEqual({
+      ok: true,
+      message: {
+        type: "room_snapshot",
+        room: {
+          roomCode: "AB2D",
+          state: "match",
+          hostPlayerId: "p1",
+          seats: [],
+          houseRules: { stacking: false, sevenZero: false, jumpIn: false },
+          you: { playerId: "p1" },
+        },
+        windowDeadline: null,
+      },
+    });
+  });
+
+  it("只有旧格式时间字段的快照（缺 windowDeadline）解码成功", () => {
+    expect(
+      decodeServerMessage(
+        JSON.stringify({
+          type: "room_snapshot",
+          room: validRoom,
+          serverTime: 500,
+          turnDeadline: 30500,
+        }),
+      ),
+    ).toEqual({
+      ok: true,
+      message: {
+        type: "room_snapshot",
+        room: { ...validRoom },
+        serverTime: 500,
+        turnDeadline: 30500,
+      },
+    });
   });
 });
 
