@@ -365,7 +365,10 @@ describe("该不该显示「质疑」按钮", () => {
       {
         phase: "finished",
         legalActions: [],
-        result: { winnerId: "p1", rankings: [{ playerId: "p1", handCount: 1 }] },
+        result: {
+          winnerId: "p1",
+          rankings: [{ playerId: "p1", handCount: 1 }],
+        },
       },
     ];
     for (const overrides of phases) {

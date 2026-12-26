@@ -87,7 +87,12 @@ describe("最近动作的整批文案", () => {
 
   it("人称跟随收视图的玩家：自己称「你」", () => {
     const batch: MatchEvent[] = [
-      { type: "challenged", challengerId: "p2", accusedId: "p1", success: false },
+      {
+        type: "challenged",
+        challengerId: "p2",
+        accusedId: "p1",
+        success: false,
+      },
       { type: "drew", playerId: "p2", count: 6 },
     ];
     expect(recentActionLines(batch, nicknames, "p2")).toEqual([
