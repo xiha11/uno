@@ -15,8 +15,14 @@ describe("hash 解析成路由", () => {
   });
 
   it("#/join/<房间码> 是加入页，房间码原样保留", () => {
-    expect(parseHash("#/join/AB2D")).toEqual({ page: "join", roomCode: "AB2D" });
-    expect(parseHash("#/join/ab2d")).toEqual({ page: "join", roomCode: "ab2d" });
+    expect(parseHash("#/join/AB2D")).toEqual({
+      page: "join",
+      roomCode: "AB2D",
+    });
+    expect(parseHash("#/join/ab2d")).toEqual({
+      page: "join",
+      roomCode: "ab2d",
+    });
     expect(parseHash("#/join/")).toEqual({ page: "join", roomCode: "" });
   });
 

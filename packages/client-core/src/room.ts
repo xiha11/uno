@@ -1,8 +1,4 @@
-import type {
-  ClientMessage,
-  ErrorMessage,
-  RoomSnapshot,
-} from "@uno/shared";
+import type { ClientMessage, ErrorMessage, RoomSnapshot } from "@uno/shared";
 import type { UnoClient } from "./client.js";
 import type { CredentialStorage } from "./storage.js";
 

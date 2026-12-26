@@ -50,7 +50,9 @@ describe("房间动作", () => {
   it("建房发出 create_room，昵称省略时消息里没有 nickname 字段", () => {
     const { transport, rooms } = setup();
     rooms.createRoom("阿明");
-    expect(transport.sent).toEqual(['{"type":"create_room","nickname":"阿明"}']);
+    expect(transport.sent).toEqual([
+      '{"type":"create_room","nickname":"阿明"}',
+    ]);
 
     const anonymous = setup();
     anonymous.rooms.createRoom();

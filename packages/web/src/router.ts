@@ -3,9 +3,7 @@
 // 未知路径回首页。跳转用的 navigateToHash 见 hashNavigate.ts（浏览器专有）。
 
 export type Route =
-  | { page: "home" }
-  | { page: "join"; roomCode: string }
-  | { page: "room" };
+  { page: "home" } | { page: "join"; roomCode: string } | { page: "room" };
 
 export const HOME_HASH = "#/";
 export const ROOM_HASH = "#/room";

@@ -4,6 +4,9 @@ export {
   type RoomClient,
   type RoomClientOptions,
 } from "./room.js";
+// 协议类型的再出口：依赖方向是 web → client-core → shared，
+// web 界面需要的房间类型从这里拿，不直接依赖 @uno/shared。
+export type { ErrorMessage, RoomSeat, RoomSnapshot } from "@uno/shared";
 export type { CredentialStorage } from "./storage.js";
 export type { Transport, TransportHandler } from "./transport.js";
 export {

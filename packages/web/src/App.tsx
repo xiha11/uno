@@ -1,31 +1,59 @@
-import { useEffect } from "react";
-import type { ConnectionStatus } from "@uno/client-core";
-import { useConnectionStore } from "./connectionStore";
+import { useEffect, useState } from "react";
 import { unoClient } from "./unoClient";
+import { navigateToHash } from "./hashNavigate";
+import { parseHash, ROOM_HASH, type Route } from "./router";
+import { useRoomStore } from "./roomStore";
+import HomePage from "./HomePage";
+import JoinPage from "./JoinPage";
+import RoomPage from "./RoomPage";
 import styles from "./App.module.css";
 import { gameName } from "./config";
 
-const STATUS_LABELS: Record<ConnectionStatus, string> = {
-  disconnected: "未连接",
-  connecting: "连接中",
-  connected: "已连接",
-  reconnecting: "重连中",
-};
+// 应用壳：极简 hash 路由（任务书已定，不引入路由库）。
+// 建房或加入成功（房间快照到达）后进入房间页；离开页面时清掉错误提示。
+
+function useHashRoute(): Route {
+  const [route, setRoute] = useState<Route>(() =>
+    parseHash(window.location.hash),
+  );
+  useEffect(() => {
+    const handleHashChange = () => {
+      setRoute(parseHash(window.location.hash));
+    };
+    window.addEventListener("hashchange", handleHashChange);
+    return () => window.removeEventListener("hashchange", handleHashChange);
+  }, []);
+  return route;
+}
 
 export default function App() {
-  const status = useConnectionStore((state) => state.status);
+  const route = useHashRoute();
+  const room = useRoomStore((state) => state.room);
+  const clearError = useRoomStore((state) => state.clearError);
 
   useEffect(() => {
     unoClient.start();
   }, []);
 
+  useEffect(() => {
+    if (room !== undefined && route.page !== "room") {
+      navigateToHash(ROOM_HASH);
+    }
+  }, [room, route.page]);
+
+  useEffect(() => {
+    clearError();
+  }, [route, clearError]);
+
   return (
     <main className={styles.app}>
       <h1 className={styles.title}>{gameName}</h1>
-      <p className={styles.status}>{STATUS_LABELS[status]}</p>
-      <p className={styles.note}>
-        这是占位页。房间与对局功能将在后续任务加入。
-      </p>
+      {route.page === "home" && <HomePage />}
+      {/* key 让加入页在链接里的房间码变化时重挂载，自动把新码填进输入框 */}
+      {route.page === "join" && (
+        <JoinPage key={route.roomCode} roomCode={route.roomCode} />
+      )}
+      {route.page === "room" && <RoomPage />}
     </main>
   );
 }

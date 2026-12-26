@@ -6,7 +6,10 @@ import { buildJoinLink } from "./joinLink";
 describe("加入链接的生成", () => {
   it("拼在页面地址的片段部分", () => {
     expect(
-      buildJoinLink({ origin: "http://192.168.1.5:1357", pathname: "/" }, "AB2D"),
+      buildJoinLink(
+        { origin: "http://192.168.1.5:1357", pathname: "/" },
+        "AB2D",
+      ),
     ).toBe("http://192.168.1.5:1357/#/join/AB2D");
   });
 
