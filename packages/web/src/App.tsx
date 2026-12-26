@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { shouldReconnect } from "@uno/client-core";
+import { appRouteDecision } from "./appRoute";
 import { roomStorage, credentialStorage, unoClient } from "./unoClient";
 import { navigateToHash } from "./hashNavigate";
 import { HOME_HASH, parseHash, ROOM_HASH, type Route } from "./router";
@@ -59,28 +60,44 @@ export default function App() {
     }
   }, []);
 
+  // 路由与首页提示标记的联动（判定见 appRoute.ts，导航在这里执行）：
+  // 有房间快照就回房间页；被房主移出、房间过期或断线重连后房间状态被清掉时
+  // 回首页显示提示；玩家从首页离开（加入、建房、单机都一样）时统一清掉标记放行，
+  // 不再被残留的标记拉回首页（提示文案由标记置真拉回首页的那次保留给首页显示）
+  const previousPageRef = useRef(route.page);
   useEffect(() => {
-    if (room !== undefined && route.page !== "room") {
+    const decision = appRouteDecision({
+      page: route.page,
+      previousPage: previousPageRef.current,
+      hasRoom: room !== undefined,
+      flags: { kicked: kicked !== undefined, roomExpired, roomLost },
+    });
+    previousPageRef.current = route.page;
+    if (decision.navigateTo === "room") {
       navigateToHash(ROOM_HASH);
-    }
-  }, [room, route.page]);
-
-  // 被房主移出、房间过期或断线重连后房间状态被清掉：房间状态已由核心清掉，这里回首页显示提示
-  useEffect(() => {
-    if ((kicked || roomExpired || roomLost) && route.page !== "home") {
+    } else if (decision.navigateTo === "home") {
       navigateToHash(HOME_HASH);
     }
-  }, [kicked, roomExpired, roomLost, route.page]);
-
-  useEffect(() => {
-    clearError();
-    // 提示只在首页停留；由上述导航触发的那次路由变化落在首页，不清掉提示
-    if (route.page !== "home") {
+    if (decision.clearFlags) {
       setKicked(undefined);
       setRoomExpired(false);
       setRoomLost(false);
     }
-  }, [route, clearError, setKicked, setRoomExpired, setRoomLost]);
+  }, [
+    route.page,
+    room,
+    kicked,
+    roomExpired,
+    roomLost,
+    setKicked,
+    setRoomExpired,
+    setRoomLost,
+  ]);
+
+  useEffect(() => {
+    clearError();
+    // 离开页面时清掉错误提示；首页提示标记的清除时机见上面的联动 effect
+  }, [route, clearError]);
 
   // 房间页用紧凑框架（标题缩小、留白收窄），大厅与牌桌在桌面一屏放得下；
   // 首页与加入页保持原排版（issue #19 布局整理）
