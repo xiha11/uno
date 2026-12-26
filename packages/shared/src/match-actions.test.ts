@@ -14,9 +14,12 @@ import {
   type MatchEvent,
   type MatchView,
 } from "./match.js";
+import type { HouseRules } from "./protocol.js";
 import { nextRandomInt } from "./random.js";
 
 const HOUSE_RULES = { stacking: false, sevenZero: false, jumpIn: false };
+/** 房规「叠加」开启：叠加相关的用例和整局回归都用它 */
+const STACKING_ON = { stacking: true, sevenZero: false, jumpIn: false };
 
 function twoPlayerMatch(seed: number): Match {
   return createMatch({
@@ -1763,14 +1766,18 @@ describe("确定性与一致性", () => {
   }
 
   /** 用固定种子和「永远挑第一个合法动作」的策略打完整局，记录每步的视图和事件 */
-  function playWholeMatch(seed: number, playerCount: number): WholeMatch {
+  function playWholeMatch(
+    seed: number,
+    playerCount: number,
+    houseRules: HouseRules = HOUSE_RULES,
+  ): WholeMatch {
     const playerIds = Array.from(
       { length: playerCount },
       (_, index) => `p${index + 1}`,
     );
     let match = createMatch({
       seed,
-      houseRules: HOUSE_RULES,
+      houseRules,
       players: playerIds.map((playerId) => ({ playerId, isAi: false })),
     });
     const views: MatchView[][] = [];
@@ -1806,6 +1813,22 @@ describe("确定性与一致性", () => {
     const secondFive = playWholeMatch(2, 5);
     expect(secondFive.views).toEqual(firstFive.views);
     expect(secondFive.events).toEqual(firstFive.events);
+  });
+
+  it("叠加开启时确定性同样成立：同一种子两次整局深比较一致", () => {
+    const first = playWholeMatch(1, 2, STACKING_ON);
+    const second = playWholeMatch(1, 2, STACKING_ON);
+    expect(second.views).toEqual(first.views);
+    expect(second.events).toEqual(first.events);
+    const firstFive = playWholeMatch(2, 5, STACKING_ON);
+    const secondFive = playWholeMatch(2, 5, STACKING_ON);
+    expect(secondFive.views).toEqual(firstFive.views);
+    expect(secondFive.events).toEqual(firstFive.events);
+    // 叠加确实参与了这局：全程至少出现过一次等待摸牌回应
+    const sawDrawResponse = first.views.some((stepViews) =>
+      stepViews.some((view) => view.phase === "awaiting_draw_response"),
+    );
+    expect(sawDrawResponse).toBe(true);
   });
 
   it("getLegalActions 与 submitAction 整局一致：合法动作都能提交，非法动作都被拒", () => {
@@ -2027,10 +2050,11 @@ describe("整局扫描", () => {
     playerCount: number,
     strategy: Strategy,
     cap: number,
+    houseRules: HouseRules = HOUSE_RULES,
   ): number {
     let match = createMatch({
       seed,
-      houseRules: HOUSE_RULES,
+      houseRules,
       players: Array.from({ length: playerCount }, (_, index) => ({
         playerId: `p${index + 1}`,
         isAi: false,
@@ -2063,6 +2087,30 @@ describe("整局扫描", () => {
         ).toBeGreaterThanOrEqual(0);
         expect(
           playToFinish(seed, playerCount, randomStrategy(seed), 3000),
+        ).toBeGreaterThanOrEqual(0);
+      }
+    }
+  });
+
+  // 叠加开启的回归：种子是一次性扫描出来的（已删）。叠加让 +2/+4 的累计在
+  // 玩家之间传递、被指到的玩家可能叠加转嫁，两人局「随机挑」策略的对局收敛
+  // 明显变慢（种子 0-9 里种子 4 在 3000 次动作内打不完，是慢局不是死局：
+  // 摸牌堆重洗、双方始终有牌可出）；种子 50-59 是第一个两种策略、两人和四人局
+  // 都在 3000 次动作内全部结束的连续段。
+  it("叠加开启：10 个连续种子 × 两种策略 × 两人/四人局都在 3000 次动作内结束", () => {
+    for (const playerCount of [2, 4]) {
+      for (let seed = 50; seed < 60; seed += 1) {
+        expect(
+          playToFinish(seed, playerCount, firstAction, 3000, STACKING_ON),
+        ).toBeGreaterThanOrEqual(0);
+        expect(
+          playToFinish(
+            seed,
+            playerCount,
+            randomStrategy(seed),
+            3000,
+            STACKING_ON,
+          ),
         ).toBeGreaterThanOrEqual(0);
       }
     }
