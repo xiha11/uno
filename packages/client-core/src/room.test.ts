@@ -104,6 +104,43 @@ describe("房间动作", () => {
   });
 });
 
+describe("对局动作", () => {
+  it("出牌、摸牌、打出摸到的牌、保留分别发出对应的四个消息", () => {
+    const { transport, rooms } = setup();
+    rooms.play("red-5-1");
+    rooms.draw();
+    rooms.playDrawn("blue-7-2");
+    rooms.keepDrawn();
+    expect(transport.sent).toEqual([
+      '{"type":"play","cardId":"red-5-1"}',
+      '{"type":"draw"}',
+      '{"type":"play_drawn","cardId":"blue-7-2"}',
+      '{"type":"keep_drawn"}',
+    ]);
+  });
+
+  it("未连接时对局动作的消息被丢弃", () => {
+    const clock = createFakeClock();
+    const transport = new FakeTransport(clock);
+    const client = createUnoClient({
+      transport,
+      clock,
+      backoff: { random: () => 1 },
+    });
+    const rooms = createRoomClient({
+      client,
+      credentialStorage: createMemoryCredentialStorage(),
+    });
+    client.start();
+
+    rooms.play("red-5-1");
+    rooms.draw();
+    rooms.playDrawn("blue-7-2");
+    rooms.keepDrawn();
+    expect(transport.sent).toEqual([]);
+  });
+});
+
 describe("凭据与房间状态", () => {
   it("收到 room_joined 后凭据写入存储", () => {
     const { transport, credentialStorage } = setup();

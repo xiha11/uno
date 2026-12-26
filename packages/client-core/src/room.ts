@@ -25,6 +25,14 @@ export interface RoomClient {
   addAi(): void;
   /** 房主开始对局；服务器校验房主、大厅状态与人数，被拒收到错误 */
   startMatch(): void;
+  /** 出一张手牌；服务器校验回合与合法性，被拒收到错误（illegal_action） */
+  play(cardId: string): void;
+  /** 摸一张牌；摸到能出的牌后服务器进入「等待出摸到的牌」阶段 */
+  draw(): void;
+  /** 打出刚摸到的那张牌；cardId 不是刚摸到的那张会被拒 */
+  playDrawn(cardId: string): void;
+  /** 保留刚摸到的那张牌，回合交给下一位 */
+  keepDrawn(): void;
   /** 当前房间快照；不在任何房间里时是 undefined */
   getRoom(): RoomSnapshot | undefined;
   /** 订阅房间状态变化（含离开或被移出时变为 undefined），返回取消订阅函数 */
@@ -142,6 +150,18 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     },
     startMatch() {
       client.send({ type: "start_match" });
+    },
+    play(cardId) {
+      client.send({ type: "play", cardId });
+    },
+    draw() {
+      client.send({ type: "draw" });
+    },
+    playDrawn(cardId) {
+      client.send({ type: "play_drawn", cardId });
+    },
+    keepDrawn() {
+      client.send({ type: "keep_drawn" });
     },
     getRoom: () => room,
     onRoomChange(listener) {
