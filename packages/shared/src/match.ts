@@ -29,7 +29,9 @@ export type MatchAction =
   | { type: "choose_color"; color: Color } // 万能牌落地后选当前颜色
   | { type: "challenge" } // 质疑：被 +4 指到的玩家怀疑出牌者手里仍有同色牌
   | { type: "stack"; cardId: string } // 叠加：出自己的 +2/+4 把累计张数转给下一位（房规）
-  | { type: "accept_draw" }; // 接受被迫摸的牌
+  | { type: "accept_draw" } // 接受被迫摸的牌
+  | { type: "call_uno" } // 报 UNO：响应窗口内打出者宣告只剩一张
+  | { type: "catch_uno"; targetPlayerId: string }; // 抓 UNO：响应窗口内其他玩家举报没报 UNO 的打出者
 
 /** 动作被拒的原因 */
 export type IllegalActionReason =
@@ -70,6 +72,17 @@ export type MatchEvent =
       playerId: string;
       color: Color;
     }
+  | { type: "uno_called"; playerId: string } // 打出者在响应窗口内报了 UNO
+  | {
+      type: "uno_caught"; // 没报 UNO 的打出者被抓：playerId 是被罚的人
+      playerId: string;
+      byPlayerId: string;
+    }
+  | {
+      type: "uno_catch_failed"; // 抓错了：打出者已经报过 UNO，没有惩罚
+      byPlayerId: string;
+      targetPlayerId: string;
+    }
   | { type: "finished"; winnerId: string; rankings: MatchRanking[] }; // 对局结束：获胜者和按剩余张数升序的名次
 
 /** 提交动作的结果：非法动作返回原因，不抛异常 */
@@ -89,6 +102,14 @@ export interface PendingDraw {
   count: number;
   /** 收视图的玩家本人能否质疑（被 +4 指到的玩家本人是 true，其它人看到 false） */
   canChallenge: boolean;
+}
+
+/** 响应窗口的信息：处于「响应窗口」阶段时所有玩家都能看到打出者和报 UNO 与否 */
+export interface ResponseWindow {
+  /** 打出了倒数第二张牌、正在等待响应的玩家 */
+  playerId: string;
+  /** 打出者是否已经在窗口内报了 UNO */
+  unoCalled: boolean;
 }
 
 /** 按玩家过滤的只读视图：自己的手牌完整可见，别人的只有张数，摸牌堆只有张数 */
@@ -113,6 +134,8 @@ export interface MatchView {
   drawnCard?: Card;
   /** 处在「等待摸牌回应」阶段时存在：轮到的玩家要摸的张数，所有玩家都看得到 */
   pendingDraw?: PendingDraw;
+  /** 处在「响应窗口」阶段时存在：打出者和报 UNO 与否，所有玩家都看得到 */
+  responseWindow?: ResponseWindow;
   /** 对局的结算数据；阶段为「已结束」时存在，内容和 finished 事件一致 */
   result?: MatchOutcome;
 }
@@ -147,6 +170,20 @@ interface PendingDrawFour {
   challengeable: boolean;
 }
 
+/**
+ * 响应窗口阶段里待结算的牌：打出者打出的是倒数第二张，牌已上弃牌堆顶、
+ * 颜色已定，效果等窗口关闭后才结算。card 就是那张牌；drawFour 只对 +4 有意义
+ * （打出之前的当前颜色和质疑判定，与 PendingDrawFour 的内容一致）；
+ * stackDrawCount 是叠加房规下已经累计的张数（叠加动作出牌时非 0）。
+ */
+interface PendingWindow {
+  card: Card;
+  actorIndex: number;
+  unoCalled: boolean;
+  drawFour: { previousColor: Color; challengeable: boolean } | null;
+  stackDrawCount: number;
+}
+
 /** 对局的内部状态；只通过本模块的公共函数访问 */
 interface MatchState {
   phase: MatchPhase;
@@ -172,6 +209,8 @@ interface MatchState {
   pendingDrawCount: number;
   /** 等待摸牌回应阶段里待质疑的 +4 及其判定依据；摸牌不是 +4 造成时是 null */
   pendingDrawFour: PendingDrawFour | null;
+  /** 响应窗口阶段里待结算的牌；其它阶段是 null */
+  responseWindow: PendingWindow | null;
   /** 创建对局时发生的事件（match_started 在前，其后是首张效果），顺序固定 */
   openingEvents: MatchEvent[];
   /** 对局结束时的结算数据；其它阶段是 null */
@@ -349,6 +388,7 @@ export function createMatch(options: {
     pendingChoice: openingChoice,
     pendingDrawCount: 0,
     pendingDrawFour: null,
+    responseWindow: null,
     openingEvents,
     result: null,
   };
@@ -417,6 +457,13 @@ export function getView(match: Match, playerId: string): MatchView {
       count: state.pendingDrawCount,
       canChallenge:
         index === state.currentPlayerIndex && state.pendingDrawFour !== null,
+    };
+  }
+  if (state.phase === "response_window" && state.responseWindow !== null) {
+    // 所有玩家都能看到打出者和报 UNO 与否；不含任何牌的内容
+    view.responseWindow = {
+      playerId: state.players[state.responseWindow.actorIndex]?.playerId ?? "",
+      unoCalled: state.responseWindow.unoCalled,
     };
   }
   if (state.phase === "finished" && state.result !== null) {
@@ -514,6 +561,19 @@ export function pickAutoColor(match: Match, playerId: string): Color {
 export function getLegalActions(match: Match, playerId: string): MatchAction[] {
   const state = match[stateKey];
   const index = seatIndexOf(state, playerId);
+  if (state.phase === "response_window") {
+    // 响应窗口：打出者报 UNO（只能一次），其他每个人都可以抓打出者；
+    // 没有任何出牌、摸牌动作。轮次仍在打出者，但动作按窗口规则分配。
+    const window = state.responseWindow;
+    if (window === null) {
+      throw new Error("对局状态不完整");
+    }
+    if (index === window.actorIndex) {
+      return window.unoCalled ? [] : [{ type: "call_uno" }];
+    }
+    const actorId = state.players[window.actorIndex]?.playerId ?? "";
+    return [{ type: "catch_uno", targetPlayerId: actorId }];
+  }
   if (index !== state.currentPlayerIndex) {
     return [];
   }
@@ -642,6 +702,7 @@ function nextState(
       pendingChoice: null,
       pendingDrawCount: 0,
       pendingDrawFour: null,
+      responseWindow: null,
       ...changes,
     },
   };
@@ -733,10 +794,43 @@ function resolveActionCard(
 }
 
 /**
+ * 打出倒数第二张牌后打开响应窗口：牌已上弃牌堆顶、当前颜色已更新，
+ * 阶段变为「响应窗口」，打出者仍轮到（下一位不能行动）。窗口里可以报 UNO、
+ * 抓 UNO（跳牌房规开启时还有跳牌，见后续任务），窗口关闭后才结算这张牌的效果
+ * （待结算的内容记录在 window 里）。
+ */
+function openResponseWindow(
+  state: MatchState,
+  card: Card,
+  hands: Card[][],
+  discardPile: Card[],
+  window: PendingWindow,
+): MatchResult {
+  const playerId = state.players[state.currentPlayerIndex]?.playerId ?? "";
+  // 走到这里的是数字牌和功能牌（万能牌/+4 的窗口在 chooseColor 里打开），
+  // 都带颜色；无色牌不会出现在这个分支
+  const nextColor = "color" in card ? card.color : state.currentColor;
+  return {
+    ok: true,
+    match: nextState(state, {
+      phase: "response_window",
+      hands,
+      drawPile: [...state.drawPile],
+      discardPile,
+      currentColor: nextColor,
+      responseWindow: window,
+    }),
+    events: [{ type: "played", playerId, card: { ...card } }],
+  };
+}
+
+/**
  * 一张牌落地（hands 里已经移除了这张牌）：产生 played 事件、换当前颜色；
  * 手牌出完则对局结束（功能牌不结算效果），否则结算效果并轮到下一位。
  * 唯一例外是最后一张为 +4：不直接结束，仍进入等待选择，选完颜色后下一位
  * 进入等待摸牌回应——质疑成功时出牌者收回这张牌并摸 4 张，对局才能继续。
+ * 打出的是倒数第二张时先打开响应窗口（见 openResponseWindow），效果等窗口
+ * 关闭后才结算；万能牌/+4 先等选颜色，选完才开窗口（见 chooseColor）。
  * stackDrawCount 是叠加房规下已经累计的张数（叠加动作出牌时传入；普通出牌是 0）：
  * 叠加的 +2 落地后不再让下一位摸牌，而是让下一位带着累计 stackDrawCount + 2
  * 进入等待摸牌回应；叠加的 +4 进入等待选择，选完颜色后按 stackDrawCount + 4 累计。
@@ -753,6 +847,9 @@ function landCard(
     { type: "played", playerId, card: { ...card } },
   ];
   const handIsEmpty = (hands[state.currentPlayerIndex] ?? []).length === 0;
+  // 打出了倒数第二张（手牌正好剩 1 张）：先打开响应窗口，效果等窗口关闭后结算
+  const opensWindow =
+    !handIsEmpty && (hands[state.currentPlayerIndex] ?? []).length === 1;
   if (handIsEmpty && card.kind !== "wild_draw_four") {
     return {
       ok: true,
@@ -777,6 +874,15 @@ function landCard(
     };
   }
   if (card.kind === "number") {
+    if (opensWindow) {
+      return openResponseWindow(state, card, hands, discardPile, {
+        card: { ...card },
+        actorIndex: state.currentPlayerIndex,
+        unoCalled: false,
+        drawFour: null,
+        stackDrawCount,
+      });
+    }
     return {
       ok: true,
       match: nextState(state, {
@@ -836,11 +942,29 @@ function landCard(
     // 能走到这里的只有功能牌、万能牌和 +4
     throw new Error("对局状态不完整");
   }
+  if (opensWindow) {
+    return openResponseWindow(state, card, hands, discardPile, {
+      card: { ...card },
+      actorIndex: state.currentPlayerIndex,
+      unoCalled: false,
+      drawFour: null,
+      stackDrawCount,
+    });
+  }
   if (card.kind === "draw_two" && state.houseRules.stacking) {
     // 开启叠加时 +2 落地不再直接让下一位摸牌：落地换色后，下一位带着累计
     // stackDrawCount + 2 张进入等待摸牌回应（+2 不能被质疑）。普通打出的 +2
     // 的 stackDrawCount 是 0（累计 2），叠加的 +2 带着之前的累计。首张翻出的
     // +2 不走这里：没有出牌者，直接结算，见 createMatch。
+    if (opensWindow) {
+      return openResponseWindow(state, card, hands, discardPile, {
+        card: { ...card },
+        actorIndex: state.currentPlayerIndex,
+        unoCalled: false,
+        drawFour: null,
+        stackDrawCount,
+      });
+    }
     const victim = stepFrom(
       state.direction,
       state.players.length,
@@ -951,6 +1075,18 @@ export function submitAction(
 ): MatchResult {
   const state = match[stateKey];
   const index = seatIndexOf(state, playerId);
+  // 报 UNO 和抓 UNO 只在响应窗口内合法（处理函数对不在窗口的情况回 wrong_phase）；
+  // 抓 UNO 提交者正是没轮到的玩家，所以这两个动作不按轮次拒。
+  if (action.type === "call_uno") {
+    return callUno(state, index);
+  }
+  if (action.type === "catch_uno") {
+    return catchUno(state, index, action.targetPlayerId);
+  }
+  if (state.phase === "response_window") {
+    // 响应窗口：打出者报 UNO、其他人抓 UNO，其余动作一律 wrong_phase。
+    return { ok: false, reason: "wrong_phase" };
+  }
   if (
     state.phase !== "awaiting_play" &&
     state.phase !== "awaiting_play_drawn" &&
@@ -1009,6 +1145,210 @@ export function submitAction(
     return { ok: false, reason: "wrong_phase" };
   }
   return { ok: false, reason: "wrong_phase" };
+}
+
+/**
+ * 响应窗口到期：没报 UNO 也没人抓（或抓失败了）都算安全，没有任何惩罚，
+ * 窗口关闭并结算窗口里那张牌的效果。窗口的计时由调用方（服务器）负责，
+ * 到了就调用这个函数；不处于响应窗口阶段时返回 wrong_phase，状态不变。
+ */
+export function expireResponseWindow(match: Match): MatchResult {
+  const state = match[stateKey];
+  if (state.phase !== "response_window" || state.responseWindow === null) {
+    return { ok: false, reason: "wrong_phase" };
+  }
+  return settleWindowEffect(state, []);
+}
+
+/**
+ * 报 UNO（响应窗口阶段）：只有打出者本人可以，而且只能报一次；其它情况一律
+ * wrong_phase（不在窗口、不是打出者、已经报过）。报了就安全：产生 uno_called；
+ * 跳牌房规开启时窗口保持打开（窗口内还有跳牌和抓 UNO），关闭时没有别的
+ * 窗口内动作可做了，窗口立即关闭并结算这张牌。
+ */
+function callUno(state: MatchState, index: number): MatchResult {
+  const window = state.responseWindow;
+  if (window === null || index !== window.actorIndex || window.unoCalled) {
+    return { ok: false, reason: "wrong_phase" };
+  }
+  const unoCalled: MatchEvent = {
+    type: "uno_called",
+    playerId: state.players[window.actorIndex]?.playerId ?? "",
+  };
+  const called = { ...state, responseWindow: { ...window, unoCalled: true } };
+  if (state.houseRules.jumpIn) {
+    return {
+      ok: true,
+      match: { [stateKey]: called },
+      events: [unoCalled],
+    };
+  }
+  return settleWindowEffect(called, [unoCalled]);
+}
+
+/**
+ * 响应窗口关闭（报 UNO、抓 UNO 成功或到期）后结算窗口里那张牌的效果：
+ * 与 landCard 不开窗口时的结算完全一致——数字牌和万能牌轮到下一位；
+ * 跳过/反转/未开叠加的 +2 结算功能牌效果；开启叠加的 +2 让下一位带着
+ * 累计进入等待摸牌回应；+4 让下一位带着累计进入等待摸牌回应并可质疑。
+ * priorEvents 是这次关闭里先产生的事件（uno_called、uno_caught、drew 等），
+ * 排在效果事件之前。
+ */
+function settleWindowEffect(
+  state: MatchState,
+  priorEvents: MatchEvent[],
+): MatchResult {
+  const window = state.responseWindow;
+  if (window === null) {
+    throw new Error("对局状态不完整");
+  }
+  const card = window.card;
+  const hands = state.hands.map((hand) => [...hand]);
+  if (card.kind === "number" || card.kind === "wild") {
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "awaiting_play",
+        hands,
+        drawPile: [...state.drawPile],
+        discardPile: [...state.discardPile],
+        currentPlayerIndex: stepFrom(
+          state.direction,
+          state.players.length,
+          window.actorIndex,
+        ),
+      }),
+      events: priorEvents,
+    };
+  }
+  if (card.kind === "wild_draw_four") {
+    if (window.drawFour === null) {
+      throw new Error("对局状态不完整");
+    }
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "awaiting_draw_response",
+        hands,
+        drawPile: [...state.drawPile],
+        discardPile: [...state.discardPile],
+        currentPlayerIndex: stepFrom(
+          state.direction,
+          state.players.length,
+          window.actorIndex,
+        ),
+        pendingDrawCount: window.stackDrawCount + 4,
+        pendingDrawFour: {
+          actorIndex: window.actorIndex,
+          previousColor: window.drawFour.previousColor,
+          challengeable: window.drawFour.challengeable,
+        },
+      }),
+      events: priorEvents,
+    };
+  }
+  if (card.kind === "draw_two" && state.houseRules.stacking) {
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "awaiting_draw_response",
+        hands,
+        drawPile: [...state.drawPile],
+        discardPile: [...state.discardPile],
+        currentPlayerIndex: stepFrom(
+          state.direction,
+          state.players.length,
+          window.actorIndex,
+        ),
+        pendingDrawCount: window.stackDrawCount + 2,
+      }),
+      events: priorEvents,
+    };
+  }
+  if (
+    card.kind !== "skip" &&
+    card.kind !== "reverse" &&
+    card.kind !== "draw_two"
+  ) {
+    throw new Error("对局状态不完整");
+  }
+  const resolved = resolveActionCard(
+    card,
+    state.players,
+    state.direction,
+    window.actorIndex,
+    hands,
+    [...state.drawPile],
+    [...state.discardPile],
+    state.rng,
+  );
+  return {
+    ok: true,
+    match: nextState(state, {
+      phase: "awaiting_play",
+      hands: resolved.hands,
+      drawPile: resolved.drawPile,
+      discardPile: resolved.discardPile,
+      rng: resolved.rng,
+      currentPlayerIndex: resolved.currentPlayerIndex,
+      direction: resolved.direction,
+    }),
+    events: [...priorEvents, ...resolved.events],
+  };
+}
+
+/**
+ * 抓 UNO（响应窗口阶段）：只有打出者以外的玩家可以，targetPlayerId 必须是
+ * 这次窗口的打出者；其它情况一律 wrong_phase（不在窗口、打出者抓自己、
+ * targetPlayerId 不对）。打出者还没报 UNO 时抓成功：打出者罚摸 2 张
+ * （重洗规则与摸牌一致），窗口立即关闭并结算这张牌；已经报过了抓失败：
+ * 没有任何惩罚，窗口保持打开。
+ */
+function catchUno(
+  state: MatchState,
+  index: number,
+  targetPlayerId: string,
+): MatchResult {
+  const window = state.responseWindow;
+  if (window === null || index === window.actorIndex) {
+    return { ok: false, reason: "wrong_phase" };
+  }
+  const actorId = state.players[window.actorIndex]?.playerId ?? "";
+  if (targetPlayerId !== actorId) {
+    return { ok: false, reason: "wrong_phase" };
+  }
+  const byPlayerId = state.players[index]?.playerId ?? "";
+  if (window.unoCalled) {
+    return {
+      ok: true,
+      match: { [stateKey]: state },
+      events: [
+        { type: "uno_catch_failed", byPlayerId, targetPlayerId: actorId },
+      ],
+    };
+  }
+  const outcome = drawCards(
+    2,
+    state.hands.map((hand) => [...hand]),
+    window.actorIndex,
+    [...state.drawPile],
+    [...state.discardPile],
+    state.rng,
+  );
+  const drawEvent: MatchEvent =
+    outcome.drawn > 0
+      ? { type: "drew", playerId: actorId, count: outcome.drawn }
+      : { type: "no_draw", playerId: actorId };
+  return settleWindowEffect(
+    {
+      ...state,
+      hands: outcome.hands,
+      drawPile: outcome.drawPile,
+      discardPile: outcome.discardPile,
+      rng: outcome.rng,
+    },
+    [{ type: "uno_caught", playerId: actorId, byPlayerId }, drawEvent],
+  );
 }
 
 /**
@@ -1115,6 +1455,36 @@ function chooseColor(state: MatchState, color: Color): MatchResult {
   }
   const playerId = state.players[pending.actorIndex]?.playerId ?? "";
   const events: MatchEvent[] = [{ type: "color_chosen", playerId, color }];
+  if ((state.hands[pending.actorIndex] ?? []).length === 1) {
+    // 打出的是倒数第二张的万能牌/+4：选完颜色先打开响应窗口，
+    // 结算（轮到下一位，或 +4 让下一位进入等待摸牌回应）等窗口关闭后进行。
+    // +4 的质疑判定依据（打出那一刻的事实）一起带进窗口。
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "response_window",
+        hands: state.hands.map((hand) => [...hand]),
+        drawPile: [...state.drawPile],
+        discardPile: [...state.discardPile],
+        currentColor: color,
+        responseWindow: {
+          card: { ...pending.card },
+          actorIndex: pending.actorIndex,
+          unoCalled: false,
+          drawFour:
+            pending.card.kind === "wild_draw_four" &&
+            pending.previousColor !== null
+              ? {
+                  previousColor: pending.previousColor,
+                  challengeable: pending.challengeable,
+                }
+              : null,
+          stackDrawCount: pending.stackDrawCount,
+        },
+      }),
+      events,
+    };
+  }
   if (pending.card.kind === "wild_draw_four") {
     // +4：选完颜色轮到下一位，并让他进入等待摸牌回应（普通打出的摸 4 张，
     // 叠加的摸 pending.stackDrawCount + 4 张）。
