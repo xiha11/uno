@@ -673,7 +673,7 @@ describe("解码服务器消息", () => {
 // 兼容（字段缺失仍可解码），字段存在时严格校验
 describe("快照的时间字段", () => {
   it("快照带 serverTime 和 turnDeadline 编码为 JSON 文本（与 room 平级）", () => {
-    const room: RoomSnapshot = { ...validRoom } as RoomSnapshot;
+    const room: RoomSnapshot = { ...validRoom } as unknown as RoomSnapshot;
     expect(
       encodeServerMessage({
         type: "room_snapshot",
@@ -687,7 +687,7 @@ describe("快照的时间字段", () => {
   });
 
   it("turnDeadline 为 null（不计时）时编码为 null", () => {
-    const room: RoomSnapshot = { ...validRoom } as RoomSnapshot;
+    const room: RoomSnapshot = { ...validRoom } as unknown as RoomSnapshot;
     expect(
       encodeServerMessage({
         type: "room_snapshot",
