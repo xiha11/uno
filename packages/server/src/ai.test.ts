@@ -359,7 +359,7 @@ describe("AI 贪心策略：等待摸牌回应", () => {
   });
 
   it("可以质疑时按注入的随机源以 1/3 的概率质疑，固定种子可复现", () => {
-    // 种子 7：假随机源第一次 nextInt(3) === 0（一次性枚举，见 notes/handoff.md）
+    // 种子 7：假随机源第一次 nextInt(3) === 0（一次性枚举）
     const CHALLENGE_SEED = 7;
     // 种子 1：假随机源第一次 nextInt(3) !== 0
     const NO_CHALLENGE_SEED = 1;
@@ -555,7 +555,7 @@ describe("AI 贪心策略：已结束与真实对局", () => {
   });
 
   it("真实对局里每个策略动作都合法，对局能一路提交到已结束", () => {
-    // 种子取自既有协议测试用过的可打完种子（见 rooms.test.ts、handoff #14/#16）
+    // 种子取自既有协议测试用过的可打完种子（见 rooms.test.ts）
     for (const seed of [19, 50, 103, 145]) {
       let match = createMatch({
         seed,

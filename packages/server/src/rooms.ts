@@ -31,7 +31,8 @@ import type { Clock, Session } from "./connection.js";
 import type { RandomSource } from "./random.js";
 
 // 房间：建房、加入、离开、移除座位、房主转移、断线、空闲过期删除。
-// 房间逻辑独立于通路（connection.ts）；接入点见 notes/handoff.md。
+// 房间逻辑独立于通路（connection.ts）：createProtocolServer 调用
+// createRoomRegistry，把解码后的客户端消息和连接关闭事件交给注册表。
 
 /** 房间空闲多久删除：自创建或最近一次状态变化起算 */
 export const ROOM_IDLE_EXPIRE_MS = 2 * 60 * 60 * 1000;
@@ -153,7 +154,7 @@ interface RoomPlayer {
    */
   session?: Session;
   /**
-   * 自上次随快照下发给这位成员以来积攒的对局事件；每次广播随各自的快照带走
+   * 自上次随快照下发给这位玩家以来积攒的对局事件；每次广播随各自的快照带走
    * 并清空。重连的第一份快照不带旧事件（断线期间的积攒随重连清掉，界面以
    * 完整快照为准），其余真人在下次广播里拿到各自的积压。
    */
@@ -172,7 +173,7 @@ interface Room {
   houseRules: HouseRules;
   /** AI 昵称序号：房间级计数器，只增不减，保证同一房间里 AI 不重名 */
   nextAiNumber: number;
-  /** 进行中的对局；房间状态是 "match" 或 "result" 时存在，成员与开局时的座位一一对应 */
+  /** 进行中的对局；房间状态是 "match" 或 "result" 时存在，玩家与开局时的座位一一对应 */
   match?: Match;
   /** 空闲过期定时器的取消函数；每次状态变化重排 */
   cancelIdleTimer: () => void;
@@ -390,7 +391,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         // 每条快照都带服务器时间，客户端据此校准时钟
         serverTime: clock.now(),
         // 本回合的截止时间；不计时（大厅、单人加 AI、轮到 AI 或断线真人、
-        // 期限已用于超时代作）时是 null
+        // 期限已用于到期代作）时是 null
         turnDeadline:
           room.turnDeadline !== undefined && !room.turnDeadline.actedOnTimeout
             ? room.turnDeadline.at
@@ -411,7 +412,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
   }
 
-  /** 这次对局状态变化产生的事件，记到每位成员的名下，等下次广播随快照带走 */
+  /** 这次对局状态变化产生的事件，记到每位玩家的名下，等下次广播随快照带走 */
   function appendEvents(room: Room, events: MatchEvent[]): void {
     if (events.length === 0) {
       return;
@@ -478,7 +479,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     return room.players.find((current) => current.session === session);
   }
 
-  /** 取消这个房间里所有自动行动定时器（重排前、房间删除、成员变动时调用） */
+  /** 取消这个房间里所有自动行动定时器（重排前、房间删除、玩家变动时调用） */
   function cancelAutoActionTimers(room: Room): void {
     for (const timer of room.autoActionTimers) {
       timer.cancel();
@@ -639,7 +640,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     deleteRoom(room);
   }
 
-  /** 每次状态变化（有人加入、离开、被移出，以及将来的改房规等）都重排空闲定时器 */
+  /** 每次状态变化（有人加入、离开、被移出、改房规等）都重排空闲定时器 */
   function touchRoom(room: Room): void {
     room.cancelIdleTimer();
     room.cancelIdleTimer = clock.setTimeout(() => {
@@ -649,7 +650,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   }
 
   /**
-   * 把一位成员移出房间：座位释放，其余真人收到新快照；
+   * 把一位玩家移出房间：座位释放，其余真人收到新快照；
    * 房主离开时房主立即转给加入最早的真人（不转回）；没有真人时删除房间。
    * 移出者与房间的绑定在这里解除，之后其连接可以建房或再加入。
    */
@@ -663,7 +664,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (player.session !== undefined) {
       unbind(room, player.session);
     }
-    // 成员变动会改变座位的在线状态：作废旧的和被移出者名下的全部定时器
+    // 玩家变动会改变座位的在线状态：作废旧的和被移出者名下的全部定时器
     cancelDisconnectTimersForSeat(room, player);
     cancelAutoActionTimers(room);
     room.cancelTurnDeadlineTimer();
@@ -705,7 +706,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
 
   /**
    * 对局中断线：座位保留到对局结束、立即托管（快照 takeover 为 true，轮到
-   * 他时由自动行动代打）；断线的是房主时另排转移定时器，60 秒后房主转给
+   * 他时按托管自动行动）；断线的是房主时另排转移定时器，60 秒后房主转给
    * 加入最早的真人，座位和对局都不受影响。解除绑定，其余真人收到新快照。
    */
   function handleDisconnectDuringMatch(session: Session, room: Room): void {
@@ -981,7 +982,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
 
   /**
    * 把一个对局动作提交给规则引擎并把成功的结果落进房间：
-   * 更新对局、事件记到成员名下、重排空闲定时器、广播带事件的快照。
+   * 更新对局、事件记到玩家名下、重排空闲定时器、广播带事件的快照。
    * 失败返回原因且状态不变；房间不在对局中一律按 wrong_phase 拒绝。
    */
   function commitAction(
@@ -1003,7 +1004,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
 
   /**
    * 把规则引擎的成功结果落进房间（commitAction 和响应窗口到期共用）：
-   * 更新对局、事件记到成员名下、重排空闲定时器、广播带事件的快照。
+   * 更新对局、事件记到玩家名下、重排空闲定时器、广播带事件的快照。
    * 规则引擎进入已结束时房间切到结算，对局对象保留，快照继续带各人的结算视图。
    */
   function applyMatchResult(
@@ -1099,7 +1100,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
   }
 
-  /** 用第一位成员的视角取当前对局视图（阶段与公共字段对所有成员一致） */
+  /** 用第一位玩家的视角取当前对局视图（阶段与公共字段对所有玩家一致） */
   function firstPlayerView(room: Room): MatchView | undefined {
     const match = room.match;
     const viewer = room.players[0];
@@ -1110,7 +1111,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   }
 
   /**
-   * 每次对局状态变化（或成员在线状态变化）后给需要自动行动的座位排定时器，
+   * 每次对局状态变化（或玩家在线状态变化）后给需要自动行动的座位排定时器，
    * 到点走和真人完全相同的提交路径。非窗口阶段轮到 AI 或断线真人时排一个；
    * 响应窗口里出牌者和其余玩家都可能有动作（报 UNO、跳牌、抓 UNO），
    * 给策略此刻有动作要做的每个 AI/断线真人各排一个。
@@ -1260,7 +1261,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   }
 
   /**
-   * 自动行动的回退：按当前阶段提交最保守的动作（规格超时表的默认动作和
+   * 自动行动的回退：按当前阶段提交最保守的动作（规格里期限到点的默认动作和
    * 规则引擎的自动选择）。策略动作被规则引擎拒绝、或失败重试仍不成功时走
    * 这里。响应窗口不回退——窗口里的可选动作不发生即视为放弃，由窗口计时
    * 兜底；其余阶段提交失败（例如回退动作同样被拒）就保持当前状态。
@@ -1350,7 +1351,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   }
 
   /**
-   * 按当前的期限记录排定时器；记录缺失或已因超时代作过（中间快照不再
+   * 按当前的期限记录排定时器；记录缺失或已因期限到点代作过（中间快照不再
    * 计时）就不排。同一房间同一时间至多一个期限定时器。
    */
   function armTurnDeadlineTimer(room: Room, current: RoomPlayer): void {
@@ -1536,7 +1537,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     room.cancelWindowTimer();
     room.turnDeadline = undefined;
     room.responseWindow = undefined;
-    // 对局的事件队列随对局一起清掉，下一局从开局事件重新开始
+    // 对局的事件队列随对局一起清掉，再来一局从开局事件重新开始
     for (const player of room.players) {
       player.pendingEvents = [];
     }
