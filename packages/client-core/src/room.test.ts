@@ -168,6 +168,48 @@ describe("凭据与房间状态", () => {
   });
 });
 
+describe("重连后的过渡行为", () => {
+  it("重连成功后凭据和房间状态被清除，订阅者和丢失通道都被通知", () => {
+    const { transport, rooms, credentialStorage, client } = setup();
+    transport.fireText('{"type":"room_joined","credential":"cred-1"}');
+    transport.fireText(
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
+    );
+    const updates: Array<RoomSnapshot | undefined> = [];
+    rooms.onRoomChange((room) => updates.push(room));
+    const losses: Array<undefined> = [];
+    rooms.onRoomLost(() => losses.push(undefined));
+
+    transport.fireClose();
+    expect(client.getStatus()).toBe("reconnecting");
+    transport.fireOpen();
+    expect(client.getStatus()).toBe("connected");
+    expect(credentialStorage.read()).toBeUndefined();
+    expect(rooms.getRoom()).toBeUndefined();
+    expect(updates).toEqual([undefined]);
+    expect(losses).toHaveLength(1);
+  });
+
+  it("首次连接成功后写入的凭据保留（重连清理只在断线重连时发生）", () => {
+    const { transport, rooms, credentialStorage } = setup();
+    transport.fireText('{"type":"room_joined","credential":"cred-1"}');
+    expect(credentialStorage.read()).toBe("cred-1");
+    expect(rooms.getRoom()).toBeUndefined();
+  });
+
+  it("重连成功但手里没有房间状态时，不动凭据也不通知丢失通道", () => {
+    const { transport, rooms, credentialStorage } = setup();
+    transport.fireText('{"type":"room_joined","credential":"cred-1"}');
+    const losses: Array<undefined> = [];
+    rooms.onRoomLost(() => losses.push(undefined));
+
+    transport.fireClose();
+    transport.fireOpen();
+    expect(credentialStorage.read()).toBe("cred-1");
+    expect(losses).toHaveLength(0);
+  });
+});
+
 describe("错误消息", () => {
   it("收到 error 时订阅者拿到完整消息（码和中文说明）", () => {
     const { transport, rooms } = setup();

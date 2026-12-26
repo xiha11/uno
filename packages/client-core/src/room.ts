@@ -29,6 +29,11 @@ export interface RoomClient {
   onKicked(listener: () => void): () => void;
   /** 订阅房间空闲过期（room_expired）；凭据与房间状态已被清除，界面据此提示并回首页 */
   onRoomExpired(listener: () => void): () => void;
+  /**
+   * 订阅「重连成功但本地房间状态已被清除」；过渡行为：服务器在断线期间可能已把本玩家
+   * 移出房间（断线等同离开），凭据重连落地前，重连成功后一律清本地状态回首页
+   */
+  onRoomLost(listener: () => void): () => void;
   /** 订阅服务器拒绝等错误消息（房间码不存在、房间已满等），返回取消订阅函数 */
   onError(listener: (error: ErrorMessage) => void): () => void;
 }
@@ -40,6 +45,7 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   const errorListeners = new Set<(error: ErrorMessage) => void>();
   const kickedListeners = new Set<() => void>();
   const expiredListeners = new Set<() => void>();
+  const roomLostListeners = new Set<() => void>();
 
   function notifyRoom(next: RoomSnapshot | undefined): void {
     for (const listener of roomListeners) {
@@ -88,6 +94,18 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     }
   });
 
+  client.onReconnected(() => {
+    // 断线重连后服务器端的座位已随断线离开（凭据重连是后续任务）：
+    // 手里还有房间状态就清掉并通知界面回首页；首次连接时本来就没有房间状态
+    if (room === undefined) {
+      return;
+    }
+    forgetRoom();
+    for (const listener of roomLostListeners) {
+      listener();
+    }
+  });
+
   return {
     createRoom(nickname) {
       client.send(
@@ -132,6 +150,12 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
       expiredListeners.add(listener);
       return () => {
         expiredListeners.delete(listener);
+      };
+    },
+    onRoomLost(listener) {
+      roomLostListeners.add(listener);
+      return () => {
+        roomLostListeners.delete(listener);
       };
     },
     onError(listener) {

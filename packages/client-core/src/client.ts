@@ -62,6 +62,8 @@ export interface UnoClient {
   getStatus(): ConnectionStatus;
   /** 订阅连接状态变化，返回取消订阅函数 */
   onStatusChange(listener: (status: ConnectionStatus) => void): () => void;
+  /** 订阅重连成功（断线后从重连中回到已连接）；首次连接成功不通知，返回取消订阅函数 */
+  onReconnected(listener: () => void): () => void;
   /** 发送一条客户端消息；未连接时丢弃 */
   send(message: ClientMessage): void;
   /** 订阅服务器消息（未按 type 注册处理器的消息都送到这里），返回取消订阅函数 */
@@ -90,6 +92,7 @@ export function createUnoClient(options: UnoClientOptions): UnoClient {
   let cancelReconnectDelay: (() => void) | undefined;
 
   const statusListeners = new Set<(next: ConnectionStatus) => void>();
+  const reconnectListeners = new Set<() => void>();
   const messageListeners = new Set<(message: ServerMessage) => void>();
   const typedHandlers = new Map<
     string,
@@ -145,9 +148,16 @@ export function createUnoClient(options: UnoClientOptions): UnoClient {
 
   const handler: TransportHandler = {
     onOpen() {
+      // 进入 onOpen 前的状态决定这是首次连接还是重连成功
+      const isReconnect = status === "reconnecting";
       reconnectAttempt = 0;
       setStatus("connected");
       scheduleHeartbeat();
+      if (isReconnect) {
+        for (const listener of reconnectListeners) {
+          listener();
+        }
+      }
     },
     onText(text) {
       // 结构不合法或类型未知的消息直接忽略，不影响连接
@@ -195,6 +205,12 @@ export function createUnoClient(options: UnoClientOptions): UnoClient {
       statusListeners.add(listener);
       return () => {
         statusListeners.delete(listener);
+      };
+    },
+    onReconnected(listener) {
+      reconnectListeners.add(listener);
+      return () => {
+        reconnectListeners.delete(listener);
       };
     },
     send(message) {

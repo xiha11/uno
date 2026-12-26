@@ -129,6 +129,19 @@ describe("自动重连", () => {
     clock.advance(1);
     expect(transport.connectTimes).toHaveLength(before + 1);
   });
+
+  it("重连成功通知 onReconnected 订阅者，首次连接成功不通知", () => {
+    const { transport, client } = setupClient();
+    const reconnections: Array<undefined> = [];
+    client.onReconnected(() => reconnections.push(undefined));
+    client.start();
+    transport.fireOpen();
+    expect(reconnections).toHaveLength(0);
+    transport.fireClose();
+    transport.fireOpen();
+    expect(client.getStatus()).toBe("connected");
+    expect(reconnections).toHaveLength(1);
+  });
 });
 
 describe("心跳", () => {
