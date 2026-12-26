@@ -1,11 +1,8 @@
-import type { RoomSnapshot } from "@uno/client-core";
+import { MAX_PLAYERS, type RoomSnapshot } from "@uno/client-core";
 
 // 大厅房主动作的纯函数：给定房间快照判断「添加 AI」「开始对局」是否可用、不可用因为什么。
 // 规则来自规格「进入与大厅」与 #6：只有房主能做这两个动作；房间最多 8 个座位；
 // 开始对局至少要 2 名玩家；只有在大厅里才能调整座位和开始。
-
-/** 座位上限（与服务器 MAX_SEATS 一致） */
-export const MAX_SEATS = 8;
 
 /** 「开始对局」不可用的原因 */
 export type StartMatchBlocker =
@@ -39,7 +36,7 @@ export function addAiBlocker(room: RoomSnapshot): AddAiBlocker | undefined {
   if (room.you.playerId !== room.hostPlayerId) {
     return "not_host";
   }
-  if (room.seats.length >= MAX_SEATS) {
+  if (room.seats.length >= MAX_PLAYERS) {
     return "room_full";
   }
   return undefined;

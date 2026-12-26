@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { normalizeRoomCode } from "./roomCode";
 
 // 房间码输入规范化：转大写、只保留字符集里的字符（字母数字去掉 0、O、1、I）、最多 4 位。
-// 字符集与服务器一致（rooms.ts 的 ROOM_CODE_CHARSET）。
+// 字符集与服务器一致（@uno/shared 的 ROOM_CODE_CHARSET）。
 
 describe("房间码的规范化", () => {
   it("小写转大写", () => {

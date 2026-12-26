@@ -1,5 +1,11 @@
 import {
   ERROR_CODES,
+  MAX_PLAYERS,
+  NICKNAME_MAX_LENGTH,
+  NOT_ENOUGH_PLAYERS_TEXT,
+  RANDOM_NICKNAME_PREFIX,
+  ROOM_CODE_CHARSET,
+  ROOM_CODE_LENGTH,
   type ClientMessage,
   type CreateRoomMessage,
   type ErrorMessageCode,
@@ -74,8 +80,6 @@ export const UNO_PENDING_WINDOW_TIMEOUT_MS = 3_000;
 /** 响应窗口的时长：跳牌窗口（没有 UNO 要报）2 秒 */
 export const JUMP_IN_WINDOW_TIMEOUT_MS = 2_000;
 
-export const MAX_SEATS = 8;
-export const NICKNAME_MAX_LENGTH = 16;
 /**
  * 昵称加固（规格没有要求）要剔除的码点区间：C0/C1 控制字符、双向文本控制
  * 与隔离符、零宽字符（含 U+FEFF）。这些字符会原样下发给房间里的所有人，
@@ -113,13 +117,9 @@ function stripNicknameCharacters(nickname: string): string {
   }
   return stripped;
 }
-/** 房间码字符集：大写字母和数字去掉 0、O、1、I，共 32 个 */
-export const ROOM_CODE_CHARSET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const ROOM_CODE_LENGTH = 4;
 /** 凭据：32 个十六进制字符，128 位随机性，不可猜测 */
 const CREDENTIAL_LENGTH = 32;
 const CREDENTIAL_CHARSET = "0123456789abcdef";
-const RANDOM_NICKNAME_PREFIX = "玩家";
 
 /** 非法消息的固定文案；通路层（connection.ts、ws.ts）的解码兜底也用它 */
 export const INVALID_MESSAGE_TEXT = "消息格式不正确，已被拒绝";
@@ -129,7 +129,6 @@ const NOT_HOST_TEXT = "只有房主可以这样做";
 const ROOM_EXPIRED_TEXT = "房间因长时间空闲已关闭";
 const NOT_IN_LOBBY_TEXT = "只有在大厅里才能这样做";
 const NOT_IN_RESULT_TEXT = "只有对局结束后才能再来一局";
-const NOT_ENOUGH_PLAYERS_TEXT = "至少需要 2 名玩家才能开始";
 const ROOM_IN_MATCH_TEXT = "该房间正在对局，暂时无法加入";
 const ALREADY_IN_ROOM_TEXT = "你已经在房间里了，请先离开当前房间";
 /** 动作被拒的原因文案；reason 是规则引擎给出的，服务器不重新判断 */
@@ -791,7 +790,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (!requireLobby(room, session)) {
       return;
     }
-    if (room.players.length >= MAX_SEATS) {
+    if (room.players.length >= MAX_PLAYERS) {
       sendError(session, ERROR_CODES.ROOM_FULL, ROOM_FULL_TEXT);
       return;
     }
@@ -906,7 +905,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       sendError(session, ERROR_CODES.ROOM_IN_MATCH, ROOM_IN_MATCH_TEXT);
       return;
     }
-    if (room.players.length >= MAX_SEATS) {
+    if (room.players.length >= MAX_PLAYERS) {
       sendError(session, ERROR_CODES.ROOM_FULL, ROOM_FULL_TEXT);
       return;
     }

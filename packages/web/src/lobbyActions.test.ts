@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { RoomSeat, RoomSnapshot } from "@uno/client-core";
-import { MAX_SEATS, addAiBlocker, startMatchBlocker } from "./lobbyActions";
+import {
+  MAX_PLAYERS,
+  type RoomSeat,
+  type RoomSnapshot,
+} from "@uno/client-core";
+import { addAiBlocker, startMatchBlocker } from "./lobbyActions";
 
 // 大厅快照样本：字段值与 client-core 的测试一致（阿明是房主，小蓝后加入）。
 function lobbySnapshot(): RoomSnapshot {
@@ -29,7 +33,7 @@ function lobbySnapshot(): RoomSnapshot {
   };
 }
 
-// 建一个 n 个座位的房间（第 1 个是房主阿明，其余是 AI），座位上限按 MAX_SEATS。
+// 建一个 n 个座位的房间（第 1 个是房主阿明，其余是 AI），座位上限按 MAX_PLAYERS。
 function fullSnapshot(seatCount: number): RoomSnapshot {
   const seats: RoomSeat[] = Array.from({ length: seatCount }, (_, index) => ({
     playerId: `p${index + 1}`,
@@ -70,8 +74,8 @@ describe("添加 AI 的可用性", () => {
     expect(addAiBlocker(lobbySnapshot())).toBeUndefined();
   });
 
-  it("座位满 MAX_SEATS 个时不可添加，原因是房间已满", () => {
-    const room = fullSnapshot(MAX_SEATS);
+  it("座位满 MAX_PLAYERS 个时不可添加，原因是房间已满", () => {
+    const room = fullSnapshot(MAX_PLAYERS);
     expect(addAiBlocker(room)).toBe("room_full");
   });
 

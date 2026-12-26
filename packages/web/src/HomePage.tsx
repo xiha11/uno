@@ -1,10 +1,10 @@
 import { useState } from "react";
+import { NICKNAME_MAX_LENGTH, ROOM_CODE_LENGTH } from "@uno/client-core";
 import { useConnectionStore } from "./connectionStore";
 import { kickMessage } from "./kickMessage";
 import { navigateToHash } from "./hashNavigate";
-import { NICKNAME_MAX_LENGTH } from "./nickname";
 import { useProfileStore } from "./profileStore";
-import { normalizeRoomCode, ROOM_CODE_LENGTH } from "./roomCode";
+import { normalizeRoomCode } from "./roomCode";
 import { useRoomStore } from "./roomStore";
 import { advanceSoloFlow } from "./soloFlow";
 import ConnectionStatusText from "./ConnectionStatusText";
