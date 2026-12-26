@@ -4,6 +4,7 @@ import {
   dealInDirection,
   incomingEvents,
   startsNewMatch,
+  startsNewMatchSince,
 } from "./matchAnimations";
 
 const red5: Card = { id: "red-5-1", kind: "number", color: "red", value: 5 };
@@ -90,6 +91,44 @@ describe("是不是开始新对局的批次", () => {
 
   it("空批次：不是", () => {
     expect(startsNewMatch([])).toBe(false);
+  });
+});
+
+// 换成新一份累积列表后的判定（前端修复六）：列表一直带着本局开头的开局
+// 事件，清残留的判定必须只看刚到的批次——按整份列表判断，每来一批事件
+// 都会清一次（被拒提示活不过下一个人的行动）
+describe("换成新一份累积列表后，刚到的批次是否开始新对局", () => {
+  it("第一批（还没处理过任何事件）带开局事件：是", () => {
+    expect(startsNewMatchSince(undefined, [started, playedRed5])).toBe(true);
+  });
+
+  it("之后的批次（累积列表里仍含开头的开局事件、本批新增没有）：不是", () => {
+    const previous = [started, playedRed5];
+    const current = [started, playedRed5, drewOne];
+    expect(startsNewMatchSince(previous, current)).toBe(false);
+  });
+
+  it("累积列表换成新对局的开头（列表重置）：新批次带开局事件，是", () => {
+    const previous = [started, playedRed5, drewOne];
+    const restarted: MatchEvent = {
+      type: "match_started",
+      openingCard: blue7,
+      direction: "backward",
+    };
+    expect(startsNewMatchSince(previous, [restarted])).toBe(true);
+  });
+
+  it("批次里没有新事件（两份列表相同）：不是", () => {
+    const list = [started, playedRed5];
+    expect(startsNewMatchSince(list, list)).toBe(false);
+  });
+
+  it("不修改两份入参", () => {
+    const previous = [started];
+    const current = [started, drewOne];
+    startsNewMatchSince(previous, current);
+    expect(previous).toEqual([started]);
+    expect(current).toEqual([started, drewOne]);
   });
 });
 
