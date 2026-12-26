@@ -6037,9 +6037,15 @@ describe("叠加", () => {
     guest.send({ type: "stack", cardId: stack.cardId });
     const guestMessages = guest.receive();
     const afterStack = snapshotOf(guestMessages);
-    // 事件只有 played：+2 落地换色，没有立即摸牌
+    // 事件只有 played（带叠加标记和累计张数）：+2 落地换色，没有立即摸牌
     expect(eventsOf(guestMessages)).toEqual([
-      { type: "played", playerId: guestPlayerId, card: stackedCard },
+      {
+        type: "played",
+        playerId: guestPlayerId,
+        card: stackedCard,
+        stacked: true,
+        drawCount: 4,
+      },
     ]);
     // 累计 2 + 2 = 4，轮到小明的下一位（房主），仍在等待摸牌回应
     expect(afterStack.match?.phase).toBe("awaiting_draw_response");
@@ -6059,7 +6065,13 @@ describe("叠加", () => {
     ).toBe(guestView.hand.length - 1);
     const hostMessages = host.receive();
     expect(eventsOf(hostMessages)).toEqual([
-      { type: "played", playerId: guestPlayerId, card: stackedCard },
+      {
+        type: "played",
+        playerId: guestPlayerId,
+        card: stackedCard,
+        stacked: true,
+        drawCount: 4,
+      },
     ]);
     expect(snapshotOf(hostMessages).match?.pendingDraw).toEqual({
       count: 4,
@@ -6121,9 +6133,15 @@ describe("叠加", () => {
 
     guest.send({ type: "stack", cardId: plusFour.id });
     const guestMessages = guest.receive();
-    // 叠加 +4 不直接累计：先进入选颜色
+    // 叠加 +4 不直接累计：先进入选颜色（事件带叠加标记和选色后的累计张数）
     expect(eventsOf(guestMessages)).toEqual([
-      { type: "played", playerId: guestPlayerId, card: plusFour },
+      {
+        type: "played",
+        playerId: guestPlayerId,
+        card: plusFour,
+        stacked: true,
+        drawCount: 6,
+      },
     ]);
     const choice = snapshotOf(guestMessages);
     expect(choice.match?.phase).toBe("awaiting_choice");
@@ -6199,9 +6217,15 @@ describe("叠加", () => {
 
     guest.send({ type: "stack", cardId: stack.cardId });
     const guestMessages = guest.receive();
-    // 叠加 +4 不直接累计：先进入选颜色
+    // 叠加 +4 不直接累计：先进入选颜色（事件带叠加标记和选色后的累计张数）
     expect(eventsOf(guestMessages)).toEqual([
-      { type: "played", playerId: guestPlayerId, card: stackedFour },
+      {
+        type: "played",
+        playerId: guestPlayerId,
+        card: stackedFour,
+        stacked: true,
+        drawCount: 8,
+      },
     ]);
     const choice = snapshotOf(guestMessages);
     expect(choice.match?.phase).toBe("awaiting_choice");

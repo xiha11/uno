@@ -56,7 +56,18 @@ export interface MatchOutcome {
 /** 对局里发生的事：界面只靠事件和自己的视图就能展示对局经过 */
 export type MatchEvent =
   | { type: "match_started"; openingCard: Card; direction: PlayDirection } // 对局创建：翻出的首张和抽到的出牌方向
-  | { type: "played"; playerId: string; card: Card } // 一张牌落地
+  | {
+      type: "played"; // 一张牌落地
+      playerId: string;
+      card: Card;
+      /** 叠加房规：这张牌是叠加动作（stack）打出的；普通打出没有这个字段 */
+      stacked?: boolean;
+      /**
+       * 叠加房规：叠加落地后的累计要摸张数（+2 是之前累计加 2，+4 是之前累计
+       * 加 4，+4 选色前的文案与选色后的累计一致）；普通打出没有这个字段
+       */
+      drawCount?: number;
+    }
   | { type: "drew"; playerId: string; count: number } // 摸到了 count 张牌（不含牌的内容）
   | { type: "no_draw"; playerId: string } // 摸牌堆和弃牌堆都空，没有摸到牌，回合结束
   | { type: "skipped"; playerId: string } // 一名玩家被跳过，失去了回合
@@ -1087,9 +1098,27 @@ function landCard(
 ): MatchResult {
   const playerId = state.players[actorIndex]?.playerId ?? "";
   const discardPile = [...state.discardPile, { ...card }];
-  const events: MatchEvent[] = [
-    { type: "played", playerId, card: { ...card } },
-  ];
+  // 叠加动作（stackDrawCount > 0）打出的牌带叠加标记和落地后的累计张数，
+  // 界面的「叠加 +2/+4，累计要摸 N 张」文案直接用事件里的字段，不再依赖
+  // 此刻视图里有没有待摸数（跳牌开启时叠加的 +2 先开响应窗口，视图里没有）；
+  // 普通打出不带这两个字段（累计 2 的链头 +2 按普通出牌展示）。
+  // 叠加只能出 +2/+4（见 canStackCard），其它牌种不会走到叠加路径。
+  const playedEvent: MatchEvent =
+    stackDrawCount > 0
+      ? {
+          type: "played",
+          playerId,
+          card: { ...card },
+          stacked: true,
+          drawCount:
+            card.kind === "draw_two"
+              ? stackDrawCount + 2
+              : card.kind === "wild_draw_four"
+                ? stackDrawCount + 4
+                : stackDrawCount,
+        }
+      : { type: "played", playerId, card: { ...card } };
+  const events: MatchEvent[] = [playedEvent];
   const actorHand = hands[actorIndex] ?? [];
   const handIsEmpty = actorHand.length === 0;
   // 打出了倒数第二张（手牌正好剩 1 张），或跳牌开启且落地的是数字牌/功能牌：
