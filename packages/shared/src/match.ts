@@ -728,9 +728,10 @@ export function getLegalActions(match: Match, playerId: string): MatchAction[] {
     if (state.pendingDrawFour !== null) {
       actions.push({ type: "challenge" });
     }
-    if (state.houseRules.stacking) {
+    if (state.houseRules.stacking && !stackBlockedByLastPlusFour(state)) {
       // 叠加：上一张是 +2 时只能接 +2；上一张是 +4 时可以接 +2 或 +4；
       // 万能牌不能用来叠加。出牌合法性不要求颜色相同。
+      // 例外：上一张 +4 是出牌者的最后一张时不能叠加（质疑不成功则出牌者获胜）。
       const canStackFour = state.pendingDrawFour !== null;
       for (const card of sortHand(state.hands[index] ?? [])) {
         if (
@@ -752,6 +753,20 @@ export function getLegalActions(match: Match, playerId: string): MatchAction[] {
     return [{ type: "play_drawn", cardId: drawn.id }, { type: "keep_drawn" }];
   }
   return [];
+}
+
+/**
+ * 上一张 +4 是出牌者的最后一张（他打出后手牌已空）时不能再叠加：
+ * 这个等待摸牌回应阶段的合法动作只有质疑和接受摸牌——否则出牌者手牌为 0
+ * 却不会获胜（规格：质疑不成功则出牌者获胜）。
+ * 从 +4 落地到被指到的玩家行动之间没有别的动作会改出牌者的手牌，
+ * 所以「现在手牌为空」与「打出的是最后一张」等价。
+ */
+function stackBlockedByLastPlusFour(state: MatchState): boolean {
+  return (
+    state.pendingDrawFour !== null &&
+    (state.hands[state.pendingDrawFour.actorIndex] ?? []).length === 0
+  );
 }
 
 /** 从某个座位出发，沿给定方向的下一位 */
@@ -1251,7 +1266,9 @@ function playFromHand(
 /**
  * 叠加（等待摸牌回应阶段、开启叠加房规时）：出一张 +2 或 +4 把累计张数转给
  * 下一位。上一张落地的牌是 +2 时只能接 +2；上一张是 +4 时可以接 +2 或 +4；
- * 万能牌不能用来叠加；叠加不要求颜色相同。叠加的 +2 落地后累计 +2、轮到下一位、
+ * 万能牌不能用来叠加；叠加不要求颜色相同。上一张 +4 是出牌者的最后一张时
+ * 不能叠加（illegal_card）：等待摸牌回应只有质疑和接受摸牌，出牌者要么被质疑
+ * 收回、要么获胜。叠加的 +2 落地后累计 +2、轮到下一位、
  * 仍在等待摸牌回应；叠加的 +4 先进入等待选择，选完颜色后累计 +4、下一位进入
  * 等待摸牌回应并可以质疑这张 +4（判定依据与普通打出的 +4 相同）。房规关闭时
  * 这个动作不合法（wrong_phase），与没有这个动作一样。
@@ -1276,6 +1293,10 @@ function stackCard(
     card.kind === "draw_two" ||
     (card.kind === "wild_draw_four" && state.pendingDrawFour !== null);
   if (!stackable) {
+    return { ok: false, reason: "illegal_card" };
+  }
+  // 上一张 +4 是出牌者的最后一张时不能叠加：他只能被质疑或接受摸牌
+  if (stackBlockedByLastPlusFour(state)) {
     return { ok: false, reason: "illegal_card" };
   }
   hand.splice(position, 1);
