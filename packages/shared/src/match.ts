@@ -27,6 +27,7 @@ export type MatchAction =
   | { type: "play_drawn"; cardId: string } // 出刚摸到的那张
   | { type: "keep_drawn" } // 放弃出刚摸到的牌
   | { type: "choose_color"; color: Color } // 万能牌落地后选当前颜色
+  | { type: "challenge" } // 质疑：被 +4 指到的玩家怀疑出牌者手里仍有同色牌
   | { type: "accept_draw" }; // 接受被 +4 指到的摸牌
 
 /** 动作被拒的原因 */
@@ -57,6 +58,17 @@ export type MatchEvent =
   | { type: "skipped"; playerId: string } // 一名玩家被跳过，失去了回合
   | { type: "direction_reversed"; direction: PlayDirection } // 出牌方向调换后的新方向
   | { type: "color_chosen"; playerId: string; color: Color } // 万能牌/+4 落地前，打出者选定了当前颜色
+  | {
+      type: "challenged"; // 一名玩家对 +4 的出牌者发起质疑，事件带双方和成败
+      challengerId: string;
+      accusedId: string;
+      success: boolean;
+    }
+  | {
+      type: "wild_draw_four_returned"; // 质疑成功：出牌者收回那张 +4，当前颜色恢复为 color
+      playerId: string;
+      color: Color;
+    }
   | { type: "finished"; winnerId: string; rankings: MatchRanking[] }; // 对局结束：获胜者和按剩余张数升序的名次
 
 /** 提交动作的结果：非法动作返回原因，不抛异常 */
@@ -74,6 +86,8 @@ export interface MatchSeat {
 /** 被迫摸牌的信息：处于「等待摸牌回应」阶段时所有玩家都能看到要摸的张数 */
 export interface PendingDraw {
   count: number;
+  /** 收视图的玩家本人能否质疑（被 +4 指到的玩家本人是 true，其它人看到 false） */
+  canChallenge: boolean;
 }
 
 /** 按玩家过滤的只读视图：自己的手牌完整可见，别人的只有张数，摸牌堆只有张数 */
@@ -106,11 +120,27 @@ export interface MatchView {
  * 等待选择阶段里待结算的牌（万能牌或 +4）：打出者已经把它打上弃牌堆顶，
  * 选定颜色后才结算效果。advanceAfterChoice 表示选完后是否把回合交给下一位——
  * 打出的牌要交（+4 交给的是被迫摸牌的下家），开局翻出的首张不交（起始玩家接着出牌）。
+ * previousColor 是打出这张牌之前的当前颜色（质疑成功后恢复用；开局翻出的首张之前
+ * 没有颜色，是 null）。challengeable 只对 +4 有意义：打出那一刻打出者手里
+ * 是否有打出前当前颜色的牌（质疑成败的判定依据），不出现在任何视图里。
  */
 interface PendingChoice {
   card: Card;
   actorIndex: number;
   advanceAfterChoice: boolean;
+  previousColor: Color | null;
+  challengeable: boolean;
+}
+
+/**
+ * 等待摸牌回应阶段里待结算的 +4：由哪位玩家打出、打出之前的当前颜色、
+ * 打出那一刻他手里是否有打出前当前颜色的牌（质疑成败的判定依据）。
+ * 这个事实只存在对局状态里，不出现在任何玩家的视图里；其它阶段是 null。
+ */
+interface PendingDrawFour {
+  actorIndex: number;
+  previousColor: Color;
+  challengeable: boolean;
 }
 
 /** 对局的内部状态；只通过本模块的公共函数访问 */
@@ -136,6 +166,8 @@ interface MatchState {
   pendingChoice: PendingChoice | null;
   /** 等待摸牌回应阶段里轮到的玩家要摸的张数；其它阶段是 0 */
   pendingDrawCount: number;
+  /** 等待摸牌回应阶段里待质疑的 +4 及其判定依据；摸牌不是 +4 造成时是 null */
+  pendingDrawFour: PendingDrawFour | null;
   /** 创建对局时发生的事件（match_started 在前，其后是首张效果），顺序固定 */
   openingEvents: MatchEvent[];
   /** 对局结束时的结算数据；其它阶段是 null */
@@ -260,6 +292,9 @@ export function createMatch(options: {
       card: { ...openingCard },
       actorIndex: startDraw.value,
       advanceAfterChoice: false,
+      // 首张之前没有当前颜色，也不存在质疑
+      previousColor: null,
+      challengeable: false,
     };
   } else {
     currentColor = openingCard.color;
@@ -308,6 +343,7 @@ export function createMatch(options: {
     drawnCard: null,
     pendingChoice: openingChoice,
     pendingDrawCount: 0,
+    pendingDrawFour: null,
     openingEvents,
     result: null,
   };
@@ -371,8 +407,12 @@ export function getView(match: Match, playerId: string): MatchView {
     view.drawnCard = { ...state.drawnCard };
   }
   if (state.phase === "awaiting_draw_response") {
-    // 所有玩家都能看到被指到的玩家要摸几张
-    view.pendingDraw = { count: state.pendingDrawCount };
+    // 所有玩家都能看到被指到的玩家要摸几张；只有本人能质疑（这次摸牌由 +4 造成时）
+    view.pendingDraw = {
+      count: state.pendingDrawCount,
+      canChallenge:
+        index === state.currentPlayerIndex && state.pendingDrawFour !== null,
+    };
   }
   if (state.phase === "finished" && state.result !== null) {
     view.result = {
@@ -485,7 +525,11 @@ export function getLegalActions(match: Match, playerId: string): MatchAction[] {
     return COLORS.map((color) => ({ type: "choose_color", color }));
   }
   if (state.phase === "awaiting_draw_response") {
-    // 本段只有「接受摸牌」：质疑与继续叠加由后续 ticket 加入
+    // 这次摸牌由 +4 造成时，被指到的玩家可以先质疑再决定是否接受摸牌；
+    // 继续叠加由后续 ticket 加入
+    if (state.pendingDrawFour !== null) {
+      return [{ type: "challenge" }, { type: "accept_draw" }];
+    }
     return [{ type: "accept_draw" }];
   }
   if (state.phase === "awaiting_play_drawn") {
@@ -578,6 +622,7 @@ function nextState(
       drawnCard: null,
       pendingChoice: null,
       pendingDrawCount: 0,
+      pendingDrawFour: null,
       ...changes,
     },
   };
@@ -671,6 +716,8 @@ function resolveActionCard(
 /**
  * 一张有颜色的牌落地（hands 里已经移除了这张牌）：产生 played 事件、换当前颜色；
  * 手牌出完则对局结束（功能牌不结算效果），否则结算效果并轮到下一位。
+ * 唯一例外是最后一张为 +4：不直接结束，仍进入等待选择，选完颜色后下一位
+ * 进入等待摸牌回应——质疑成功时出牌者收回这张牌并摸 4 张，对局才能继续。
  */
 function landCard(state: MatchState, card: Card, hands: Card[][]): MatchResult {
   const playerId = state.players[state.currentPlayerIndex]?.playerId ?? "";
@@ -678,7 +725,8 @@ function landCard(state: MatchState, card: Card, hands: Card[][]): MatchResult {
   const events: MatchEvent[] = [
     { type: "played", playerId, card: { ...card } },
   ];
-  if ((hands[state.currentPlayerIndex] ?? []).length === 0) {
+  const handIsEmpty = (hands[state.currentPlayerIndex] ?? []).length === 0;
+  if (handIsEmpty && card.kind !== "wild_draw_four") {
     return {
       ok: true,
       match: nextState(state, {
@@ -716,7 +764,19 @@ function landCard(state: MatchState, card: Card, hands: Card[][]): MatchResult {
     };
   }
   if (card.kind === "wild" || card.kind === "wild_draw_four") {
-    // 万能牌/+4：先等打出者选颜色（牌已在弃牌堆顶、手牌已减一），选完才结算效果
+    // 万能牌/+4：先等打出者选颜色（牌已在弃牌堆顶、手牌已减一），选完才结算效果。
+    // 记住打出之前的当前颜色，以及（+4 时）打出那一刻打出者手里有没有这个颜色的牌
+    // ——这是之后质疑成败的判定依据，只存在对局状态里，不进任何视图。
+    const previousColor = state.currentColor;
+    const challengeable =
+      card.kind === "wild_draw_four" &&
+      previousColor !== null &&
+      (hands[state.currentPlayerIndex] ?? []).some(
+        (inHand) =>
+          inHand.kind !== "wild" &&
+          inHand.kind !== "wild_draw_four" &&
+          inHand.color === previousColor,
+      );
     return {
       ok: true,
       match: nextState(state, {
@@ -729,6 +789,8 @@ function landCard(state: MatchState, card: Card, hands: Card[][]): MatchResult {
           card: { ...card },
           actorIndex: state.currentPlayerIndex,
           advanceAfterChoice: true,
+          previousColor,
+          challengeable,
         },
       }),
       events,
@@ -845,13 +907,128 @@ export function submitAction(
     return { ok: false, reason: "wrong_phase" };
   }
   if (state.phase === "awaiting_draw_response") {
-    // 本段只有「接受摸牌」：质疑与继续叠加由后续 ticket 加入
+    if (action.type === "challenge") {
+      return challengeDrawFour(state);
+    }
     if (action.type === "accept_draw") {
       return acceptDraw(state);
     }
     return { ok: false, reason: "wrong_phase" };
   }
   return { ok: false, reason: "wrong_phase" };
+}
+
+/**
+ * 质疑（等待摸牌回应阶段）：只对由 +4 造成的等待摸牌回应有效，而且必须还在
+ * 这个阶段里（「接受摸牌」之后阶段已过，质疑自然不合法）。判定依据是出 +4 的
+ * 那一刻出牌者手里有没有「出牌前的当前颜色」的牌——存在对局状态里，视图看不到。
+ * 质疑成功：那张 +4 从弃牌堆顶回到出牌者手牌，出牌者再摸 4 张（重洗规则与摸牌
+ * 一致），当前颜色恢复为出 +4 之前的颜色，质疑者照常行动（轮到他不变）。
+ * 质疑失败：质疑者摸 6 张并失去回合；+4 留在弃牌堆顶、当前颜色不变。
+ * +4 是出牌者的最后一张时：质疑失败或接受摸牌后他手牌仍为 0，对局结束、他是
+ * 获胜者；质疑成功则他收回这张牌并摸 4 张，对局继续。
+ */
+function challengeDrawFour(state: MatchState): MatchResult {
+  const pending = state.pendingDrawFour;
+  if (pending === null) {
+    // 摸牌不是 +4 造成的（例如之后开启叠加时的 +2）：质疑不合法
+    return { ok: false, reason: "wrong_phase" };
+  }
+  const challengerId = state.players[state.currentPlayerIndex]?.playerId ?? "";
+  const accusedId = state.players[pending.actorIndex]?.playerId ?? "";
+  const challengedEvent: MatchEvent = {
+    type: "challenged",
+    challengerId,
+    accusedId,
+    success: pending.challengeable,
+  };
+  const hands = state.hands.map((hand) => [...hand]);
+  if (pending.challengeable) {
+    // 质疑成功：弃牌堆顶的 +4 回到出牌者手牌，当前颜色恢复为出 +4 之前的颜色
+    const discardPile = [...state.discardPile];
+    const returned = takeTop(discardPile);
+    (hands[pending.actorIndex] ?? []).push({ ...returned });
+    const outcome = drawCards(
+      4,
+      hands,
+      pending.actorIndex,
+      [...state.drawPile],
+      discardPile,
+      state.rng,
+    );
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "awaiting_play",
+        hands: outcome.hands,
+        drawPile: outcome.drawPile,
+        discardPile: outcome.discardPile,
+        rng: outcome.rng,
+        currentColor: pending.previousColor,
+      }),
+      events: [
+        challengedEvent,
+        {
+          type: "wild_draw_four_returned",
+          playerId: accusedId,
+          color: pending.previousColor,
+        },
+        { type: "drew", playerId: accusedId, count: outcome.drawn },
+      ],
+    };
+  }
+  // 质疑失败：质疑者摸 6 张（重洗规则与摸牌一致），失去回合轮到他的下一位
+  const outcome = drawCards(
+    6,
+    hands,
+    state.currentPlayerIndex,
+    [...state.drawPile],
+    [...state.discardPile],
+    state.rng,
+  );
+  const drawEvent: MatchEvent =
+    outcome.drawn > 0
+      ? { type: "drew", playerId: challengerId, count: outcome.drawn }
+      : { type: "no_draw", playerId: challengerId };
+  // +4 是出牌者的最后一张：他手牌仍为 0，对局结束，他是获胜者
+  if ((outcome.hands[pending.actorIndex] ?? []).length === 0) {
+    const finished: MatchOutcome = {
+      winnerId: accusedId,
+      rankings: rankingsOf(state, outcome.hands),
+    };
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "finished",
+        hands: outcome.hands,
+        drawPile: outcome.drawPile,
+        discardPile: outcome.discardPile,
+        rng: outcome.rng,
+        result: finished,
+      }),
+      events: [
+        challengedEvent,
+        drawEvent,
+        {
+          type: "finished",
+          winnerId: finished.winnerId,
+          rankings: finished.rankings,
+        },
+      ],
+    };
+  }
+  return {
+    ok: true,
+    match: nextState(state, {
+      phase: "awaiting_play",
+      hands: outcome.hands,
+      drawPile: outcome.drawPile,
+      discardPile: outcome.discardPile,
+      rng: outcome.rng,
+      currentPlayerIndex: advanceTurn(state),
+    }),
+    events: [challengedEvent, drawEvent],
+  };
 }
 
 /**
@@ -870,7 +1047,12 @@ function chooseColor(state: MatchState, color: Color): MatchResult {
   const playerId = state.players[pending.actorIndex]?.playerId ?? "";
   const events: MatchEvent[] = [{ type: "color_chosen", playerId, color }];
   if (pending.card.kind === "wild_draw_four") {
-    // +4：选完颜色轮到下一位，并让他进入等待摸牌回应（摸 4 张；质疑由后续 ticket 加入）
+    // +4：选完颜色轮到下一位，并让他进入等待摸牌回应（摸 4 张）。
+    // 质疑成败的判定依据（出 +4 时的手牌事实）一起带进这个阶段；
+    // 没有打出前的颜色说明状态不完整（首张 +4 不会落地，开局就重洗重翻）
+    if (pending.previousColor === null) {
+      throw new Error("对局状态不完整");
+    }
     const victim = stepFrom(
       state.direction,
       state.players.length,
@@ -886,6 +1068,11 @@ function chooseColor(state: MatchState, color: Color): MatchResult {
         currentColor: color,
         currentPlayerIndex: victim,
         pendingDrawCount: 4,
+        pendingDrawFour: {
+          actorIndex: pending.actorIndex,
+          previousColor: pending.previousColor,
+          challengeable: pending.challengeable,
+        },
       }),
       events,
     };
@@ -909,13 +1096,15 @@ function chooseColor(state: MatchState, color: Color): MatchResult {
 /**
  * 接受摸牌（等待摸牌回应阶段）：摸掉该摸的张数（摸牌堆空先重洗弃牌堆并保留顶牌，
  * 与摸牌动作一致；摸不到也照样失去回合），产生 drew 事件（一张没摸到是 no_draw），
- * 失去回合并轮到他的下一位。
+ * 失去回合并轮到他的下一位。+4 是出牌者的最后一张时，摸完后出牌者手牌仍为 0，
+ * 对局结束、他是获胜者。
  */
 function acceptDraw(state: MatchState): MatchResult {
   const count = state.pendingDrawCount;
   if (count <= 0) {
     throw new Error("对局状态不完整");
   }
+  const pending = state.pendingDrawFour;
   const playerId = state.players[state.currentPlayerIndex]?.playerId ?? "";
   const outcome = drawCards(
     count,
@@ -929,6 +1118,36 @@ function acceptDraw(state: MatchState): MatchResult {
     outcome.drawn > 0
       ? { type: "drew", playerId, count: outcome.drawn }
       : { type: "no_draw", playerId };
+  // +4 是出牌者的最后一张：接受摸牌后对局结束，他是获胜者
+  if (
+    pending !== null &&
+    (outcome.hands[pending.actorIndex] ?? []).length === 0
+  ) {
+    const actorId = state.players[pending.actorIndex]?.playerId ?? "";
+    const finished: MatchOutcome = {
+      winnerId: actorId,
+      rankings: rankingsOf(state, outcome.hands),
+    };
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "finished",
+        hands: outcome.hands,
+        drawPile: outcome.drawPile,
+        discardPile: outcome.discardPile,
+        rng: outcome.rng,
+        result: finished,
+      }),
+      events: [
+        drawEvent,
+        {
+          type: "finished",
+          winnerId: finished.winnerId,
+          rankings: finished.rankings,
+        },
+      ],
+    };
+  }
   return {
     ok: true,
     match: nextState(state, {
