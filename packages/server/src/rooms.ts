@@ -5,10 +5,13 @@ import {
   type ErrorMessageCode,
   type HouseRules,
   type JoinRoomMessage,
+  type Match,
   type RemoveSeatMessage,
   type RoomSeat,
   type RoomSnapshot,
   type RoomState,
+  createMatch,
+  getView,
 } from "@uno/shared";
 import type { Clock, Session } from "./connection.js";
 import type { RandomSource } from "./random.js";
@@ -35,6 +38,10 @@ const ROOM_FULL_TEXT = "房间已满（最多 8 个座位）";
 const NOT_HOST_TEXT = "只有房主可以这样做";
 const ROOM_EXPIRED_TEXT = "房间因长时间空闲已关闭";
 const NOT_IN_LOBBY_TEXT = "只有在大厅里才能这样做";
+const NOT_ENOUGH_PLAYERS_TEXT = "至少需要 2 名玩家才能开始";
+const ROOM_IN_MATCH_TEXT = "该房间正在对局，暂时无法加入";
+/** 对局的随机种子取值空间：uint32，与规则引擎的种子归一化一致 */
+const MATCH_SEAT_SEED_EXCLUSIVE = 2 ** 32;
 
 interface RoomMember {
   playerId: string;
@@ -55,6 +62,8 @@ interface Room {
   houseRules: HouseRules;
   /** AI 昵称序号：房间级计数器，只增不减，保证同一房间里 AI 不重名 */
   nextAiNumber: number;
+  /** 进行中的对局；房间状态是 "match" 时存在，成员与开局时的座位一一对应 */
+  match?: Match;
   /** 空闲过期定时器的取消函数；每次状态变化重排 */
   cancelIdleTimer: () => void;
 }
@@ -130,7 +139,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   }
 
   function buildSnapshot(room: Room, viewer: RoomMember): RoomSnapshot {
-    return {
+    const snapshot: RoomSnapshot = {
       roomCode: room.code,
       state: room.state,
       hostPlayerId: room.hostPlayerId,
@@ -143,6 +152,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       houseRules: { ...room.houseRules },
       you: { playerId: viewer.playerId },
     };
+    if (room.state === "match" && room.match !== undefined) {
+      // 对局视图按收件人过滤：自己的手牌完整可见，别人只有张数
+      snapshot.match = getView(room.match, viewer.playerId);
+    }
+    return snapshot;
   }
 
   /** 状态变化后向房间里每位真人下发各自过滤后的快照；AI 没有连接，收不到 */
@@ -374,6 +388,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       sendError(session, ERROR_CODES.ROOM_NOT_FOUND, ROOM_NOT_FOUND_TEXT);
       return;
     }
+    if (room.state !== "lobby") {
+      // 只有大厅里可以加入
+      sendError(session, ERROR_CODES.ROOM_IN_MATCH, ROOM_IN_MATCH_TEXT);
+      return;
+    }
     if (room.members.length >= MAX_SEATS) {
       sendError(session, ERROR_CODES.ROOM_FULL, ROOM_FULL_TEXT);
       return;
@@ -389,6 +408,47 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     sessionRooms.set(session, room);
     touchRoom(room);
     session.send({ type: "room_joined", credential: member.credential });
+    broadcastSnapshot(room);
+  }
+
+  /** 开始对局：仅房主、仅大厅、至少 2 名玩家；对局对象存在房间上 */
+  function handleStartMatch(session: Session): void {
+    const room = sessionRooms.get(session);
+    if (room === undefined) {
+      // 不在房间里就不是房主
+      sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
+      return;
+    }
+    const host = room.members.find(
+      (current) => current.playerId === room.hostPlayerId,
+    );
+    if (host === undefined || host.session !== session) {
+      sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
+      return;
+    }
+    if (room.state !== "lobby") {
+      sendError(session, ERROR_CODES.NOT_IN_LOBBY, NOT_IN_LOBBY_TEXT);
+      return;
+    }
+    if (room.members.length < 2) {
+      sendError(
+        session,
+        ERROR_CODES.NOT_ENOUGH_PLAYERS,
+        NOT_ENOUGH_PLAYERS_TEXT,
+      );
+      return;
+    }
+    const match = createMatch({
+      seed: random.nextInt(MATCH_SEAT_SEED_EXCLUSIVE),
+      houseRules: room.houseRules,
+      players: room.members.map((member) => ({
+        playerId: member.playerId,
+        isAi: member.isAi,
+      })),
+    });
+    room.state = "match";
+    room.match = match;
+    touchRoom(room);
     broadcastSnapshot(room);
   }
 
@@ -410,7 +470,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         case "add_ai":
           handleAddAi(session);
           return;
-        // 开始对局等由后续任务接入
+        case "start_match":
+          handleStartMatch(session);
+          return;
       }
     },
     handleClose(session) {

@@ -25,7 +25,7 @@ function lobbySnapshot(): RoomSnapshot {
     roomCode: "AB2D",
     state: "lobby",
     hostPlayerId: "p1",
-    seats: [{ playerId: "p1", nickname: "阿明", isAi: false }],
+    seats: [{ playerId: "p1", nickname: "阿明", isAi: false, connected: true }],
     houseRules: { stacking: false, sevenZero: false, jumpIn: false },
     you: { playerId: "p1" },
   };
@@ -105,7 +105,7 @@ describe("凭据与房间状态", () => {
     const unsubscribe = rooms.onRoomChange((room) => updates.push(room));
     expect(rooms.getRoom()).toBeUndefined();
     transport.fireText(
-      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":true}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
     );
     expect(rooms.getRoom()).toEqual(lobbySnapshot());
     expect(updates).toEqual([lobbySnapshot()]);
@@ -121,7 +121,7 @@ describe("凭据与房间状态", () => {
     const { transport, rooms, credentialStorage } = setup();
     transport.fireText('{"type":"room_joined","credential":"cred-1"}');
     transport.fireText(
-      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":true}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
     );
     const updates: Array<RoomSnapshot | undefined> = [];
     rooms.onRoomChange((room) => updates.push(room));
@@ -137,7 +137,7 @@ describe("凭据与房间状态", () => {
     const { transport, rooms, credentialStorage, client } = setup();
     transport.fireText('{"type":"room_joined","credential":"cred-1"}');
     transport.fireText(
-      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":true}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
     );
     transport.fireClose();
     expect(client.getStatus()).not.toBe("connected");
@@ -152,7 +152,7 @@ describe("凭据与房间状态", () => {
     const { transport, rooms, credentialStorage } = setup();
     transport.fireText('{"type":"room_joined","credential":"cred-1"}');
     transport.fireText(
-      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false,"connected":true}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
     );
     expect(credentialStorage.read()).toBe("cred-1");
     const updates: Array<RoomSnapshot | undefined> = [];
