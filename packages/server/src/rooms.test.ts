@@ -2859,10 +2859,17 @@ describe("响应窗口", () => {
 
   /**
    * 种子 20：跳牌开启的两真人房，双方轮流发各自视图里的第一个合法动作，
-   * 会开出「有 UNO 要报」的窗口，且此刻另一人手里有可跳的牌。
+   * 会开出「有 UNO 要报」的窗口。
    * 用来验证窗口时长固定：报 UNO、抓错都不给窗口续期（规格 210 行）。
    */
   const JUMP_IN_UNO_WINDOW_SEED = 20;
+  /**
+   * 种子 24：同上驱动到「有 UNO 要报」的窗口，且此刻对手手里有与顶牌完全
+   * 相同的牌可跳入。供「窗口里另一人跳入」的用例使用。（旧共用种子 20 在
+   * 「开局首张 +2/两人局反转作用于起始玩家」修复后局面变了，对手没有可跳
+   * 的牌，换种子重扫。）
+   */
+  const JUMP_INTO_UNO_WINDOW_SEED = 24;
 
   interface UnoWindowDrive {
     room: WindowRoom;
@@ -3080,7 +3087,7 @@ describe("响应窗口", () => {
   });
 
   it("跳牌窗口里另一人跳入：为新顶牌重新开窗，窗口记录按新窗口的类型重建（2 秒）", () => {
-    const drive = driveToUnoWindowWithJumpIn(JUMP_IN_UNO_WINDOW_SEED);
+    const drive = driveToUnoWindowWithJumpIn(JUMP_INTO_UNO_WINDOW_SEED);
     const { room, actor, other, otherPlayerId, otherView, openedAt } = drive;
     const { server, clock } = room;
     actor.receive();
