@@ -40,11 +40,20 @@ export interface MatchRanking {
   handCount: number;
 }
 
+/** 对局的结算数据：获胜者和按剩余张数升序的名次，与 finished 事件的内容一致 */
+export interface MatchOutcome {
+  winnerId: string;
+  rankings: MatchRanking[];
+}
+
 /** 对局里发生的事：界面只靠事件和自己的视图就能展示对局经过 */
 export type MatchEvent =
+  | { type: "match_started"; openingCard: Card; direction: PlayDirection } // 对局创建：翻出的首张和抽到的出牌方向
   | { type: "played"; playerId: string; card: Card } // 一张牌落地
   | { type: "drew"; playerId: string; count: number } // 摸到了 count 张牌（不含牌的内容）
   | { type: "no_draw"; playerId: string } // 摸牌堆和弃牌堆都空，没有摸到牌，回合结束
+  | { type: "skipped"; playerId: string } // 一名玩家被跳过，失去了回合
+  | { type: "direction_reversed"; direction: PlayDirection } // 出牌方向调换后的新方向
   | { type: "finished"; winnerId: string; rankings: MatchRanking[] }; // 对局结束：获胜者和按剩余张数升序的名次
 
 /** 提交动作的结果：非法动作返回原因，不抛异常 */
@@ -79,6 +88,8 @@ export interface MatchView {
   legalActions: MatchAction[];
   /** 处在「等待出摸到的牌」阶段且轮到他时，是他刚摸到的那张牌；其它情况下这个字段不存在 */
   drawnCard?: Card;
+  /** 对局的结算数据；阶段为「已结束」时存在，内容和 finished 事件一致 */
+  result?: MatchOutcome;
 }
 
 /** 对局的内部状态；只通过本模块的公共函数访问 */
@@ -99,6 +110,10 @@ interface MatchState {
   currentColor: Color;
   /** 等待出摸到的牌阶段里刚摸到的那张牌；其它阶段是 null */
   drawnCard: Card | null;
+  /** 创建对局时发生的事件（match_started 在前，其后是首张效果），顺序固定 */
+  openingEvents: MatchEvent[];
+  /** 对局结束时的结算数据；其它阶段是 null */
+  result: MatchOutcome | null;
 }
 
 /** 对局状态的不透明类型：调用方只通过公共函数访问，字段随时可能调整 */
@@ -143,7 +158,9 @@ function shuffle(
  * 创建对局：洗整副 108 张、每人发 7 张、定起始玩家和出牌方向、翻首张。
  * 顺序固定：洗整副 → 逐张轮流发牌 → 抽起始玩家 → 抽出牌方向 → 翻首张。
  * 首张是万能牌或 +4 时放回摸牌堆、重洗、再翻，直到不是这两种为止；
- * 首张的效果（跳过、反转、+2 作用于起始玩家等）由功能牌、万能牌两张 ticket 处理。
+ * 首张是功能牌时效果立即作用在起始玩家身上（跳过：失去回合；反转：调换方向，
+ * 两人局等同跳过；+2：摸两张并失去回合），事件可用 getOpeningEvents 查询。
+ * 首张是 +4 或万能牌时的重洗重翻仍沿用本段的做法，由后续 ticket 再改。
  * 座位数不在 2 到 8 之间、id 为空或重复时抛错。
  */
 export function createMatch(options: {
@@ -195,6 +212,7 @@ export function createMatch(options: {
   // 翻首张：万能牌和 +4 放回摸牌堆重洗再翻（此时还没有选颜色的动作）
   const discardPile: Card[] = [];
   let currentColor: Color;
+  let openingCard: Card;
   for (;;) {
     const card = takeTop(drawPile);
     if (card.kind === "wild" || card.kind === "wild_draw_four") {
@@ -206,7 +224,37 @@ export function createMatch(options: {
     }
     discardPile.push(card);
     currentColor = card.color;
+    openingCard = card;
     break;
+  }
+
+  // 开局事件：match_started 在前（带抽到的出牌方向），其后是首张效果产生的事件
+  const openingEvents: MatchEvent[] = [
+    { type: "match_started", openingCard: { ...openingCard }, direction },
+  ];
+  let currentPlayerIndex = startDraw.value;
+  let playDirection = direction;
+  if (
+    openingCard.kind === "skip" ||
+    openingCard.kind === "reverse" ||
+    openingCard.kind === "draw_two"
+  ) {
+    // 首张是功能牌：效果立即作用在起始玩家身上
+    const resolved = resolveActionCard(
+      openingCard,
+      players,
+      direction,
+      startDraw.value,
+      hands,
+      drawPile,
+      [...discardPile],
+      rng,
+    );
+    rng = resolved.rng;
+    drawPile = resolved.drawPile;
+    currentPlayerIndex = resolved.currentPlayerIndex;
+    playDirection = resolved.direction;
+    openingEvents.push(...resolved.events);
   }
 
   const state: MatchState = {
@@ -217,10 +265,12 @@ export function createMatch(options: {
     hands,
     drawPile,
     discardPile,
-    currentPlayerIndex: startDraw.value,
-    direction,
+    currentPlayerIndex,
+    direction: playDirection,
     currentColor,
     drawnCard: null,
+    openingEvents,
+    result: null,
   };
   return { [stateKey]: state };
 }
@@ -248,7 +298,8 @@ function topOf(pile: ReadonlyArray<Card>): Card {
 /**
  * 按玩家过滤的只读视图：hand 和 players 都是新建的数组，牌也是副本，
  * 调用方改视图不会影响对局状态；playerId 不在座位列表里时抛错。
- * drawnCard 只在「等待出摸到的牌」阶段且轮到收视图的玩家本人时存在。
+ * drawnCard 只在「等待出摸到的牌」阶段且轮到收视图的玩家本人时存在；
+ * result 只在「已结束」阶段存在。
  */
 export function getView(match: Match, playerId: string): MatchView {
   const state = match[stateKey];
@@ -280,20 +331,62 @@ export function getView(match: Match, playerId: string): MatchView {
   ) {
     view.drawnCard = { ...state.drawnCard };
   }
+  if (state.phase === "finished" && state.result !== null) {
+    view.result = {
+      winnerId: state.result.winnerId,
+      rankings: state.result.rankings.map((ranking) => ({ ...ranking })),
+    };
+  }
   return view;
 }
 
-/** 这张数字牌现在能不能出：与当前颜色同色，或与弃牌堆顶的数字相同 */
-function canPlayNumber(
+/**
+ * 这张牌现在能不能出：与当前颜色同色，或与弃牌堆顶的牌面相同
+ * （数字牌对数字、跳过对跳过、反转对反转、+2 对 +2）。
+ * 万能牌和 +4 本段还不能出。
+ */
+/** 复制事件（深拷贝其中的牌和名次），调用方改动返回值不影响对局状态 */
+function copyEvent(event: MatchEvent): MatchEvent {
+  if (event.type === "played") {
+    return { ...event, card: { ...event.card } };
+  }
+  if (event.type === "match_started") {
+    return { ...event, openingCard: { ...event.openingCard } };
+  }
+  if (event.type === "finished") {
+    return {
+      ...event,
+      rankings: event.rankings.map((ranking) => ({ ...ranking })),
+    };
+  }
+  return { ...event };
+}
+
+/**
+ * 创建对局时发生的事件：match_started 在前（翻出的首张和抽到的出牌方向），
+ * 其后是首张功能牌作用在起始玩家身上产生的事件（如有）。顺序固定，
+ * 界面靠它显示「首张是什么、谁先行动、首张造成了什么效果」。
+ * 返回的是副本，改动返回值不影响对局状态。
+ */
+export function getOpeningEvents(match: Match): MatchEvent[] {
+  return match[stateKey].openingEvents.map(copyEvent);
+}
+
+function canPlayCard(
   card: Card,
   currentColor: Color,
   discardTop: Card,
 ): boolean {
-  return (
-    card.kind === "number" &&
-    (card.color === currentColor ||
-      (discardTop.kind === "number" && card.value === discardTop.value))
-  );
+  if (card.kind === "wild" || card.kind === "wild_draw_four") {
+    return false;
+  }
+  if (card.color === currentColor) {
+    return true;
+  }
+  if (card.kind === "number") {
+    return discardTop.kind === "number" && card.value === discardTop.value;
+  }
+  return discardTop.kind === card.kind;
 }
 
 /**
@@ -311,7 +404,7 @@ export function getLegalActions(match: Match, playerId: string): MatchAction[] {
   if (state.phase === "awaiting_play") {
     const discardTop = topOf(state.discardPile);
     const actions: MatchAction[] = sortHand(state.hands[index] ?? [])
-      .filter((card) => canPlayNumber(card, state.currentColor, discardTop))
+      .filter((card) => canPlayCard(card, state.currentColor, discardTop))
       .map((card) => ({ type: "play", cardId: card.id }));
     actions.push({ type: "draw" });
     return actions;
@@ -326,12 +419,69 @@ export function getLegalActions(match: Match, playerId: string): MatchAction[] {
   return [];
 }
 
+/** 从某个座位出发，沿给定方向的下一位 */
+function stepFrom(
+  direction: PlayDirection,
+  count: number,
+  index: number,
+): number {
+  return direction === "forward"
+    ? (index + 1) % count
+    : (index - 1 + count) % count;
+}
+
 /** 沿座位顺序和出牌方向把回合传给下一位 */
 function advanceTurn(state: MatchState): number {
-  const count = state.players.length;
-  return state.direction === "forward"
-    ? (state.currentPlayerIndex + 1) % count
-    : (state.currentPlayerIndex - 1 + count) % count;
+  return stepFrom(
+    state.direction,
+    state.players.length,
+    state.currentPlayerIndex,
+  );
+}
+
+/**
+ * 给某个座位摸 count 张：摸牌堆空时先把弃牌堆除顶牌外重洗成新的摸牌堆；
+ * 两堆都空时剩下的摸不到。传入的手牌、摸牌堆、弃牌堆数组归这里所有，
+ * 返回值连同摸到的张数一起给出（摸牌事件由调用方按张数组装）。
+ */
+function drawCards(
+  count: number,
+  hands: Card[][],
+  handIndex: number,
+  drawPile: Card[],
+  discardPile: Card[],
+  rng: RngState,
+): {
+  hands: Card[][];
+  drawPile: Card[];
+  discardPile: Card[];
+  rng: RngState;
+  drawn: number;
+} {
+  let state = rng;
+  let pile = drawPile;
+  let discard = discardPile;
+  let drawn = 0;
+  for (let i = 0; i < count; i += 1) {
+    if (pile.length === 0) {
+      // 弃牌堆只剩顶牌时无牌可重洗，两堆都空
+      if (discard.length <= 1) {
+        break;
+      }
+      const top = topOf(discard);
+      const reshuffled = shuffle(discard.slice(0, -1), state);
+      state = reshuffled.rng;
+      pile = reshuffled.cards;
+      discard = [top];
+    }
+    const card = pile.pop();
+    if (card === undefined) {
+      break;
+    }
+    (hands[handIndex] ?? []).push({ ...card });
+    drawn += 1;
+  }
+  return { hands, drawPile: pile, discardPile: discard, rng: state, drawn };
 }
 
 /** 组装一个新对局状态（所有数组都是新的，不与旧状态共享） */
@@ -359,7 +509,160 @@ function rankingsOf(
     .sort((left, right) => left.handCount - right.handCount);
 }
 
-/** 出一张手里的数字牌：落地、换当前颜色、轮到下一位；手牌出完则对局结束 */
+/**
+ * 功能牌（跳过、反转、+2）的结算：给出落地时的局面和行动者，
+ * 返回效果事件和结算后的回合、方向、牌堆与发生器状态。
+ * 跳过：下一位失去回合，轮到他的下一位。反转：调换出牌方向（两人局等同跳过）。
+ * +2（没有开启叠加时）：下一位摸两张并失去回合；重洗规则与摸牌相同，
+ * 两堆都空时摸不到，但他仍然失去回合。
+ * 传入的手牌数组会被就地修改（+2 给下家追加摸到的牌）。
+ */
+function resolveActionCard(
+  card: Card,
+  players: ReadonlyArray<{ playerId: string }>,
+  direction: PlayDirection,
+  actorIndex: number,
+  hands: Card[][],
+  drawPile: Card[],
+  discardPile: Card[],
+  rng: RngState,
+): {
+  hands: Card[][];
+  drawPile: Card[];
+  discardPile: Card[];
+  rng: RngState;
+  currentPlayerIndex: number;
+  direction: PlayDirection;
+  events: MatchEvent[];
+} {
+  const count = players.length;
+  const playerIdOf = (index: number): string => players[index]?.playerId ?? "";
+  // 两人局的反转等同跳过（方向不变，下一位失去回合）
+  if (card.kind === "skip" || (card.kind === "reverse" && count === 2)) {
+    const victim = stepFrom(direction, count, actorIndex);
+    return {
+      hands,
+      drawPile,
+      discardPile,
+      rng,
+      currentPlayerIndex: stepFrom(direction, count, victim),
+      direction,
+      events: [{ type: "skipped", playerId: playerIdOf(victim) }],
+    };
+  }
+  if (card.kind === "reverse") {
+    const newDirection: PlayDirection =
+      direction === "forward" ? "backward" : "forward";
+    return {
+      hands,
+      drawPile,
+      discardPile,
+      rng,
+      currentPlayerIndex: stepFrom(newDirection, count, actorIndex),
+      direction: newDirection,
+      events: [{ type: "direction_reversed", direction: newDirection }],
+    };
+  }
+  // +2：下一位摸两张并失去回合
+  const victim = stepFrom(direction, count, actorIndex);
+  const outcome = drawCards(2, hands, victim, drawPile, discardPile, rng);
+  const drawEvent: MatchEvent =
+    outcome.drawn > 0
+      ? { type: "drew", playerId: playerIdOf(victim), count: outcome.drawn }
+      : { type: "no_draw", playerId: playerIdOf(victim) };
+  return {
+    hands: outcome.hands,
+    drawPile: outcome.drawPile,
+    discardPile: outcome.discardPile,
+    rng: outcome.rng,
+    currentPlayerIndex: stepFrom(direction, count, victim),
+    direction,
+    events: [drawEvent],
+  };
+}
+
+/**
+ * 一张有颜色的牌落地（hands 里已经移除了这张牌）：产生 played 事件、换当前颜色；
+ * 手牌出完则对局结束（功能牌不结算效果），否则结算效果并轮到下一位。
+ */
+function landCard(state: MatchState, card: Card, hands: Card[][]): MatchResult {
+  const playerId = state.players[state.currentPlayerIndex]?.playerId ?? "";
+  const discardPile = [...state.discardPile, { ...card }];
+  const events: MatchEvent[] = [
+    { type: "played", playerId, card: { ...card } },
+  ];
+  if ((hands[state.currentPlayerIndex] ?? []).length === 0) {
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "finished",
+        hands,
+        drawPile: [...state.drawPile],
+        discardPile,
+        result: {
+          winnerId: playerId,
+          rankings: rankingsOf(state, hands),
+        },
+      }),
+      events: [
+        ...events,
+        {
+          type: "finished",
+          winnerId: playerId,
+          rankings: rankingsOf(state, hands),
+        },
+      ],
+    };
+  }
+  if (card.kind === "number") {
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "awaiting_play",
+        hands,
+        drawPile: [...state.drawPile],
+        discardPile,
+        currentPlayerIndex: advanceTurn(state),
+        currentColor: card.color,
+      }),
+      events,
+    };
+  }
+  if (
+    card.kind !== "skip" &&
+    card.kind !== "reverse" &&
+    card.kind !== "draw_two"
+  ) {
+    // canPlayCard 不放行万能牌和 +4，能走到这里的只有功能牌
+    throw new Error("对局状态不完整");
+  }
+  const resolved = resolveActionCard(
+    card,
+    state.players,
+    state.direction,
+    state.currentPlayerIndex,
+    hands,
+    [...state.drawPile],
+    discardPile,
+    state.rng,
+  );
+  return {
+    ok: true,
+    match: nextState(state, {
+      phase: "awaiting_play",
+      hands: resolved.hands,
+      drawPile: resolved.drawPile,
+      discardPile: resolved.discardPile,
+      rng: resolved.rng,
+      currentPlayerIndex: resolved.currentPlayerIndex,
+      direction: resolved.direction,
+      currentColor: card.color,
+    }),
+    events: [...events, ...resolved.events],
+  };
+}
+
+/** 出一张手里的牌：核对合法性后落地并结算 */
 function playFromHand(
   state: MatchState,
   index: number,
@@ -372,50 +675,11 @@ function playFromHand(
     return { ok: false, reason: "unknown_card" };
   }
   const card = hand[position]!;
-  // 本段只有数字牌能出；canPlayNumber 再核对颜色和数字
-  if (
-    card.kind !== "number" ||
-    !canPlayNumber(card, state.currentColor, topOf(state.discardPile))
-  ) {
+  if (!canPlayCard(card, state.currentColor, topOf(state.discardPile))) {
     return { ok: false, reason: "illegal_card" };
   }
   hand.splice(position, 1);
-  const discardPile = [...state.discardPile, { ...card }];
-  const playerId = state.players[index]?.playerId ?? "";
-  const events: MatchEvent[] = [
-    { type: "played", playerId, card: { ...card } },
-  ];
-  if (hand.length === 0) {
-    return {
-      ok: true,
-      match: nextState(state, {
-        phase: "finished",
-        hands,
-        drawPile: [...state.drawPile],
-        discardPile,
-      }),
-      events: [
-        ...events,
-        {
-          type: "finished",
-          winnerId: playerId,
-          rankings: rankingsOf(state, hands),
-        },
-      ],
-    };
-  }
-  return {
-    ok: true,
-    match: nextState(state, {
-      phase: "awaiting_play",
-      hands,
-      drawPile: [...state.drawPile],
-      discardPile,
-      currentPlayerIndex: advanceTurn(state),
-      currentColor: card.color,
-    }),
-    events,
-  };
+  return landCard(state, card, hands);
 }
 
 /**
@@ -498,7 +762,7 @@ function drawFromPile(state: MatchState, index: number): MatchResult {
   }
   (hands[index] ?? []).push({ ...card });
   const events: MatchEvent[] = [{ type: "drew", playerId, count: 1 }];
-  if (canPlayNumber(card, state.currentColor, topOf(discardPile))) {
+  if (canPlayCard(card, state.currentColor, topOf(discardPile))) {
     // 摸到的牌能出：进入等待出摸到的牌阶段，仍轮到他
     return {
       ok: true,
@@ -528,19 +792,22 @@ function drawFromPile(state: MatchState, index: number): MatchResult {
   };
 }
 
-/** 出刚摸到的那张牌：cardId 不是它时拒绝；落地后轮到下一位 */
+/** 出刚摸到的那张牌：cardId 不是它时拒绝；落地后结算效果并轮到下一位 */
 function playDrawnCard(
   state: MatchState,
   index: number,
   cardId: string,
 ): MatchResult {
   const drawn = state.drawnCard;
-  if (drawn === null || drawn.kind !== "number") {
-    // 能进入这个阶段的摸到的牌一定是数字牌（摸到别的牌回合直接结束）
+  if (drawn === null) {
     throw new Error("对局状态不完整");
   }
   if (drawn.id !== cardId) {
     return { ok: false, reason: "illegal_card" };
+  }
+  if (!canPlayCard(drawn, state.currentColor, topOf(state.discardPile))) {
+    // 能进入这个阶段的摸到的牌一定当时就能出
+    throw new Error("对局状态不完整");
   }
   const hands = state.hands.map((hand) => [...hand]);
   const hand = hands[index] ?? [];
@@ -549,40 +816,5 @@ function playDrawnCard(
     throw new Error("对局状态不完整");
   }
   hand.splice(position, 1);
-  const playerId = state.players[index]?.playerId ?? "";
-  const discardPile = [...state.discardPile, { ...drawn }];
-  const events: MatchEvent[] = [
-    { type: "played", playerId, card: { ...drawn } },
-  ];
-  if (hand.length === 0) {
-    return {
-      ok: true,
-      match: nextState(state, {
-        phase: "finished",
-        hands,
-        drawPile: [...state.drawPile],
-        discardPile,
-      }),
-      events: [
-        ...events,
-        {
-          type: "finished",
-          winnerId: playerId,
-          rankings: rankingsOf(state, hands),
-        },
-      ],
-    };
-  }
-  return {
-    ok: true,
-    match: nextState(state, {
-      phase: "awaiting_play",
-      hands,
-      drawPile: [...state.drawPile],
-      discardPile,
-      currentPlayerIndex: advanceTurn(state),
-      currentColor: drawn.color,
-    }),
-    events,
-  };
+  return landCard(state, drawn, hands);
 }
