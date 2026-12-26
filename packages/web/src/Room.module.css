@@ -41,17 +41,22 @@
   font-size: 0.875rem;
 }
 
-/* 对局中的容器（issue #19 布局整理）：牌桌占满视口剩余高度（减去 App 紧凑框架，
-   见 --uno-room-chrome），内部不滚动；更矮的窗口整页滚动（min-height 只兜底）。
-   宽度上限放大到 72rem，8 人局座位沿桌沿摆得更开、互不重叠 */
+/* 对局中的容器（issue #19 布局整理；第二轮浏览器测试重做高度）：
+   App 壳（.appInRoom）是占满视口高度的纵向 flex，这里 flex: 1 吃掉标题等
+   框架内容之外的全部高度；min-height: 0 允许收缩，内容放不下（更矮的窗口、
+   内部各段的最小高度之和超出）时超出部分照旧整页滚动。
+   之前用 min-height: calc(100vh - var(--uno-room-chrome))，写死的框架高度
+   比实际矮 27px，1280×720 整页出滚动条、「离开」按钮下沿被裁。
+   宽度上限 72rem，8 人局座位沿桌沿摆得更开、互不重叠 */
 .matchView {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--uno-space-sm);
   width: min(72rem, 100%);
-  min-height: calc(100vh - var(--uno-room-chrome));
-  padding: var(--uno-space-sm) 0.75rem;
+  flex: 1;
+  min-height: 0;
+  padding: 0 0.75rem;
   border-radius: 0.75rem;
   background-color: var(--uno-color-panel);
 }
@@ -124,8 +129,9 @@
   border-radius: 0.375rem;
 }
 
-/* 房规开关（issue #14/#15/#16/#9）：每条一个小胶囊，开关行 + 一句话说明；
-    三条横向排开放不下时换行 */
+/* 房规开关（issue #14/#15/#16/#9）：每条一个小胶囊，开关行 + 一句话说明。
+   第二轮浏览器测试修复（三条卡片各自居中、左边缘阶梯状）：每条固定占满
+   一整行（flex-basis 100%），宽度一致、左边缘对齐 */
 .rules {
   display: flex;
   flex-wrap: wrap;
@@ -140,6 +146,7 @@
 
 .ruleRow {
   display: flex;
+  flex: 1 1 100%;
   flex-direction: column;
   align-items: flex-start;
   gap: 0.125rem;

@@ -21,3 +21,39 @@ export function recentActionLines(
   const lines = batch.map((event) => describeEvent(event, nicknames, meId));
   return lines.slice(-RECENT_ACTION_MAX_LINES);
 }
+
+/** 跨批次累积一次更新的结果：显示的行与要朗读的新增行 */
+export interface RecentActionsUpdate {
+  /** 累积后的全部行（最多 4 行，新的在最下面） */
+  lines: string[];
+  /** 这一批新增的行（读屏只朗读这些；与显示的尾部一致） */
+  announced: string[];
+}
+
+/**
+ * 跨批次累积（issue：接受摸牌这类单独动作不再把上一批整批替换掉）：
+ * 把这一批事件的文案追加到已有的行后面，只保留最近的 4 行（新的在最下面）；
+ * 批次里有开局事件（match_started，新对局开始）时旧内容清空。
+ * 返回累积后的行和这一批新增的行——读屏只朗读新增的行，不重读全部。
+ * 两个入参都不修改。
+ */
+export function appendRecentActionLines(
+  lines: ReadonlyArray<string>,
+  batch: ReadonlyArray<MatchEvent>,
+  nicknames: ReadonlyArray<NicknameEntry>,
+  meId: string,
+): RecentActionsUpdate {
+  const batchLines = batch.map((event) =>
+    describeEvent(event, nicknames, meId),
+  );
+  const keepLast = (rows: string[]): string[] =>
+    rows.slice(-RECENT_ACTION_MAX_LINES);
+  if (batch.some((event) => event.type === "match_started")) {
+    const fresh = keepLast(batchLines);
+    return { lines: fresh, announced: fresh };
+  }
+  return {
+    lines: keepLast([...lines, ...batchLines]),
+    announced: keepLast(batchLines),
+  };
+}
