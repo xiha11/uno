@@ -12,6 +12,10 @@ export const ERROR_CODES = {
   ROOM_NOT_FOUND: "room_not_found",
   /** 房间已满 */
   ROOM_FULL: "room_full",
+  /** 只有房主可以这样做 */
+  NOT_HOST: "not_host",
+  /** 房间因长时间空闲已关闭 */
+  ROOM_EXPIRED: "room_expired",
 } as const;
 
 export type ErrorMessageCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
@@ -35,8 +39,22 @@ export interface JoinRoomMessage {
   nickname?: string;
 }
 
+export interface LeaveRoomMessage {
+  type: "leave_room";
+}
+
+export interface RemoveSeatMessage {
+  type: "remove_seat";
+  /** 要移出的座位；房主对自己调用等同 leave_room */
+  playerId: string;
+}
+
 export type ClientMessage =
-  HeartbeatMessage | CreateRoomMessage | JoinRoomMessage;
+  | HeartbeatMessage
+  | CreateRoomMessage
+  | JoinRoomMessage
+  | LeaveRoomMessage
+  | RemoveSeatMessage;
 
 // 服务器到客户端 ---------------------------------------------------------------
 
@@ -97,8 +115,17 @@ export interface RoomSnapshotMessage {
   room: RoomSnapshot;
 }
 
+/** 被房主移出房间；随后该连接与房间解绑，可以再次建房或加入 */
+export interface KickedMessage {
+  type: "kicked";
+}
+
 export type ServerMessage =
-  HeartbeatAckMessage | ErrorMessage | RoomJoinedMessage | RoomSnapshotMessage;
+  | HeartbeatAckMessage
+  | ErrorMessage
+  | RoomJoinedMessage
+  | RoomSnapshotMessage
+  | KickedMessage;
 
 // 编码：纯数据消息，JSON.stringify 不会失败 ----------------------------------
 
@@ -261,10 +288,30 @@ function roomSnapshotParser(
 }
 
 // 每个方向一张表：type 字面量 → 校验并构造消息。加类型即加条目。
+function leaveRoomParser(): LeaveRoomMessage {
+  return { type: "leave_room" };
+}
+
+function removeSeatParser(
+  value: Record<string, unknown>,
+): RemoveSeatMessage | undefined {
+  const { playerId } = value;
+  if (typeof playerId !== "string") {
+    return undefined;
+  }
+  return { type: "remove_seat", playerId };
+}
+
+function kickedParser(): KickedMessage {
+  return { type: "kicked" };
+}
+
 const CLIENT_PARSERS: Record<string, Parser<ClientMessage>> = {
   heartbeat: heartbeatParser,
   create_room: createRoomParser,
   join_room: joinRoomParser,
+  leave_room: leaveRoomParser,
+  remove_seat: removeSeatParser,
 };
 
 const SERVER_PARSERS: Record<string, Parser<ServerMessage>> = {
@@ -272,6 +319,7 @@ const SERVER_PARSERS: Record<string, Parser<ServerMessage>> = {
   error: errorParser,
   room_joined: roomJoinedParser,
   room_snapshot: roomSnapshotParser,
+  kicked: kickedParser,
 };
 
 function decode<T>(
