@@ -3,11 +3,13 @@ import type { Card, Color, MatchEvent, MatchView } from "@uno/client-core";
 import CardFace, { ColorShape } from "./CardFace";
 import { computeSeatPositions } from "./tableSeats";
 import RecentActions from "./RecentActions";
-import type { NicknameEntry } from "./describeEvent";
+import { nicknameOf, type NicknameEntry } from "./describeEvent";
 import { dealInDirection, incomingEvents } from "./matchAnimations";
 import type { DealInDirection } from "./matchAnimations";
 import {
   acceptDrawControl,
+  callUnoControl,
+  catchUnoControl,
   challengeControl,
   handCardStates,
   matchControls,
@@ -33,7 +35,8 @@ import styles from "./MatchTable.module.css";
 // 能出的牌高亮、不能出的变暗；点手牌出牌；本地提示（还没轮到你、这张牌不能出）
 // 短暂显示，服务器拒绝（illegal_action）走房间页的错误区块。
 // 响应窗口（issue #16 跳牌）：窗口里能跳的牌同样高亮可点（跳牌就是普通
-// play 消息），操作区显示窗口等待提示（能跳 / 等别人跳 / 等别人回应）。
+// play 消息），操作区显示窗口等待提示（能跳 / 等别人跳 / 等别人回应）；
+// UNO 窗口（issue #13）在同一操作区给出「UNO!」「抓 UNO」按钮。
 // 动画只用 CSS：对局开始手牌飞入（match_started）、弃牌堆顶新牌滑入（played）、
 // 方向箭头翻转（direction_reversed），都由快照附带的事件触发；动画期间操作照常可用。
 // 未连接时所有对局操作不可用。回合计时（issue #9）：轮到的玩家座位牌上显示
@@ -174,6 +177,10 @@ export default function MatchTable({
   const drawControl = acceptDrawControl(match, meId);
   // 轮到我且这次摸牌可质疑：操作区在「摸 N 张」旁显示「质疑」（issue #11）
   const challenge = challengeControl(match, meId);
+  // UNO 窗口（issue #13）：我是出牌者且还没报 →「UNO!」按钮；不是出牌者且
+  // 他还没报 →「抓 UNO」按钮。两者按角色互斥，与跳牌高亮不互斥
+  const callUno = callUnoControl(match, meId);
+  const catchUno = catchUnoControl(match, meId);
   // 响应窗口（issue #16 跳牌）：窗口期间的等待提示；只有可跳的窗口才有
   const windowHint = responseWindowHint(match, meId);
   // 只剩一张牌的玩家：座位牌上显示 UNO 标记（含我；对局结束后消失，issue #13）
@@ -594,8 +601,42 @@ export default function MatchTable({
             )}
           </div>
         )}
+        {/* 报 UNO（issue #13）：我打出倒数第二张牌后的 UNO 窗口内还没报时，
+            醒目按钮宣告 UNO；报过（或窗口关闭）按钮消失 */}
+        {callUno.kind === "call_uno" && (
+          <div className={styles.actionRow}>
+            <button
+              type="button"
+              className={appStyles.primaryButton}
+              disabled={!connected}
+              onClick={() => {
+                clearHint();
+                roomClient.callUno();
+              }}
+            >
+              UNO!
+            </button>
+          </div>
+        )}
+        {/* 抓 UNO（issue #13）：窗口出牌者没报 UNO 时其他人可举报（罚摸两张）；
+            他报过（或窗口关闭）按钮消失。称呼沿用 describeEvent 的昵称函数 */}
+        {catchUno.kind === "catch_uno" && (
+          <div className={styles.actionRow}>
+            <button
+              type="button"
+              className={appStyles.button}
+              disabled={!connected}
+              onClick={() => {
+                clearHint();
+                roomClient.catchUno(catchUno.targetPlayerId);
+              }}
+            >
+              抓 {nicknameOf(catchUno.targetPlayerId, nicknames)} 没报 UNO
+            </button>
+          </div>
+        )}
         {/* 响应窗口的等待提示（issue #16 跳牌）：只在可跳的窗口期间出现，
-            不挡手牌；报 UNO / 抓 UNO 的按钮由之后的一段加在同一操作区 */}
+            不挡手牌；报 UNO / 抓 UNO 的按钮已由 issue #13 加在同一操作区 */}
         {windowHint !== undefined && (
           <p className={styles.windowHint} aria-live="polite">
             {windowHint}

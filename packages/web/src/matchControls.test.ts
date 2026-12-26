@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { Card, MatchAction, MatchView } from "@uno/client-core";
 import {
   acceptDrawControl,
+  callUnoControl,
+  catchUnoControl,
   challengeControl,
   handCardStates,
   matchControls,
@@ -535,6 +537,20 @@ describe("响应窗口期间的等待提示", () => {
     expect(responseWindowHint(view, "p1")).toBe("等待其他玩家回应…");
   });
 
+  it("我是出牌者、不是 UNO 窗口（7/0 换牌后的跳牌窗口，unoPending 为 false）：提示不带报 UNO 后缀", () => {
+    const view = windowView({
+      currentPlayerId: "p1",
+      legalActions: [],
+      responseWindow: {
+        playerId: "p1",
+        unoCalled: false,
+        jumpIn: true,
+        unoPending: false,
+      },
+    });
+    expect(responseWindowHint(view, "p1")).toBe("等待其他玩家回应…");
+  });
+
   it("不在窗口：不显示提示", () => {
     expect(
       responseWindowHint(matchView({ currentPlayerId: "p2" }), "p1"),
@@ -565,5 +581,165 @@ describe("响应窗口期间的等待提示", () => {
       },
     });
     expect(responseWindowHint(me, "p1")).toBeUndefined();
+  });
+});
+
+// 报 UNO 与抓 UNO 按钮（issue #13）：UNO 窗口（unoPending 为 true）期间，
+// 我是窗口出牌者且还没报 → 显示「UNO!」；我不是出牌者且他还没报 → 显示
+// 「抓 UNO」。与跳牌互不排斥：可跳的 UNO 窗口里手牌高照常高亮、抓 UNO 照常显示。
+const callUnoAction: MatchAction = { type: "call_uno" };
+
+// UNO 窗口视图样本：不可跳的 UNO 窗口（jumpIn false），出牌者是 p2，
+// 还没报 UNO。等价于打出倒数第二张数字牌/功能牌且跳牌房规关闭的窗口。
+function unoWindowView(overrides: Partial<MatchView>): MatchView {
+  return windowView({
+    responseWindow: {
+      playerId: "p2",
+      unoCalled: false,
+      jumpIn: false,
+      unoPending: true,
+    },
+    ...overrides,
+  });
+}
+
+describe("该不该显示「UNO!」按钮", () => {
+  it("我是窗口出牌者、UNO 窗口、还没报：显示（窗口不可跳也一样）", () => {
+    const view = unoWindowView({
+      currentPlayerId: "p1",
+      legalActions: [callUnoAction],
+      responseWindow: {
+        playerId: "p1",
+        unoCalled: false,
+        jumpIn: false,
+        unoPending: true,
+      },
+    });
+    expect(callUnoControl(view, "p1")).toEqual({ kind: "call_uno" });
+  });
+
+  it("我是窗口出牌者、窗口可跳（跳牌与报 UNO 同窗）：显示", () => {
+    const view = unoWindowView({
+      currentPlayerId: "p1",
+      legalActions: [callUnoAction],
+      responseWindow: {
+        playerId: "p1",
+        unoCalled: false,
+        jumpIn: true,
+        unoPending: true,
+      },
+    });
+    expect(callUnoControl(view, "p1")).toEqual({ kind: "call_uno" });
+  });
+
+  it("已经报过 UNO：不显示", () => {
+    const view = unoWindowView({
+      currentPlayerId: "p1",
+      legalActions: [],
+      responseWindow: {
+        playerId: "p1",
+        unoCalled: true,
+        jumpIn: false,
+        unoPending: true,
+      },
+    });
+    expect(callUnoControl(view, "p1")).toEqual({ kind: "none" });
+  });
+
+  it("不是 UNO 窗口（unoPending 为 false，如换牌后的跳牌窗口）：不显示", () => {
+    const view = windowView({
+      currentPlayerId: "p1",
+      legalActions: [],
+      responseWindow: {
+        playerId: "p1",
+        unoCalled: false,
+        jumpIn: true,
+        unoPending: false,
+      },
+    });
+    expect(callUnoControl(view, "p1")).toEqual({ kind: "none" });
+  });
+
+  it("我不是这次窗口的出牌者：不显示（该显示抓 UNO）", () => {
+    expect(callUnoControl(unoWindowView({}), "p1")).toEqual({ kind: "none" });
+  });
+
+  it("不在响应窗口：不显示", () => {
+    const waiting = matchView({
+      legalActions: [{ type: "draw" }],
+    });
+    expect(callUnoControl(waiting, "p1")).toEqual({ kind: "none" });
+    const finished = matchView({
+      phase: "finished",
+      legalActions: [],
+      result: { winnerId: "p1", rankings: [{ playerId: "p1", handCount: 1 }] },
+    });
+    expect(callUnoControl(finished, "p1")).toEqual({ kind: "none" });
+  });
+});
+
+describe("该不该显示「抓 UNO」按钮", () => {
+  it("UNO 窗口、我不是出牌者、他还没报：显示，目标是出牌者", () => {
+    expect(catchUnoControl(unoWindowView({}), "p1")).toEqual({
+      kind: "catch_uno",
+      targetPlayerId: "p2",
+    });
+  });
+
+  it("窗口可跳的 UNO 窗口：显示，且手牌照常按跳牌高亮（两者不互斥）", () => {
+    const view = unoWindowView({
+      hand: [red5Jump],
+      legalActions: [{ type: "play", cardId: "red-5-2" }, catchUnoAction],
+      responseWindow: {
+        playerId: "p2",
+        unoCalled: false,
+        jumpIn: true,
+        unoPending: true,
+      },
+    });
+    expect(catchUnoControl(view, "p1")).toEqual({
+      kind: "catch_uno",
+      targetPlayerId: "p2",
+    });
+    expect(handCardStates(view, "p1").get("red-5-2")).toBe("playable");
+  });
+
+  it("出牌者已经报过 UNO：不显示", () => {
+    const view = unoWindowView({
+      responseWindow: {
+        playerId: "p2",
+        unoCalled: true,
+        jumpIn: false,
+        unoPending: true,
+      },
+    });
+    expect(catchUnoControl(view, "p1")).toEqual({ kind: "none" });
+  });
+
+  it("不是 UNO 窗口（unoPending 为 false）：不显示", () => {
+    // 默认 windowView 就是这样的窗口（跳牌窗口、没人需要报 UNO）
+    expect(catchUnoControl(windowView({}), "p1")).toEqual({ kind: "none" });
+  });
+
+  it("我是这次窗口的出牌者：不显示（该显示 UNO! 按钮）", () => {
+    const view = unoWindowView({
+      currentPlayerId: "p1",
+      legalActions: [callUnoAction],
+      responseWindow: {
+        playerId: "p1",
+        unoCalled: false,
+        jumpIn: false,
+        unoPending: true,
+      },
+    });
+    expect(catchUnoControl(view, "p1")).toEqual({ kind: "none" });
+  });
+
+  it("不在响应窗口（不是 UNO 窗口时）：两个按钮都不出现", () => {
+    const waiting = matchView({
+      legalActions: [{ type: "draw" }],
+    });
+    expect(catchUnoControl(waiting, "p1")).toEqual({ kind: "none" });
+    expect(callUnoControl(waiting, "p1")).toEqual({ kind: "none" });
   });
 });
