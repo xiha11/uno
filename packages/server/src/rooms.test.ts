@@ -4,6 +4,7 @@ import {
   createFakeClock,
   createFakeRandomSource,
   createTestServer,
+  type FakeClock,
   type FakeClient,
   type TestServer,
 } from "./testing.js";
@@ -553,6 +554,127 @@ describe("断线", () => {
     expect(guestRoom.seats.map(nicknameOf)).toEqual(["甲"]);
     expect(guestRoom.hostPlayerId).toBe(guestRoom.seats[0]?.playerId);
     expect(guestRoom.you.playerId).toBe(guestRoom.hostPlayerId);
+    server.close();
+  });
+});
+
+describe("房间删除与空闲过期", () => {
+  const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+  // 心跳超时会先于空闲过期把连接关掉；这里放大它，让过期只由房间空闲驱动
+  const HEARTBEAT_NEVER_MS = 24 * 60 * 60 * 1000;
+
+  function createServerWithClock(): {
+    clock: FakeClock;
+    server: TestServer;
+  } {
+    const clock = createFakeClock();
+    return {
+      clock,
+      server: createTestServer({
+        clock,
+        random: createFakeRandomSource(7),
+        heartbeatTimeoutMs: HEARTBEAT_NEVER_MS,
+      }),
+    };
+  }
+
+  it("最后一名真人离开后房间被删除，之后凭码加入收到 room_not_found", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+
+    host.send({ type: "leave_room" });
+    const stranger = server.connect();
+    stranger.send({ type: "join_room", roomCode, nickname: "小明" });
+    expect(stranger.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_not_found",
+        message: "房间码不存在，请检查后重试",
+      },
+    ]);
+    server.close();
+  });
+
+  it("房主是唯一真人时断线，房间被删除", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+
+    host.close();
+    const stranger = server.connect();
+    stranger.send({ type: "join_room", roomCode, nickname: "小明" });
+    expect(stranger.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_not_found",
+        message: "房间码不存在，请检查后重试",
+      },
+    ]);
+    server.close();
+  });
+
+  it("空闲 2 小时的房间被删除：房内真人收到 room_expired 并解绑，之后能重新建房", () => {
+    const { clock, server } = createServerWithClock();
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+
+    clock.advance(TWO_HOURS_MS);
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_expired",
+        message: "房间因长时间空闲已关闭",
+      },
+    ]);
+
+    // 解绑之后能重新建房
+    host.send({ type: "create_room", nickname: "房主" });
+    expect(snapshotOf(host.receive()).roomCode).toMatch(ROOM_CODE_PATTERN);
+    // 旧房间码已不存在
+    const stranger = server.connect();
+    stranger.send({ type: "join_room", roomCode, nickname: "小明" });
+    expect(stranger.receive()).toEqual([
+      {
+        type: "error",
+        code: "room_not_found",
+        message: "房间码不存在，请检查后重试",
+      },
+    ]);
+    server.close();
+  });
+
+  it("空闲计时从最近一次变化重新起算：期间有人加入则从加入时刻重新计时", () => {
+    const { clock, server } = createServerWithClock();
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+
+    clock.advance((TWO_HOURS_MS / 4) * 3);
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+
+    // 距创建已 3 小时，但距最近一次变化（加入）只有 1.5 小时：房间还在
+    clock.advance((TWO_HOURS_MS / 4) * 3);
+    expect(host.receive()).toEqual([]);
+    expect(guest.receive()).toEqual([]);
+
+    // 再过半小时，距加入满 2 小时：过期删除
+    clock.advance(TWO_HOURS_MS / 4);
+    const expectedExpiry = [
+      {
+        type: "error",
+        code: "room_expired",
+        message: "房间因长时间空闲已关闭",
+      },
+    ];
+    expect(host.receive()).toEqual(expectedExpiry);
+    expect(guest.receive()).toEqual(expectedExpiry);
     server.close();
   });
 });

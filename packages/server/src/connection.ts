@@ -80,7 +80,7 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
 
   // 房间等业务模块只依赖会话接口。通路层负责心跳、限速和解码，
   // 解码成功的消息在 dispatchMessage 里按 type 分发出去。
-  const rooms = createRoomRegistry({ random });
+  const rooms = createRoomRegistry({ random, clock });
 
   return {
     accept(connection: Connection): ConnectionHandler {

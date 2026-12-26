@@ -10,12 +10,14 @@ import {
   type RoomSnapshot,
   type RoomState,
 } from "@uno/shared";
-import type { Session } from "./connection.js";
+import type { Clock, Session } from "./connection.js";
 import type { RandomSource } from "./random.js";
 
-// 房间：建房、加入、大厅快照。房间逻辑独立于通路（connection.ts）。
-// 离开、踢人、房主转移、空闲过期删除留给后半；座位上保留着真人当前
-// 绑定的连接（RoomMember.session），接入点见 notes/handoff.md 的「#5 后端 a」。
+// 房间：建房、加入、离开、移除座位、房主转移、断线、空闲过期删除。
+// 房间逻辑独立于通路（connection.ts）；接入点见 notes/handoff.md。
+
+/** 房间空闲多久删除：自创建或最近一次状态变化起算 */
+export const ROOM_IDLE_EXPIRE_MS = 2 * 60 * 60 * 1000;
 
 export const MAX_SEATS = 8;
 export const NICKNAME_MAX_LENGTH = 16;
@@ -50,6 +52,8 @@ interface Room {
   /** 座位按加入顺序排列 */
   members: RoomMember[];
   houseRules: HouseRules;
+  /** 空闲过期定时器的取消函数；每次状态变化重排 */
+  cancelIdleTimer: () => void;
 }
 
 export interface RoomRegistry {
@@ -61,10 +65,11 @@ export interface RoomRegistry {
 
 export interface RoomRegistryOptions {
   random: RandomSource;
+  clock: Clock;
 }
 
 export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
-  const { random } = options;
+  const { random, clock } = options;
   const rooms = new Map<string, Room>();
   let nextPlayerNumber = 0;
 
@@ -150,10 +155,29 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   const sessionRooms = new Map<Session, Room>();
 
   function deleteRoom(room: Room): void {
+    room.cancelIdleTimer();
     rooms.delete(room.code);
     for (const member of room.members) {
       sessionRooms.delete(member.session);
     }
+  }
+
+  /** 空闲过期：向仍在房间里的每位真人提示并删除房间（绑定随之解除） */
+  function expireRoom(room: Room): void {
+    for (const member of room.members) {
+      member.session.send({
+        type: "error",
+        code: ERROR_CODES.ROOM_EXPIRED,
+        message: ROOM_EXPIRED_TEXT,
+      });
+    }
+    deleteRoom(room);
+  }
+
+  /** 每次状态变化（有人加入、离开、被移出，以及将来的改房规等）都重排空闲定时器 */
+  function touchRoom(room: Room): void {
+    room.cancelIdleTimer();
+    room.cancelIdleTimer = clock.setTimeout(() => expireRoom(room), ROOM_IDLE_EXPIRE_MS);
   }
 
   /**
@@ -180,6 +204,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         room.hostPlayerId = earliestHuman.playerId;
       }
     }
+    touchRoom(room);
     broadcastSnapshot(room);
   }
 
@@ -268,9 +293,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       hostPlayerId: member.playerId,
       members: [member],
       houseRules: { stacking: false, sevenZero: false, jumpIn: false },
+      cancelIdleTimer: () => {},
     };
     rooms.set(room.code, room);
     sessionRooms.set(session, room);
+    touchRoom(room);
     session.send({ type: "room_joined", credential: member.credential });
     broadcastSnapshot(room);
   }
@@ -304,6 +331,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     };
     room.members.push(member);
     sessionRooms.set(session, room);
+    touchRoom(room);
     session.send({ type: "room_joined", credential: member.credential });
     broadcastSnapshot(room);
   }
