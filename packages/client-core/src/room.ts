@@ -1,4 +1,9 @@
-import { ERROR_CODES, type ErrorMessage, type RoomSnapshot } from "@uno/shared";
+import {
+  ERROR_CODES,
+  type ErrorMessage,
+  type MatchEvent,
+  type RoomSnapshot,
+} from "@uno/shared";
 import type { UnoClient } from "./client.js";
 import type { CredentialStorage } from "./storage.js";
 
@@ -33,6 +38,13 @@ export interface RoomClient {
   playDrawn(cardId: string): void;
   /** 保留刚摸到的那张牌，回合交给下一位 */
   keepDrawn(): void;
+  /** 已保存的对局事件，按发生顺序；离开或被移出后清空，新对局开始时只保留新对局的 */
+  getMatchEvents(): MatchEvent[];
+  /**
+   * 订阅对局事件：快照附带事件时把累积后的完整列表通知订阅者；
+   * 批次里有开局事件（match_started，新对局开始）时通知的是清掉旧对局后的列表
+   */
+  onMatchEvents(listener: (events: MatchEvent[]) => void): () => void;
   /** 当前房间快照；不在任何房间里时是 undefined */
   getRoom(): RoomSnapshot | undefined;
   /** 订阅房间状态变化（含离开或被移出时变为 undefined），返回取消订阅函数 */
@@ -53,7 +65,9 @@ export interface RoomClient {
 export function createRoomClient(options: RoomClientOptions): RoomClient {
   const { client, credentialStorage } = options;
   let room: RoomSnapshot | undefined;
+  let matchEvents: MatchEvent[] = [];
   const roomListeners = new Set<(next: RoomSnapshot | undefined) => void>();
+  const matchEventListeners = new Set<(events: MatchEvent[]) => void>();
   const errorListeners = new Set<(error: ErrorMessage) => void>();
   const kickedListeners = new Set<() => void>();
   const expiredListeners = new Set<() => void>();
@@ -65,9 +79,11 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     }
   }
 
-  // 房间终结类通知的共用清理：凭据失效、快照清空并通知（快照原本就为空时不重复通知）
+  // 房间终结类通知的共用清理：凭据失效、快照清空并通知（快照原本就为空时不重复通知），
+  // 对局事件一并作废（界面随房间状态消失，不需要单独通知事件订阅者）
   function forgetRoom(): void {
     credentialStorage.clear();
+    matchEvents = [];
     if (room !== undefined) {
       room = undefined;
       notifyRoom(undefined);
@@ -82,6 +98,19 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   client.onMessageType("room_snapshot", (message) => {
     room = message.room;
     notifyRoom(room);
+    // 快照附带的对局事件存下来（每次只有自上次快照以来的新事件，这里累积成完整列表）；
+    // 批次里有开局事件说明新对局开始，旧对局的事件作废
+    const batch = message.events;
+    if (batch === undefined || batch.length === 0) {
+      return;
+    }
+    matchEvents = batch.some((event) => event.type === "match_started")
+      ? [...batch]
+      : [...matchEvents, ...batch];
+    const saved = [...matchEvents];
+    for (const listener of matchEventListeners) {
+      listener(saved);
+    }
   });
 
   client.onMessageType("error", (message) => {
@@ -136,6 +165,7 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     leaveRoom() {
       client.send({ type: "leave_room" });
       credentialStorage.clear();
+      matchEvents = [];
       // 未连接时 send 已丢弃消息，但本地状态照清：离开是玩家的明确意图
       if (room !== undefined) {
         room = undefined;
@@ -162,6 +192,13 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     },
     keepDrawn() {
       client.send({ type: "keep_drawn" });
+    },
+    getMatchEvents: () => [...matchEvents],
+    onMatchEvents(listener) {
+      matchEventListeners.add(listener);
+      return () => {
+        matchEventListeners.delete(listener);
+      };
     },
     getRoom: () => room,
     onRoomChange(listener) {

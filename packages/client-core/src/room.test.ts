@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ErrorMessage, RoomSnapshot } from "@uno/shared";
+import type { ErrorMessage, MatchEvent, RoomSnapshot } from "@uno/shared";
 import { createUnoClient } from "./client.js";
 import { createRoomClient } from "./room.js";
 import type { CredentialStorage } from "./storage.js";
@@ -138,6 +138,87 @@ describe("对局动作", () => {
     rooms.playDrawn("blue-7-2");
     rooms.keepDrawn();
     expect(transport.sent).toEqual([]);
+  });
+});
+
+describe("对局事件", () => {
+  // 事件样本：形状来自 shared 的 MatchEvent（played 带整张牌，drew 只带张数）。
+  const playedRed5 = {
+    type: "played",
+    playerId: "p1",
+    card: { id: "red-5-1", kind: "number", color: "red", value: 5 },
+  };
+  const drewOne = { type: "drew", playerId: "p2", count: 1 };
+  const matchStarted = {
+    type: "match_started",
+    openingCard: { id: "blue-3-1", kind: "number", color: "blue", value: 3 },
+    direction: "forward",
+  };
+
+  // 带或不带 events 字段的快照消息文本
+  function snapshotText(events: unknown[] | undefined): string {
+    const room = {
+      roomCode: "AB2D",
+      state: "match",
+      hostPlayerId: "p1",
+      seats: [{ playerId: "p1", nickname: "阿明", isAi: false, connected: true }],
+      houseRules: { stacking: false, sevenZero: false, jumpIn: false },
+      you: { playerId: "p1" },
+    };
+    return events === undefined
+      ? `{"type":"room_snapshot","room":${JSON.stringify(room)}}`
+      : `{"type":"room_snapshot","room":${JSON.stringify(room)},"events":${JSON.stringify(events)}}`;
+  }
+
+  it("收到带 events 的快照后事件被保存并通知订阅者", () => {
+    const { transport, rooms } = setup();
+    const batches: MatchEvent[][] = [];
+    rooms.onMatchEvents((events) => batches.push(events));
+
+    transport.fireText(snapshotText([playedRed5]));
+    expect(rooms.getMatchEvents()).toEqual([playedRed5]);
+    expect(batches).toEqual([[playedRed5]]);
+  });
+
+  it("多次快照的事件按发生顺序累积，每次通知累积后的完整列表", () => {
+    const { transport, rooms } = setup();
+    const batches: MatchEvent[][] = [];
+    rooms.onMatchEvents((events) => batches.push(events));
+
+    transport.fireText(snapshotText([playedRed5]));
+    transport.fireText(snapshotText([drewOne]));
+    expect(rooms.getMatchEvents()).toEqual([playedRed5, drewOne]);
+    expect(batches).toEqual([[playedRed5], [playedRed5, drewOne]]);
+  });
+
+  it("快照没有 events 字段时不保存也不通知", () => {
+    const { transport, rooms } = setup();
+    const batches: MatchEvent[][] = [];
+    rooms.onMatchEvents((events) => batches.push(events));
+
+    transport.fireText(snapshotText([playedRed5]));
+    transport.fireText(snapshotText(undefined));
+    expect(rooms.getMatchEvents()).toEqual([playedRed5]);
+    expect(batches).toHaveLength(1);
+  });
+
+  it("事件批次里带开局事件（新对局开始）时，旧对局的事件被清掉", () => {
+    const { transport, rooms } = setup();
+    transport.fireText(snapshotText([playedRed5, drewOne]));
+
+    transport.fireText(snapshotText([matchStarted]));
+    expect(rooms.getMatchEvents()).toEqual([matchStarted]);
+  });
+
+  it("离开房间和被移出后事件被清空", () => {
+    const { transport, rooms } = setup();
+    transport.fireText(snapshotText([playedRed5]));
+    rooms.leaveRoom();
+    expect(rooms.getMatchEvents()).toEqual([]);
+
+    transport.fireText(snapshotText([playedRed5]));
+    transport.fireText('{"type":"kicked"}');
+    expect(rooms.getMatchEvents()).toEqual([]);
   });
 });
 
