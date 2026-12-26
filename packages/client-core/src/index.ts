@@ -23,6 +23,7 @@ export type {
 } from "@uno/shared";
 export type { CredentialStorage, RoomStorage } from "./storage.js";
 export type { Transport, TransportHandler } from "./transport.js";
+export { playableCardIds } from "./playableCards.js";
 export { createClockSync } from "./clockSync.js";
 export type { ClockSync } from "./clockSync.js";
 export {

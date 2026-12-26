@@ -1,8 +1,9 @@
-import type { Card, MatchView } from "@uno/client-core";
+import { playableCardIds, type Card, type MatchView } from "@uno/client-core";
 
 // 牌桌操作区的纯函数：我的手牌每张是什么状态、此刻该显示哪些操作。
 // 输入只有对局视图和「我是谁」，与连接状态无关——按钮和手牌点击的
 // 可用性（未连接时禁用）由组件按连接状态再加一层。
+// 「哪些牌可以出」的计算在 client-core（playableCardIds），这里只做显示状态。
 
 /** 手牌卡面的显示状态：与 CardFace 的 state 取值一致 */
 export type HandCardState = "playable" | "dimmed" | "normal";
@@ -27,11 +28,7 @@ export function handCardStates(
   // 我能跳的牌的 play（和抓 UNO），能跳就高亮这些牌、其余变暗；不能跳
   // （窗口不可跳或没有 play 动作）时手牌维持原样，不打扰等待
   if (match.phase === "response_window") {
-    const playable = new Set(
-      match.legalActions
-        .filter((action) => action.type === "play")
-        .map((action) => action.cardId),
-    );
+    const playable = playableCardIds(match);
     const canJump = match.responseWindow?.jumpIn === true && playable.size > 0;
     for (const card of match.hand) {
       states.set(
@@ -47,11 +44,7 @@ export function handCardStates(
   }
   const myTurn = match.currentPlayerId === meId;
   if (myTurn && match.phase === "awaiting_play") {
-    const playable = new Set(
-      match.legalActions
-        .filter((action) => action.type === "play")
-        .map((action) => action.cardId),
-    );
+    const playable = playableCardIds(match);
     for (const card of match.hand) {
       states.set(card.id, playable.has(card.id) ? "playable" : "dimmed");
     }
@@ -67,11 +60,7 @@ export function handCardStates(
     match.phase === "awaiting_draw_response" &&
     match.pendingDraw !== undefined
   ) {
-    const stackable = new Set(
-      match.legalActions
-        .filter((action) => action.type === "stack")
-        .map((action) => action.cardId),
-    );
+    const stackable = playableCardIds(match);
     for (const card of match.hand) {
       states.set(card.id, stackable.has(card.id) ? "playable" : "dimmed");
     }
