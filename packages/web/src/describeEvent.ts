@@ -1,4 +1,4 @@
-import type { MatchEvent } from "@uno/client-core";
+import type { Color, MatchEvent } from "@uno/client-core";
 import { cardFaceLabel } from "./cardFaceLabel";
 
 // 昵称来源的形状：房间快照的 seats 就满足（RoomSeat 多出的字段不影响）。
@@ -33,6 +33,14 @@ function directionText(direction: "forward" | "backward"): string {
   return direction === "forward" ? "正向" : "反向";
 }
 
+// 颜色中文名（与牌桌、卡面标签里的映射同值，各自独立，暂不互相依赖）。
+const COLOR_NAMES: Record<Color, string> = {
+  red: "红色",
+  yellow: "黄色",
+  green: "绿色",
+  blue: "蓝色",
+};
+
 /**
  * 把一条对局事件翻译成一句简体中文提示。
  * 牌的说法与卡面无障碍标签一致（cardFaceLabel）；术语按 GLOSSARY.md。
@@ -57,6 +65,8 @@ export function describeEvent(
       return `${playerName(event.playerId, nicknames, meId)} 被跳过`;
     case "direction_reversed":
       return `出牌方向反转，现在${directionText(event.direction)}`;
+    case "color_chosen":
+      return `${playerName(event.playerId, nicknames, meId)} 选择了 ${COLOR_NAMES[event.color]}`;
     case "finished":
       return `${playerName(event.winnerId, nicknames, meId)} 获胜`;
     default:
