@@ -18,6 +18,8 @@ export default function HomePage() {
   const setNickname = useProfileStore((state) => state.setNickname);
   const error = useRoomStore((state) => state.error);
   const clearError = useRoomStore((state) => state.clearError);
+  const kicked = useRoomStore((state) => state.kicked);
+  const setKicked = useRoomStore((state) => state.setKicked);
   const [roomCodeInput, setRoomCodeInput] = useState("");
 
   const connected = status === "connected";
@@ -26,6 +28,7 @@ export default function HomePage() {
 
   function handleCreateRoom() {
     clearError();
+    setKicked(false);
     const trimmed = nickname.trim();
     roomClient.createRoom(trimmed === "" ? undefined : trimmed);
   }
@@ -80,6 +83,11 @@ export default function HomePage() {
       >
         加入
       </button>
+      {kicked && (
+        <p className={styles.error} role="alert">
+          你已被房主移出房间
+        </p>
+      )}
       {error && (
         <p className={styles.error} role="alert">
           {error.message}

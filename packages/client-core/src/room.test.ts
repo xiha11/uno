@@ -67,6 +67,12 @@ describe("房间动作", () => {
     ]);
   });
 
+  it("移出座位发出 remove_seat，带上目标 playerId", () => {
+    const { transport, rooms } = setup();
+    rooms.removeSeat("p3");
+    expect(transport.sent).toEqual(['{"type":"remove_seat","playerId":"p3"}']);
+  });
+
   it("未连接时建房和加入的消息被丢弃", () => {
     const clock = createFakeClock();
     const transport = new FakeTransport(clock);
@@ -140,6 +146,25 @@ describe("凭据与房间状态", () => {
     expect(transport.sent).toEqual([]);
     expect(credentialStorage.read()).toBeUndefined();
     expect(rooms.getRoom()).toBeUndefined();
+  });
+
+  it("被移出时收到 kicked，凭据被清除、房间状态被清空并通知订阅者", () => {
+    const { transport, rooms, credentialStorage } = setup();
+    transport.fireText('{"type":"room_joined","credential":"cred-1"}');
+    transport.fireText(
+      '{"type":"room_snapshot","room":{"roomCode":"AB2D","state":"lobby","hostPlayerId":"p1","seats":[{"playerId":"p1","nickname":"阿明","isAi":false}],"houseRules":{"stacking":false,"sevenZero":false,"jumpIn":false},"you":{"playerId":"p1"}}}',
+    );
+    expect(credentialStorage.read()).toBe("cred-1");
+    const updates: Array<RoomSnapshot | undefined> = [];
+    rooms.onRoomChange((room) => updates.push(room));
+    const kicks: Array<undefined> = [];
+    rooms.onKicked(() => kicks.push(undefined));
+
+    transport.fireText('{"type":"kicked"}');
+    expect(credentialStorage.read()).toBeUndefined();
+    expect(rooms.getRoom()).toBeUndefined();
+    expect(updates).toEqual([undefined]);
+    expect(kicks).toHaveLength(1);
   });
 });
 

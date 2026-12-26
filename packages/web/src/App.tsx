@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { unoClient } from "./unoClient";
 import { navigateToHash } from "./hashNavigate";
-import { parseHash, ROOM_HASH, type Route } from "./router";
+import { HOME_HASH, parseHash, ROOM_HASH, type Route } from "./router";
 import { useRoomStore } from "./roomStore";
 import HomePage from "./HomePage";
 import JoinPage from "./JoinPage";
@@ -10,7 +10,7 @@ import styles from "./App.module.css";
 import { gameName } from "./config";
 
 // 应用壳：极简 hash 路由（任务书已定，不引入路由库）。
-// 建房或加入成功（房间快照到达）后进入房间页；离开页面时清掉错误提示。
+// 建房或加入成功（房间快照到达）后进入房间页；被移出后回首页；离开页面时清掉错误提示。
 
 function useHashRoute(): Route {
   const [route, setRoute] = useState<Route>(() =>
@@ -29,7 +29,9 @@ function useHashRoute(): Route {
 export default function App() {
   const route = useHashRoute();
   const room = useRoomStore((state) => state.room);
+  const kicked = useRoomStore((state) => state.kicked);
   const clearError = useRoomStore((state) => state.clearError);
+  const setKicked = useRoomStore((state) => state.setKicked);
 
   useEffect(() => {
     unoClient.start();
@@ -41,9 +43,20 @@ export default function App() {
     }
   }, [room, route.page]);
 
+  // 被房主移出：房间状态已被核心清掉，这里回首页显示提示
+  useEffect(() => {
+    if (kicked && route.page !== "home") {
+      navigateToHash(HOME_HASH);
+    }
+  }, [kicked, route.page]);
+
   useEffect(() => {
     clearError();
-  }, [route, clearError]);
+    // 提示只在首页停留；由被踢导航触发的那次路由变化落在首页，不清掉提示
+    if (route.page !== "home") {
+      setKicked(false);
+    }
+  }, [route, clearError, setKicked]);
 
   return (
     <main className={styles.app}>

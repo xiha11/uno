@@ -30,3 +30,7 @@ roomClient.onRoomChange((room) => {
 roomClient.onError((error) => {
   useRoomStore.getState().setError(error);
 });
+
+roomClient.onKicked(() => {
+  useRoomStore.getState().setKicked(true);
+});

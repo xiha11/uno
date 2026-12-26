@@ -1,18 +1,9 @@
-import type { ClientMessage, ErrorMessage, RoomSnapshot } from "@uno/shared";
+import type { ErrorMessage, RoomSnapshot } from "@uno/shared";
 import type { UnoClient } from "./client.js";
 import type { CredentialStorage } from "./storage.js";
 
-// 房间状态与动作：建房、加入、离开，凭据保存与大厅快照订阅。
+// 房间状态与动作：建房、加入、离开、移出座位，凭据保存与大厅快照订阅。
 // 建立在 UnoClient 的收发之上；本模块不感知平台，测试用假传输和假存储（见 testing.ts）。
-
-/**
- * 离开房间的消息。
- * shared 的协议表要到「#5 后端 b」才补上这个类型（两段并行开发），
- * 先在本包按最终线上形状声明；后端落地后应改为从 @uno/shared 导入并删除本声明。
- */
-export interface LeaveRoomMessage {
-  type: "leave_room";
-}
 
 export interface RoomClientOptions {
   /** 底层连接客户端；发送沿用其语义（未连接时丢弃） */
@@ -28,10 +19,14 @@ export interface RoomClient {
   joinRoom(roomCode: string, nickname?: string): void;
   /** 请求离开房间；无论连接与否都清除本机凭据和房间状态 */
   leaveRoom(): void;
+  /** 房主移出一个座位（对真人是移出房间）；服务器校验房主身份，非房主收到错误 */
+  removeSeat(playerId: string): void;
   /** 当前房间快照；不在任何房间里时是 undefined */
   getRoom(): RoomSnapshot | undefined;
-  /** 订阅房间状态变化（含离开时变为 undefined），返回取消订阅函数 */
+  /** 订阅房间状态变化（含离开或被移出时变为 undefined），返回取消订阅函数 */
   onRoomChange(listener: (room: RoomSnapshot | undefined) => void): () => void;
+  /** 订阅被房主移出（kicked）；与主动离开区分开，界面据此提示并回首页 */
+  onKicked(listener: () => void): () => void;
   /** 订阅服务器拒绝等错误消息（房间码不存在、房间已满等），返回取消订阅函数 */
   onError(listener: (error: ErrorMessage) => void): () => void;
 }
@@ -41,6 +36,7 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   let room: RoomSnapshot | undefined;
   const roomListeners = new Set<(next: RoomSnapshot | undefined) => void>();
   const errorListeners = new Set<(error: ErrorMessage) => void>();
+  const kickedListeners = new Set<() => void>();
 
   function notifyRoom(next: RoomSnapshot | undefined): void {
     for (const listener of roomListeners) {
@@ -64,27 +60,35 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     }
   });
 
-  function send(message: ClientMessage | LeaveRoomMessage): void {
-    client.send(message);
-  }
+  client.onMessageType("kicked", () => {
+    // 被移出后凭据失效：清掉，之后可以凭房间码再次加入
+    credentialStorage.clear();
+    if (room !== undefined) {
+      room = undefined;
+      notifyRoom(undefined);
+    }
+    for (const listener of kickedListeners) {
+      listener();
+    }
+  });
 
   return {
     createRoom(nickname) {
-      send(
+      client.send(
         nickname === undefined
           ? { type: "create_room" }
           : { type: "create_room", nickname },
       );
     },
     joinRoom(roomCode, nickname) {
-      send(
+      client.send(
         nickname === undefined
           ? { type: "join_room", roomCode }
           : { type: "join_room", roomCode, nickname },
       );
     },
     leaveRoom() {
-      send({ type: "leave_room" });
+      client.send({ type: "leave_room" });
       credentialStorage.clear();
       // 未连接时 send 已丢弃消息，但本地状态照清：离开是玩家的明确意图
       if (room !== undefined) {
@@ -92,11 +96,20 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
         notifyRoom(undefined);
       }
     },
+    removeSeat(playerId) {
+      client.send({ type: "remove_seat", playerId });
+    },
     getRoom: () => room,
     onRoomChange(listener) {
       roomListeners.add(listener);
       return () => {
         roomListeners.delete(listener);
+      };
+    },
+    onKicked(listener) {
+      kickedListeners.add(listener);
+      return () => {
+        kickedListeners.delete(listener);
       };
     },
     onError(listener) {

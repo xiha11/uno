@@ -5,13 +5,14 @@ import { gameName } from "./config";
 import { navigateToHash } from "./hashNavigate";
 import { HOME_HASH } from "./router";
 import { buildJoinLink } from "./joinLink";
+import { canRemoveSeat } from "./seatActions";
 import { useRoomStore } from "./roomStore";
 import { roomClient } from "./unoClient";
 import appStyles from "./App.module.css";
 import styles from "./Room.module.css";
 
 // 大厅房间页：房间码、加入链接与复制、座位列表（按加入顺序，空位补齐到 8）、
-// 当前房规（只读）、离开。踢人与被踢提示属于 #5 前端后半。
+// 当前房规（只读）、离开；房主可以移出其他座位。被踢的提示与回首页在 App 与首页。
 
 const MAX_SEATS = 8;
 
@@ -115,6 +116,15 @@ export default function RoomPage() {
                 {badge}
               </span>
             ))}
+            {canRemoveSeat(room, seat) && (
+              <button
+                type="button"
+                className={styles.removeSeatButton}
+                onClick={() => roomClient.removeSeat(seat.playerId)}
+              >
+                移出
+              </button>
+            )}
           </li>
         ))}
         {Array.from({ length: emptySeatCount }, (_, index) => (

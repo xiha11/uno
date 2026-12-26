@@ -1,6 +1,5 @@
 export {
   createRoomClient,
-  type LeaveRoomMessage,
   type RoomClient,
   type RoomClientOptions,
 } from "./room.js";
