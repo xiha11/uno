@@ -15,7 +15,13 @@ export interface ClockSync {
 }
 
 export function createClockSync({ clock }: { clock: Clock }): ClockSync {
-  let offsetMs = 0; // 服务器时钟 − 本地时钟
+  // 服务器时钟 − 本地时钟的估计值。单向时间戳的观测偏移 = 真实偏移 − 途中延迟，
+  // 只会是真实偏移的下界，延迟越大越偏小；所以第一条样本无条件采纳，
+  // 之后取历史观测里的最大值——估计随采样单调逼近真实偏移（可正可负），
+  // 一条途中耽搁的消息不会把估计拉差。
+  // 没收到过 serverTime 时保持 0，now() 即本地时钟。
+  let offsetMs = 0;
+  let calibrated = false;
 
   function estimatedNow(): number {
     return clock.now() + offsetMs;
@@ -23,7 +29,11 @@ export function createClockSync({ clock }: { clock: Clock }): ClockSync {
 
   return {
     onServerTime(serverTime) {
-      offsetMs = serverTime - clock.now();
+      const offset = serverTime - clock.now();
+      if (!calibrated || offset > offsetMs) {
+        offsetMs = offset;
+        calibrated = true;
+      }
     },
     now: estimatedNow,
     remainingMs(deadline) {

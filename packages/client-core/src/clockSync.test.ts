@@ -26,4 +26,24 @@ describe("时钟同步", () => {
     expect(sync.now()).toBe(997_000);
     expect(sync.remainingMs(998_500)).toBe(1_500);
   });
+
+  it("多次采样后取观测到的最大偏移，途中耽搁的消息不会拉低估计", () => {
+    const clock = createFakeClock(1_000_000);
+    const sync = createClockSync({ clock });
+    sync.onServerTime(1_005_000); // 偏移 +5000，几乎零延迟的一条
+    clock.advance(1_000);
+    sync.onServerTime(1_005_200); // 发出时服务器 1_005_200，路上耽搁了 800ms → 偏移只有 +4200
+    expect(sync.now()).toBe(1_006_000); // 仍按 +5000 估：1_001_000 + 5000
+    clock.advance(4_000);
+    expect(sync.now()).toBe(1_010_000);
+  });
+
+  it("更好（偏移更大）的样本到来时更新估计", () => {
+    const clock = createFakeClock(1_000_000);
+    const sync = createClockSync({ clock });
+    sync.onServerTime(1_005_000); // 偏移 +5000
+    clock.advance(2_000);
+    sync.onServerTime(1_007_500); // 偏移 +5500，这条延迟更小、更准
+    expect(sync.now()).toBe(1_007_500); // 1_002_000 + 5500
+  });
 });
