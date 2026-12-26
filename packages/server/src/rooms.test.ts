@@ -2096,6 +2096,8 @@ describe("质疑", () => {
         success: false,
       },
       { type: "drew", playerId: guestPlayerId, count: 6 },
+      // 质疑失败失去回合：规则引擎在这条路径上补发了被跳过的事件
+      { type: "skipped", playerId: guestPlayerId },
     ]);
     // 质疑者摸 6 张并失去回合：两人局轮到出 +4 的房主
     expect(afterChallenge.match?.phase).toBe("awaiting_play");

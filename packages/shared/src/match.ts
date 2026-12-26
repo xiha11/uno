@@ -1928,7 +1928,13 @@ function challengeDrawFour(state: MatchState): MatchResult {
       rng: outcome.rng,
       currentPlayerIndex: advanceTurn(state),
     }),
-    events: [challengedEvent, drawEvent],
+    // 质疑失败除了摸牌还失去回合：带被跳过的质疑者，界面能显示「被跳过」的
+    // 结果（对局结束的分支没有下一位，不发）
+    events: [
+      challengedEvent,
+      drawEvent,
+      { type: "skipped", playerId: challengerId },
+    ],
   };
 }
 

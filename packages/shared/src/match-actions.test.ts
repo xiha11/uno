@@ -558,6 +558,8 @@ describe("质疑", () => {
         success: false,
       },
       { type: "drew", playerId: "p2", count: 6 },
+      // 质疑失败还失去回合：事件带被跳过的质疑者，界面的最近动作能接上「被跳过」
+      { type: "skipped", playerId: "p2" },
     ]);
     const view = getView(result.match, "p1");
     // 质疑者失去回合，两人对局里轮到他的下一位（即出 +4 的 p1）
@@ -2816,6 +2818,7 @@ describe("房规叠加：叠加链上的质疑", () => {
         success: false,
       },
       { type: "drew", playerId: "p1", count: 10 },
+      { type: "skipped", playerId: "p1" },
     ]);
     const view = getView(result.match, "p1");
     // 质疑者失去回合，两人对局里轮到他的下一位（出 +4 的 p2）
