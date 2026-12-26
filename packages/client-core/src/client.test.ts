@@ -3,7 +3,7 @@ import type { ErrorMessage, ServerMessage } from "@uno/shared";
 import { createUnoClient, type ConnectionStatus } from "./client.js";
 import { createFakeClock, FakeTransport } from "./testing.js";
 
-// 抖动随机数固定取 1：实际间隔等于未抖动的基准值（1 秒起步、逐次翻倍、30 秒封顶），
+// 抖动随机数固定取 1：实际间隔等于未抖动的基准值（0.5 秒起步、逐次翻倍、5 秒封顶），
 // 让退避序列可以逐毫秒断言。
 function setupClient() {
   const clock = createFakeClock();
@@ -89,7 +89,7 @@ describe("自动重连", () => {
     transport.fireOpen();
     transport.fireClose();
     expect(client.getStatus()).toBe("reconnecting");
-    clock.advance(999);
+    clock.advance(499);
     expect(transport.connectTimes).toHaveLength(1);
     clock.advance(1);
     expect(transport.connectTimes).toHaveLength(2);
@@ -97,7 +97,7 @@ describe("自动重连", () => {
     expect(client.getStatus()).toBe("connected");
   });
 
-  it("重连间隔逐次翻倍且不超过 30 秒上限", () => {
+  it("重连间隔逐次翻倍且不超过 5 秒上限", () => {
     const { clock, transport, client } = setupClient();
     client.start();
     transport.fireOpen();
@@ -109,11 +109,11 @@ describe("自动重连", () => {
       gaps.push((transport.connectTimes.at(-1) as number) - closedAt);
     }
     expect(gaps).toEqual([
-      1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000,
+      500, 1_000, 2_000, 4_000, 5_000, 5_000, 5_000, 5_000,
     ]);
   });
 
-  it("重连成功后计数清零，下次断开从 1 秒重新退避", () => {
+  it("重连成功后计数清零，下次断开从 0.5 秒重新退避", () => {
     const { clock, transport, client } = setupClient();
     client.start();
     transport.fireOpen();
@@ -124,7 +124,7 @@ describe("自动重连", () => {
     const before = transport.connectTimes.length;
     transport.fireOpen();
     transport.fireClose();
-    clock.advance(999);
+    clock.advance(499);
     expect(transport.connectTimes).toHaveLength(before);
     clock.advance(1);
     expect(transport.connectTimes).toHaveLength(before + 1);
@@ -141,6 +141,68 @@ describe("自动重连", () => {
     transport.fireOpen();
     expect(client.getStatus()).toBe("connected");
     expect(reconnections).toHaveLength(1);
+  });
+});
+
+describe("立刻重连", () => {
+  it("等待重连期间调用：跳过剩余等待马上发起连接，连上后照常通知重连成功", () => {
+    const { clock, transport, client } = setupClient();
+    const reconnections: Array<undefined> = [];
+    client.onReconnected(() => reconnections.push(undefined));
+    client.start();
+    transport.fireOpen();
+    transport.fireClose();
+    expect(client.getStatus()).toBe("reconnecting");
+    // 首次重连间隔 0.5 秒，还没到期就调用
+    clock.advance(100);
+    expect(transport.connectTimes).toHaveLength(1);
+    client.reconnectNow();
+    expect(transport.connectTimes).toHaveLength(2);
+    expect(client.getStatus()).toBe("reconnecting");
+    // 等待中的定时器已取消：到点不再多发一次连接
+    clock.advance(60_000);
+    expect(transport.connectTimes).toHaveLength(2);
+    transport.fireOpen();
+    expect(client.getStatus()).toBe("connected");
+    expect(reconnections).toHaveLength(1);
+  });
+
+  it("已连接时调用不做任何事", () => {
+    const { transport, client } = setupClient();
+    client.start();
+    transport.fireOpen();
+    client.reconnectNow();
+    expect(transport.connectTimes).toHaveLength(1);
+    expect(client.getStatus()).toBe("connected");
+  });
+
+  it("重连间隔已到期、连接已在途时调用不做任何事（不重复连接）", () => {
+    const { clock, transport, client } = setupClient();
+    client.start();
+    transport.fireOpen();
+    transport.fireClose();
+    clock.advance(500);
+    expect(transport.connectTimes).toHaveLength(2);
+    client.reconnectNow();
+    expect(transport.connectTimes).toHaveLength(2);
+  });
+
+  it("未连接（还没启动）时调用不做任何事", () => {
+    const { transport, client } = setupClient();
+    client.reconnectNow();
+    expect(transport.connectTimes).toHaveLength(0);
+  });
+
+  it("等待重连期间主动关闭后调用不再发起连接", () => {
+    const { clock, transport, client } = setupClient();
+    client.start();
+    transport.fireOpen();
+    transport.fireClose();
+    client.close();
+    clock.advance(100);
+    client.reconnectNow();
+    expect(transport.connectTimes).toHaveLength(1);
+    expect(client.getStatus()).toBe("disconnected");
   });
 });
 
