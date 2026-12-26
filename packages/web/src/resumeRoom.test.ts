@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { RoomSnapshot } from "@uno/client-core";
 import { shouldReconnect } from "@uno/client-core";
 
-// 刷新恢复的判定：这个标签页要不要直接回到房间页（reconnect 由核心层在连接
-// 建立时自动发，用的是同一个判定函数——room/credential 是当前标签页持久化的内容）。
+// 刷新后要不要直接回房间页的判定（reconnect 由核心层在连接建立时自动发，
+// 用的是同一个判定函数——room/credential 是当前标签页持久化的内容）。
 
 function persistedRoom(): RoomSnapshot {
   return {
@@ -24,8 +24,8 @@ function persistedRoom(): RoomSnapshot {
   };
 }
 
-describe("刷新恢复的判定", () => {
-  it("持久化的房间和凭据都在时恢复，直接回房间页", () => {
+describe("刷新后要不要直接回房间页", () => {
+  it("持久化的房间和凭据都在时直接回房间页", () => {
     expect(
       shouldReconnect({
         room: persistedRoom(),
@@ -35,7 +35,7 @@ describe("刷新恢复的判定", () => {
     ).toBe(true);
   });
 
-  it("有房间无凭据不恢复（被移出或过期后凭据已清）", () => {
+  it("有房间无凭据不回房间页（被移出或过期后凭据已清）", () => {
     expect(
       shouldReconnect({
         room: persistedRoom(),
@@ -45,7 +45,7 @@ describe("刷新恢复的判定", () => {
     ).toBe(false);
   });
 
-  it("有凭据无房间不恢复（快照还没存过就刷新）", () => {
+  it("有凭据无房间不回房间页（快照还没存过就刷新）", () => {
     expect(
       shouldReconnect({
         room: undefined,
@@ -55,7 +55,7 @@ describe("刷新恢复的判定", () => {
     ).toBe(false);
   });
 
-  it("主动离开过不恢复", () => {
+  it("主动离开过不回房间页", () => {
     expect(
       shouldReconnect({
         room: persistedRoom(),

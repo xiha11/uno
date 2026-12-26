@@ -18,7 +18,7 @@ interface RoomStoreState {
   room: RoomSnapshot | undefined;
   /** 已收到的对局事件（累积、按发生顺序），传给牌桌的最近动作提示 */
   matchEvents: MatchEvent[];
-  /** 回合剩余毫秒数（client-core 每秒更新）；null 表示不计时，界面不显示倒计时 */
+  /** 回合剩余毫秒数（client-core 每秒更新）；null 表示不计时，界面不显示剩余时间 */
   turnRemainingMs: number | null;
   /** 房间链路的连接状态：已连接、断线重试中、已连上在等快照（回到座位中）、还没连上 */
   linkState: RoomLinkState;

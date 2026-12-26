@@ -15,6 +15,8 @@ import { seatBadges } from "./seatBadges";
 import { emptyRoomView, roomPageView } from "./roomPageView";
 import { useRoomStore } from "./roomStore";
 import { credentialStorage, roomClient, roomStorage } from "./unoClient";
+import { useSubmit } from "./useSubmit";
+import ErrorText from "./ErrorText";
 import MatchTable from "./MatchTable";
 import appStyles from "./App.module.css";
 import styles from "./Room.module.css";
@@ -37,13 +39,12 @@ export default function RoomPage() {
   const room = useRoomStore((state) => state.room);
   const matchEvents = useRoomStore((state) => state.matchEvents);
   const linkState = useRoomStore((state) => state.linkState);
-  const error = useRoomStore((state) => state.error);
   const clearError = useRoomStore((state) => state.clearError);
   const pendingSubmit = useRoomStore((state) => state.pendingSubmit);
-  const setPendingSubmit = useRoomStore((state) => state.setPendingSubmit);
   // 链路就绪（已连接且不在「回到座位」途中）才允许对服务器操作
   const linkConnected = linkState === "connected";
   const hint = linkHint(linkState);
+  const submit = useSubmit();
   const [copyState, setCopyState] = useState<CopyState>("idle");
 
   useEffect(() => {
@@ -94,9 +95,7 @@ export default function RoomPage() {
 
   // 在途保护：发出后禁用，收到快照或错误、或连接断开时由 unoClient.ts 桥接处解除
   function handleRematch() {
-    clearError();
-    setPendingSubmit(true);
-    roomClient.rematch();
+    submit(() => roomClient.rematch());
   }
 
   const view = roomPageView(room);
@@ -133,11 +132,7 @@ export default function RoomPage() {
         >
           离开
         </button>
-        {error && (
-          <p className={appStyles.error} role="alert">
-            {error.message}
-          </p>
-        )}
+        <ErrorText />
       </section>
     );
   }
@@ -159,11 +154,7 @@ export default function RoomPage() {
           onRematch={handleRematch}
           onLeave={handleLeave}
         />
-        {error && (
-          <p className={appStyles.error} role="alert">
-            {error.message}
-          </p>
-        )}
+        <ErrorText />
       </section>
     );
   }
@@ -188,15 +179,11 @@ export default function RoomPage() {
 
   // 在途保护：发出后禁用，收到快照或错误、或连接断开时由 unoClient.ts 桥接处解除
   function handleAddAi() {
-    clearError();
-    setPendingSubmit(true);
-    roomClient.addAi();
+    submit(() => roomClient.addAi());
   }
 
   function handleStartMatch() {
-    clearError();
-    setPendingSubmit(true);
-    roomClient.startMatch();
+    submit(() => roomClient.startMatch());
   }
 
   // 在途保护：发出后禁用，收到新快照或错误、或连接断开时由 unoClient.ts 桥接处解除；
@@ -206,12 +193,12 @@ export default function RoomPage() {
     if (room === undefined) {
       return;
     }
-    clearError();
-    setPendingSubmit(true);
-    roomClient.setHouseRules({
-      ...room.houseRules,
-      [key]: !room.houseRules[key],
-    });
+    submit(() =>
+      roomClient.setHouseRules({
+        ...room.houseRules,
+        [key]: !room.houseRules[key],
+      }),
+    );
   }
 
   // 大厅用紧凑面板（座位两列、房规一行，见 Room.module.css 的 .lobby），
@@ -334,11 +321,7 @@ export default function RoomPage() {
       <button type="button" className={appStyles.button} onClick={handleLeave}>
         离开
       </button>
-      {error && (
-        <p className={appStyles.error} role="alert">
-          {error.message}
-        </p>
-      )}
+      <ErrorText />
     </section>
   );
 }

@@ -11,7 +11,7 @@ function sameEvent(a: MatchEvent, b: MatchEvent): boolean {
 
 /**
  * 事件列表里刚到的部分：本次列表相对上一次新增的事件，按发生顺序。
- * 事件列表按发生顺序累积（快照逐批追加）；「再来一局」重开新对局时新列表
+ * 事件列表按发生顺序累积（快照逐批追加）；「再来一局」开始新对局时新列表
  * 不接在旧列表后面——按最长公共前缀找分叉点，分叉之后的全算新到的。
  * 事件都是纯数据，按值比较。两份入参都不修改。
  */
@@ -25,6 +25,26 @@ export function incomingEvents(
     prefix += 1;
   }
   return current.slice(prefix);
+}
+
+/**
+ * 消费事件列表（纯函数）：已消费列表 + 最新列表 → 刚到的批次与推进后的已消费列表。
+ * 牌桌与最近动作提示都持有已消费列表（useRef）：事件列表每次变化调用一次，
+ * 先分发返回的 incoming，再把返回的 consumed 存回 ref。events 还没到
+ * （undefined）视为还没有列表、批次为空；两个入参都不修改。
+ */
+export function consumeEvents(
+  consumed: ReadonlyArray<MatchEvent> | undefined,
+  events: ReadonlyArray<MatchEvent> | undefined,
+): {
+  incoming: ReadonlyArray<MatchEvent>;
+  consumed: ReadonlyArray<MatchEvent>;
+} {
+  const current = events ?? [];
+  return {
+    incoming: incomingEvents(consumed ?? [], current),
+    consumed: current,
+  };
 }
 
 /** 出牌者相对桌心的方位，决定弃牌堆顶新牌滑入动画的来向 */

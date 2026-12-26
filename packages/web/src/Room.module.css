@@ -47,7 +47,7 @@
    内部各段的最小高度之和超出）时超出部分照旧整页滚动。
    之前用 min-height: calc(100vh - var(--uno-room-chrome))，写死的框架高度
    比实际矮 27px，1280×720 整页出滚动条、「离开」按钮下沿被裁。
-   宽度上限 72rem，8 人局座位沿桌沿摆得更开、互不重叠 */
+   宽度上限 72rem，8 个座位沿桌沿摆得更开、互不重叠 */
 .matchView {
   display: flex;
   flex-direction: column;

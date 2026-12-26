@@ -7,6 +7,7 @@ import { useProfileStore } from "./profileStore";
 import { normalizeRoomCode, ROOM_CODE_LENGTH } from "./roomCode";
 import { useRoomStore } from "./roomStore";
 import ConnectionStatusText from "./ConnectionStatusText";
+import ErrorText from "./ErrorText";
 import { roomClient } from "./unoClient";
 import styles from "./App.module.css";
 
@@ -17,7 +18,6 @@ export default function JoinPage({ roomCode }: { roomCode: string }) {
   const status = useConnectionStore((state) => state.status);
   const nickname = useProfileStore((state) => state.nickname);
   const setNickname = useProfileStore((state) => state.setNickname);
-  const error = useRoomStore((state) => state.error);
   const clearError = useRoomStore((state) => state.clearError);
   const pendingSubmit = useRoomStore((state) => state.pendingSubmit);
   const setPendingSubmit = useRoomStore((state) => state.setPendingSubmit);
@@ -37,8 +37,8 @@ export default function JoinPage({ roomCode }: { roomCode: string }) {
     setSoloStep("idle");
     // 在途保护：提交后禁用，收到房间快照或错误、或连接断开时由桥接处解除
     setPendingSubmit(true);
-    const trimmed = nickname.trim();
-    roomClient.joinRoom(code, trimmed === "" ? undefined : trimmed);
+    // 昵称原样发出：服务器会剔除危险字符并去首尾空白，全空白时用随机昵称
+    roomClient.joinRoom(code, nickname);
   }
 
   return (
@@ -84,11 +84,7 @@ export default function JoinPage({ roomCode }: { roomCode: string }) {
       >
         返回首页
       </button>
-      {error && (
-        <p className={styles.error} role="alert">
-          {error.message}
-        </p>
-      )}
+      <ErrorText />
     </section>
   );
 }

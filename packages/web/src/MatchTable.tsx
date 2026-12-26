@@ -4,7 +4,8 @@ import CardFace, { ColorShape } from "./CardFace";
 import { computeSeatPositions } from "./tableSeats";
 import RecentActions from "./RecentActions";
 import { nicknameOf, type NicknameEntry } from "./describeEvent";
-import { dealInDirection, incomingEvents } from "./matchAnimations";
+import { COLOR_NAMES } from "./cardFaceLabel";
+import { consumeEvents, dealInDirection } from "./matchAnimations";
 import type { DealInDirection } from "./matchAnimations";
 import {
   acceptDrawControl,
@@ -19,7 +20,7 @@ import {
   swapTargetControl,
 } from "./matchControls";
 import { unoBadgeSeats } from "./unoBadge";
-import { turnCountdown } from "./turnCountdown";
+import { turnTimer } from "./turnTimer";
 import { useRoomStore } from "./roomStore";
 import { roomClient } from "./unoClient";
 import appStyles from "./App.module.css";
@@ -41,7 +42,7 @@ import styles from "./MatchTable.module.css";
 // 不出任何叠加相关的界面。
 // 响应窗口（issue #16 跳牌）：窗口里能跳的牌同样高亮可点（跳牌就是普通
 // play 消息），操作区显示窗口等待提示（能跳 / 等别人跳 / 等别人回应）；
-// UNO 窗口（issue #13）在同一操作区给出「UNO!」「抓 UNO」按钮。
+// 有 UNO 要报的响应窗口（issue #13）在同一操作区给出「UNO!」「抓 UNO」按钮。
 // 动画只用 CSS：对局开始手牌飞入（match_started）、弃牌堆顶新牌滑入（played）、
 // 方向箭头翻转（direction_reversed），都由快照附带的事件触发；动画期间操作照常可用。
 // 未连接时所有对局操作不可用。回合计时（issue #9）：轮到的玩家座位牌上显示
@@ -59,14 +60,6 @@ interface MatchTableProps {
   events?: ReadonlyArray<MatchEvent>;
 }
 
-// 颜色中文名（界面文案；与 cardFaceLabel 里的映射一致，那边面向读屏标签，暂不互相依赖）
-const COLOR_NAMES: Record<Color, string> = {
-  red: "红色",
-  yellow: "黄色",
-  green: "绿色",
-  blue: "蓝色",
-};
-
 // 选色弹层的四个颜色按钮，按引擎列出 choose_color 的固定顺序（红黄绿蓝）
 const CHOICE_COLORS: ReadonlyArray<Color> = ["red", "yellow", "green", "blue"];
 
@@ -75,47 +68,6 @@ const CHOICE_COLORS: ReadonlyArray<Color> = ["red", "yellow", "green", "blue"];
 const DEAL_ANIMATION_MS = 1200;
 // 我出的那张牌在手牌区保留退出占位的时长（动画 0.35s，稍长留出余量）
 const LEAVING_CARD_MS = 400;
-
-// 当前颜色的形状标记：与卡面一致的四色形状（红=三角、黄=圆、绿=方、蓝=五角星），
-// 灰度下只凭形状可辨。这是界面标记，不是牌面，形状路径独立放在这里。
-function CurrentColorShape({ color }: { color: Color }) {
-  switch (color) {
-    case "red":
-      return (
-        <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
-          <path d="M50 9 L92 85 L8 85 Z" fill="currentColor" />
-        </svg>
-      );
-    case "yellow":
-      return (
-        <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
-          <circle cx="50" cy="50" r="41" fill="currentColor" />
-        </svg>
-      );
-    case "green":
-      return (
-        <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
-          <rect
-            x="11"
-            y="11"
-            width="78"
-            height="78"
-            rx="10"
-            fill="currentColor"
-          />
-        </svg>
-      );
-    case "blue":
-      return (
-        <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
-          <path
-            d="M50 8 L60 38.2 L91.8 38.4 L66.2 57.3 L75.9 87.6 L50 69 L24.1 87.6 L33.8 57.3 L8.2 38.4 L40 38.2 Z"
-            fill="currentColor"
-          />
-        </svg>
-      );
-  }
-}
 
 // 出牌方向箭头：forward 的弧沿屏幕绕行方向画（sweep=1），backward 相反（sweep=0），
 // 两条弧绕行方向相反、箭头落点分别在左、右侧，配合文字可辨。
@@ -192,8 +144,8 @@ export default function MatchTable({
   const stackHint = stackBlockedHint(match, meId, stacking);
   // 轮到我且这次摸牌可质疑：操作区在「摸 N 张」旁显示「质疑」（issue #11）
   const challenge = challengeControl(match, meId);
-  // UNO 窗口（issue #13）：我是出牌者且还没报 →「UNO!」按钮；不是出牌者且
-  // 他还没报 →「抓 UNO」按钮。两者按角色互斥，与跳牌高亮不互斥
+  // 有 UNO 要报的响应窗口（issue #13）：我是出牌者且还没报 →「UNO!」按钮；
+  // 不是出牌者且他还没报 →「抓 UNO」按钮。两者按角色互斥，与跳牌高亮不互斥
   const callUno = callUnoControl(match, meId);
   const catchUno = catchUnoControl(match, meId);
   // 响应窗口（issue #16 跳牌）：窗口期间的等待提示；只有可跳的窗口才有
@@ -202,7 +154,7 @@ export default function MatchTable({
   const unoBadges = unoBadgeSeats(match);
   // 回合计时（issue #9）：client-core 每秒更新的剩余毫秒数；null 表示不计时
   const turnRemainingMs = useRoomStore((state) => state.turnRemainingMs);
-  const countdown = turnCountdown(turnRemainingMs);
+  const turnTimerView = turnTimer(turnRemainingMs);
   // 本地操作提示：点不能出的牌、没轮到等，短暂显示后自动消失
   const [hint, setHint] = useState<string | undefined>(undefined);
   // ===== 动画（issue #19）：都由快照附带的对局事件触发，本身只用 CSS（样式见
@@ -249,8 +201,11 @@ export default function MatchTable({
     if (events === undefined) {
       return;
     }
-    const incoming = incomingEvents(consumedEventsRef.current ?? [], events);
-    consumedEventsRef.current = events;
+    const { incoming, consumed } = consumeEvents(
+      consumedEventsRef.current,
+      events,
+    );
+    consumedEventsRef.current = consumed;
     if (incoming.length === 0) {
       return;
     }
@@ -436,18 +391,18 @@ export default function MatchTable({
                 )}
                 {/* 回合计时（issue #9）：轮到玩家的剩余秒数；醒目档文字加
                     「仅剩」并加粗，不只靠颜色（不计时时不渲染） */}
-                {isCurrent && countdown !== undefined && (
+                {isCurrent && turnTimerView !== undefined && (
                   <span
                     className={
-                      countdown.urgent
-                        ? `${styles.turnCountdown} ${styles.turnCountdownUrgent}`
-                        : styles.turnCountdown
+                      turnTimerView.urgent
+                        ? `${styles.turnTimer} ${styles.turnTimerUrgent}`
+                        : styles.turnTimer
                     }
                   >
-                    {countdown.label}
+                    {turnTimerView.label}
                   </span>
                 )}
-                {/* +2/+4 的被迫摸牌：被指到的就是当前玩家，所有人可见（本段只展示，接受按钮是之后的任务） */}
+                {/* +2/+4 的被迫摸牌：被指到的就是当前玩家，所有人可见（接受按钮在下方操作区，见 drawControl） */}
                 {isCurrent && match.pendingDraw !== undefined && (
                   <span className={styles.drawPendingBadge}>
                     待摸 {match.pendingDraw.count} 张
@@ -496,7 +451,7 @@ export default function MatchTable({
                     styles[`currentColor_${currentColor}`],
                   ].join(" ")}
                 >
-                  <CurrentColorShape color={currentColor} />
+                  <ColorShape color={currentColor} />
                 </div>
                 <p className={styles.infoText}>
                   当前颜色：{COLOR_NAMES[currentColor]}
@@ -668,7 +623,7 @@ export default function MatchTable({
             )}
           </div>
         )}
-        {/* 报 UNO（issue #13）：我打出倒数第二张牌后的 UNO 窗口内还没报时，
+        {/* 报 UNO（issue #13）：我打出倒数第二张牌后的响应窗口内还没报时，
             醒目按钮宣告 UNO；报过（或窗口关闭）按钮消失 */}
         {callUno.kind === "call_uno" && (
           <div className={styles.actionRow}>
@@ -685,7 +640,7 @@ export default function MatchTable({
             </button>
           </div>
         )}
-        {/* 抓 UNO（issue #13）：窗口出牌者没报 UNO 时其他人可举报（罚摸两张）；
+        {/* 抓 UNO（issue #13）：窗口出牌者没报 UNO 时其他人可抓他（罚摸两张）；
             他报过（或窗口关闭）按钮消失。称呼沿用 describeEvent 的昵称函数 */}
         {catchUno.kind === "catch_uno" && (
           <div className={styles.actionRow}>

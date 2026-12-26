@@ -12,7 +12,7 @@ describe("连接状态提示", () => {
     expect(linkHint("offline")).toBe("连接已断开，正在重连…");
   });
 
-  it("连接已恢复、在等快照时提示正在回到座位", () => {
+  it("重新连上、在等快照时提示正在回到座位", () => {
     expect(linkHint("resuming")).toBe("正在回到座位…");
   });
 });

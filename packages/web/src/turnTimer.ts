@@ -4,7 +4,7 @@
 /** 剩多少秒以内算「快没了」，界面换醒目样式（加文字加粗，不只靠颜色） */
 export const URGENT_THRESHOLD_SECONDS = 10;
 
-export interface TurnCountdown {
+export interface TurnTimer {
   /** 剩余秒数（向上取整）；已到截止时间是 0 */
   seconds: number;
   /** 剩 10 秒以内（含 10 秒整），要换醒目样式 */
@@ -14,12 +14,10 @@ export interface TurnCountdown {
 }
 
 /**
- * 剩余毫秒数 → 倒计时内容；null 表示该房间不计时（单人加 AI、轮到 AI 等），
- * 返回 undefined，界面据此不渲染倒计时。
+ * 剩余毫秒数 → 回合计时的显示内容；null 表示该房间不计时（单人加 AI、轮到 AI 等），
+ * 返回 undefined，界面据此不渲染。
  */
-export function turnCountdown(
-  remainingMs: number | null,
-): TurnCountdown | undefined {
+export function turnTimer(remainingMs: number | null): TurnTimer | undefined {
   if (remainingMs === null) {
     return undefined;
   }

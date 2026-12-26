@@ -5,6 +5,7 @@ import {
   type ServerMessage,
 } from "@uno/shared";
 import type { Transport, TransportHandler } from "./transport.js";
+import { subscribe } from "./subscribe.js";
 
 // 无界面核心的连接管理：状态机、自动重连（指数退避）、心跳与消息收发，
 // 全部建立在平台传输接口之上。时间与随机数可注入（见 testing.ts）。
@@ -53,7 +54,7 @@ export const DEFAULT_HEARTBEAT_INTERVAL_MS = 10_000;
 export const DEFAULT_BACKOFF_INITIAL_MS = 1_000;
 export const DEFAULT_BACKOFF_MAX_MS = 30_000;
 
-/** 无界面核心：连接管理与消息收发。建房、加入、对局等消息随后续任务接入。 */
+/** 无界面核心：连接管理与消息收发。协议消息的类型与编解码见 @uno/shared。 */
 export interface UnoClient {
   /** 开始连接并启用自动重连；重复调用没有副作用 */
   start(): void;
@@ -202,16 +203,10 @@ export function createUnoClient(options: UnoClientOptions): UnoClient {
     },
     getStatus: () => status,
     onStatusChange(listener) {
-      statusListeners.add(listener);
-      return () => {
-        statusListeners.delete(listener);
-      };
+      return subscribe(statusListeners, listener);
     },
     onReconnected(listener) {
-      reconnectListeners.add(listener);
-      return () => {
-        reconnectListeners.delete(listener);
-      };
+      return subscribe(reconnectListeners, listener);
     },
     send(message) {
       if (status !== "connected") {
@@ -220,10 +215,7 @@ export function createUnoClient(options: UnoClientOptions): UnoClient {
       transport.send(encodeClientMessage(message));
     },
     onMessage(listener) {
-      messageListeners.add(listener);
-      return () => {
-        messageListeners.delete(listener);
-      };
+      return subscribe(messageListeners, listener);
     },
     onMessageType(type, typedHandler) {
       let handlers = typedHandlers.get(type);

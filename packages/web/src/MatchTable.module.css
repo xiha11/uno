@@ -1,6 +1,6 @@
 /* 牌桌样式（issue #6；布局整理在 issue #19：满屏高度、内部不滚动，见 .matchTable）。
    颜色一律用 App.module.css :root 里 #18 定义的 CSS 变量；
-   桌面宽度优先，手机竖屏的适配由之后的任务做。 */
+   桌面宽度优先，手机竖屏的适配见文件末尾。 */
 
 /* 整体（issue #19 布局整理）：自上而下依次是最近动作一行（高度正好容纳 4 行）、
    桌区（座位围绕中央、弹性占剩余高度）、操作区（固定最小高占位）、手牌一行。
@@ -33,7 +33,7 @@
 }
 
 /* 座位牌紧凑化（issue #19 布局整理）：桌区高度比原来矮，牌子收窄留出桌沿空间，
-   2 到 8 人局沿椭圆互不重叠（椭圆半径不变，见 tableSeats.ts） */
+   2 到 8 个座位沿椭圆互不重叠（椭圆半径不变，见 tableSeats.ts） */
 .seat {
   position: absolute;
   transform: translate(-50%, -50%);
@@ -81,13 +81,13 @@
 }
 
 /* 回合计时（issue #9）：轮到玩家的座位牌上的剩余秒数；醒目档加粗换警示色，
-    且文案本身带「仅剩」二字（见 turnCountdown.ts），不只靠颜色区分 */
-.turnCountdown {
+    且文案本身带「仅剩」二字（见 turnTimer.ts），不只靠颜色区分 */
+.turnTimer {
   font-size: 0.75rem;
   font-weight: 600;
 }
 
-.turnCountdownUrgent {
+.turnTimerUrgent {
   color: var(--uno-color-error);
   font-weight: 700;
 }

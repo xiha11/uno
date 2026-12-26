@@ -10,6 +10,7 @@ import {
 import { realClock, type Clock, type UnoClient } from "./client.js";
 import { createClockSync } from "./clockSync.js";
 import type { CredentialStorage, RoomStorage } from "./storage.js";
+import { subscribe } from "./subscribe.js";
 
 // 房间状态与动作：建房、加入、离开、移出座位，凭据保存与大厅快照订阅；
 // 凭据重连（连接建立时凭持久化的房间和凭据找回座位）与房间链路的连接状态；
@@ -22,7 +23,7 @@ const TURN_TICK_MS = 1000;
 /**
  * 房间链路的连接状态（比底层连接状态更靠近房间语义）：
  * offline 还没连上或连接已关、reconnecting 断线正在重试、
- * resuming 连接已恢复且已发出 reconnect（在等服务器回快照）、connected 就绪。
+ * resuming 已重新连上且已发出 reconnect（在等服务器回快照）、connected 就绪。
  */
 export type RoomLinkState =
   "offline" | "reconnecting" | "resuming" | "connected";
@@ -59,7 +60,7 @@ export interface RoomClient {
   /**
    * 请求离开房间；无论连接与否都清除本机凭据和房间状态。
    * 离开后迟到的房间快照（服务器处理 leave_room 前已在途的那份）会被忽略，
-   * 不会把已离开的房间放回来；重新建房或加入成功后恢复采纳
+   * 不会把已离开的房间放回来；重新建房或加入成功后照常采纳
    */
   leaveRoom(): void;
   /** 房主移出一个座位（对真人是移出房间）；服务器校验房主身份，非房主收到错误 */
@@ -91,7 +92,7 @@ export interface RoomClient {
   challenge(): void;
   /** 报 UNO：自己打出倒数第二张牌后的响应窗口内宣告只剩一张；被拒收到错误 */
   callUno(): void;
-  /** 抓 UNO：窗口出牌者没报 UNO 时举报他，使其罚摸两张；targetPlayerId 是窗口出牌者 */
+  /** 抓 UNO：窗口出牌者没报 UNO 时抓他，使其罚摸两张；targetPlayerId 是窗口出牌者 */
   catchUno(targetPlayerId: string): void;
   /** 选换牌对象：打出 7（7/0 换牌房规）后的等待选择阶段，选出交换手牌的对象 */
   chooseSwapTarget(targetPlayerId: string): void;
@@ -154,7 +155,7 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   let turnDeadline: number | null = null;
   let cancelTurnTick: (() => void) | undefined;
   // 主动离开的闩：离开后到服务器处理 leave_room 之前发出的快照可能迟到，
-  // 不能把已离开的房间放回来（见 room_snapshot 处理器）；重新加入时解除。
+  // 不能把已离开的房间放回来（见 room_snapshot 处理器）；再次建房或加入时解除。
   // 也挡住连接建立时的凭据重连——离开是玩家的明确意图
   let detached = false;
   // 凭据重连已发出、在等服务器回话（room_joined+快照 或 room_not_found）
@@ -186,8 +187,8 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   }
 
   // 连接建立（首次连接与断线后的重连都算）：本地还有房间和凭据、且不是主动
-  // 离开过时，凭凭据找回座位。每次连接建立只发一次，失败不重试——再次断开
-  // 又恢复时会重新判定再发
+  // 离开过时，凭凭据找回座位。每次连接建立只发一次，失败不重试——再次断开、
+  // 再次连上时会重新判定再发
   client.onStatusChange((status) => {
     if (status === "connected") {
       // 判定用的房间状态：内存里还有就用它，否则看持久化的（刷新后内存为空）
@@ -373,15 +374,8 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
       client.send({ type: "leave_room" });
       // 立刻挂上离开闩：之后到达的（在途）快照一律忽略，见 room_snapshot 处理器
       detached = true;
-      credentialStorage.clear();
-      roomStorage?.clear();
-      matchEvents = [];
-      clearTurn();
       // 未连接时 send 已丢弃消息，但本地状态照清：离开是玩家的明确意图
-      if (room !== undefined) {
-        room = undefined;
-        notifyRoom(undefined);
-      }
+      forgetRoom();
     },
     removeSeat(playerId) {
       client.send({ type: "remove_seat", playerId });
@@ -433,56 +427,32 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     },
     getMatchEvents: () => [...matchEvents],
     onMatchEvents(listener) {
-      matchEventListeners.add(listener);
-      return () => {
-        matchEventListeners.delete(listener);
-      };
+      return subscribe(matchEventListeners, listener);
     },
     getRoom: () => room,
     getTurnDeadline: () => turnDeadline,
     remainingMs: remainingTurnMs,
     onTurnTick(listener) {
-      turnListeners.add(listener);
-      return () => {
-        turnListeners.delete(listener);
-      };
+      return subscribe(turnListeners, listener);
     },
     onRoomChange(listener) {
-      roomListeners.add(listener);
-      return () => {
-        roomListeners.delete(listener);
-      };
+      return subscribe(roomListeners, listener);
     },
     onKicked(listener) {
-      kickedListeners.add(listener);
-      return () => {
-        kickedListeners.delete(listener);
-      };
+      return subscribe(kickedListeners, listener);
     },
     getLinkState: () => linkState,
     onLinkStateChange(listener) {
-      linkListeners.add(listener);
-      return () => {
-        linkListeners.delete(listener);
-      };
+      return subscribe(linkListeners, listener);
     },
     onRoomExpired(listener) {
-      expiredListeners.add(listener);
-      return () => {
-        expiredListeners.delete(listener);
-      };
+      return subscribe(expiredListeners, listener);
     },
     onRoomLost(listener) {
-      roomLostListeners.add(listener);
-      return () => {
-        roomLostListeners.delete(listener);
-      };
+      return subscribe(roomLostListeners, listener);
     },
     onError(listener) {
-      errorListeners.add(listener);
-      return () => {
-        errorListeners.delete(listener);
-      };
+      return subscribe(errorListeners, listener);
     },
   };
 }
