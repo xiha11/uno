@@ -1517,6 +1517,53 @@ describe("自动行动", () => {
     expect(seatAfter?.connected).toBe(false);
     server.close();
   });
+
+  it("自动行动重置空闲计时：全员断线的对局在自动行动进行期间不会空闲过期，结束后仍会过期删除", () => {
+    const clock = createFakeClock();
+    // 自动行动延迟 1 小时：第一次自动行动落在 2 小时空闲过期之前，
+    // 它是否重排空闲定时器决定了房间此刻还在不在
+    const server = createTestServer({
+      clock,
+      // 种子 5：房主断线后纯自动行动能打完一局（一次性枚举，见 notes/handoff.md）
+      random: createFakeRandomSource(5),
+      heartbeatTimeoutMs: 24 * 60 * 60 * 1000,
+      autoActionDelayMs: 60 * 60 * 1000,
+    });
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    host.send({ type: "add_ai" });
+    host.receive();
+    host.send({ type: "start_match" });
+    host.receive();
+    host.close();
+
+    const stranger = server.connect();
+    /** 路人凭码加入探测房间是否存在：对局/结算 → room_in_match，删除后 → room_not_found */
+    const probe = (): string => {
+      stranger.send({ type: "join_room", roomCode, nickname: "路人" });
+      const messages = stranger.receive();
+      const first = messages[0];
+      if (first?.type !== "error") {
+        throw new Error("探测没有收到错误");
+      }
+      return first.code;
+    };
+
+    // 断线满 2.5 小时房间还在：1 小时和 2 小时时的自动行动各自重排了空闲定时器
+    clock.advance(2 * 60 * 60 * 1000 + 30 * 60 * 1000);
+    expect(probe()).toBe("room_in_match");
+
+    // 自动行动持续重置空闲计时；对局结束后不再有动作，
+    // 结算空闲满 2 小时房间被删除（路人从 room_in_match 变成 room_not_found）
+    let deleted = false;
+    for (let i = 0; i < 500 && !deleted; i += 1) {
+      clock.advance(30 * 60 * 1000);
+      deleted = probe() === "room_not_found";
+    }
+    expect(deleted).toBe(true);
+    server.close();
+  });
 });
 
 describe("对局中的离开与房间删除", () => {
