@@ -237,6 +237,40 @@ describe("对局事件的中文提示", () => {
     );
   });
 
+  it("7 换牌：谁和谁交换了手牌，自己称「你」", () => {
+    const meSwap: MatchEvent = {
+      type: "hands_swapped",
+      playerId: "p2",
+      targetPlayerId: "p1",
+    };
+    const othersSwap: MatchEvent = {
+      type: "hands_swapped",
+      playerId: "p1",
+      targetPlayerId: "p2",
+    };
+    expect(describeEvent(meSwap, nicknames, "p2")).toBe(
+      "你 和 阿明 交换了手牌",
+    );
+    // 双方都是别人：收视图的玩家不在事件里（p3），两边都用昵称
+    expect(describeEvent(othersSwap, nicknames, "p3")).toBe(
+      "阿明 和 小丽 交换了手牌",
+    );
+  });
+
+  it("0 轮换：所有玩家按出牌方向轮换了手牌，方向只说「正向」「反向」", () => {
+    const forward: MatchEvent = { type: "hands_rotated", direction: "forward" };
+    const backward: MatchEvent = {
+      type: "hands_rotated",
+      direction: "backward",
+    };
+    expect(describeEvent(forward, nicknames, "p1")).toBe(
+      "所有玩家按正向轮换了手牌",
+    );
+    expect(describeEvent(backward, nicknames, "p1")).toBe(
+      "所有玩家按反向轮换了手牌",
+    );
+  });
+
   it("不认识的事件类型：返回通用提示「对局继续」，不抛错", () => {
     // 之后规则线会新增事件类型；协议宽松解码下旧客户端可能直接收到它们。
     const unknown = {

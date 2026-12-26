@@ -9,6 +9,7 @@ import {
   matchControls,
   responseWindowHint,
   shouldChooseColor,
+  swapTargetControl,
 } from "./matchControls";
 
 // 手牌样本：一张能出的数字牌、一张不能出的、一张万能牌（本任务万能牌不能出）。
@@ -741,5 +742,101 @@ describe("该不该显示「抓 UNO」按钮", () => {
     });
     expect(catchUnoControl(waiting, "p1")).toEqual({ kind: "none" });
     expect(callUnoControl(waiting, "p1")).toEqual({ kind: "none" });
+  });
+});
+
+// 7/0 换牌的选对象弹层（issue #15）：轮到我、等待选择、pendingChoice 是
+// swap_target 时显示。候选是其它每个玩家（排除自己、保持座位顺序），
+// 选颜色（kind 为 color）仍走选色弹层，两者互斥。
+describe("该不该显示换牌对象弹层", () => {
+  const threePlayers: MatchView["players"] = [
+    { playerId: "p1", isAi: false, handCount: 2 },
+    { playerId: "p2", isAi: true, handCount: 5 },
+    { playerId: "p3", isAi: true, handCount: 7 },
+  ];
+  const swapActions: MatchAction[] = [
+    { type: "choose_swap_target", targetPlayerId: "p2" },
+  ];
+
+  it("轮到我、等待选择、选的是换牌对象：显示，候选排除自己、按座位顺序，带手牌张数", () => {
+    const view = matchView({
+      phase: "awaiting_choice",
+      players: threePlayers,
+      legalActions: swapActions,
+      pendingChoice: { kind: "swap_target" },
+    });
+    expect(swapTargetControl(view, "p1")).toEqual({
+      kind: "swap_target",
+      choices: [
+        { playerId: "p2", handCount: 5 },
+        { playerId: "p3", handCount: 7 },
+      ],
+    });
+  });
+
+  it("等待选择但选的是颜色：不显示（颜色仍走选色弹层，两者互斥）", () => {
+    const colorView = matchView({
+      phase: "awaiting_choice",
+      currentColor: null,
+      legalActions: [...chooseColorActions],
+      pendingChoice: { kind: "color" },
+    });
+    expect(swapTargetControl(colorView, "p1")).toEqual({ kind: "none" });
+    expect(shouldChooseColor(colorView, "p1")).toBe(true);
+
+    const swapView = matchView({
+      phase: "awaiting_choice",
+      legalActions: swapActions,
+      pendingChoice: { kind: "swap_target" },
+    });
+    expect(shouldChooseColor(swapView, "p1")).toBe(false);
+    expect(swapTargetControl(swapView, "p1").kind).toBe("swap_target");
+  });
+
+  it("等待选择但不轮到我：不显示", () => {
+    const view = matchView({
+      phase: "awaiting_choice",
+      currentPlayerId: "p2",
+      legalActions: [],
+      pendingChoice: { kind: "swap_target" },
+    });
+    expect(swapTargetControl(view, "p1")).toEqual({ kind: "none" });
+  });
+
+  it("其余阶段都不显示：等待出牌、响应窗口、对局已结束", () => {
+    const phases: Array<Partial<MatchView>> = [
+      { phase: "awaiting_play", legalActions: [{ type: "draw" }] },
+      {
+        phase: "response_window",
+        legalActions: [callUnoAction],
+        responseWindow: {
+          playerId: "p1",
+          unoCalled: false,
+          jumpIn: false,
+          unoPending: true,
+        },
+      },
+      {
+        phase: "finished",
+        legalActions: [],
+        result: {
+          winnerId: "p1",
+          rankings: [{ playerId: "p1", handCount: 1 }],
+        },
+      },
+    ];
+    for (const overrides of phases) {
+      expect(swapTargetControl(matchView(overrides), "p1")).toEqual({
+        kind: "none",
+      });
+    }
+  });
+
+  it("等待选择但视图里没有 pendingChoice：不显示", () => {
+    const view = matchView({
+      phase: "awaiting_choice",
+      legalActions: swapActions,
+    });
+    expect(swapTargetControl(view, "p1")).toEqual({ kind: "none" });
   });
 });
