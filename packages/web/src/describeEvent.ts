@@ -82,7 +82,7 @@ export function describeEvent(
     case "uno_caught":
       return `${playerName(event.byPlayerId, nicknames, meId)} 抓到 ${playerName(event.playerId, nicknames, meId)} 没报 UNO`;
     case "uno_catch_failed":
-      return `${playerName(event.byPlayerId, nicknames, meId)} 想抓 ${playerName(event.targetPlayerId, nicknames, meId)}的 UNO，但对方已经报过了`;
+      return `${playerName(event.byPlayerId, nicknames, meId)} 想抓 ${playerName(event.targetPlayerId, nicknames, meId)} 的 UNO，但对方已经报过了`;
     case "finished":
       return `${playerName(event.winnerId, nicknames, meId)} 获胜`;
     default:

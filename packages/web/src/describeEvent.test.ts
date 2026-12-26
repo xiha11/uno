@@ -223,7 +223,7 @@ describe("对局事件的中文提示", () => {
     );
   });
 
-  it("抓 UNO 抓错：谁想抓谁，对方已报过没有惩罚", () => {
+  it("抓 UNO 抓错：谁想抓谁（昵称与「的」之间留空格），对方已报过没有惩罚", () => {
     const other: MatchEvent = {
       type: "uno_catch_failed",
       byPlayerId: "p1",
@@ -235,10 +235,10 @@ describe("对局事件的中文提示", () => {
       targetPlayerId: "p1",
     };
     expect(describeEvent(other, nicknames, "p2")).toBe(
-      "阿明 想抓 你的 UNO，但对方已经报过了",
+      "阿明 想抓 你 的 UNO，但对方已经报过了",
     );
     expect(describeEvent(me, nicknames, "p2")).toBe(
-      "你 想抓 阿明的 UNO，但对方已经报过了",
+      "你 想抓 阿明 的 UNO，但对方已经报过了",
     );
   });
 

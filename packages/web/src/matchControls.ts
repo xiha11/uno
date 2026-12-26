@@ -171,6 +171,20 @@ export function challengeControl(
 }
 
 /**
+ * 「质疑」按钮旁的说明（规格用户故事 52，前端修复五）：被 +4 指到的玩家
+ * 要先想清楚——质疑只能是这个阶段的第一个动作（点质疑就不能先接受摸牌，
+ * 接受之后就不能再质疑）。跟着按钮走：能质疑时显示，其余情况不显示。
+ */
+export function challengeHint(
+  match: MatchView,
+  meId: string,
+): string | undefined {
+  return challengeControl(match, meId).kind === "challenge"
+    ? "质疑只能作为你的第一个动作"
+    : undefined;
+}
+
+/**
  * 当前玩家座位牌上的回合标记；不显示时是 undefined。
  * 当前玩家是这个座位：轮到我是「轮到你出牌」（催促文案），轮到别人是「出牌中」。
  * 连接状态不是「已连接」（connected 为 false）时不显示——断线期间快照可能
@@ -194,9 +208,9 @@ export function turnBadge(
  * 界面没有任何变化（有 UNO 要报的响应窗口的报/抓 UNO 按钮由
  * callUnoControl 与 catchUnoControl 单独给出）。
  * 三种文案：我能跳（legalActions 里有 play 动作）；我不能跳、也不是这次
- * 窗口的出牌者；我是这次窗口的出牌者（是有 UNO 要报的响应窗口且还没报时
- * 预告报 UNO 按钮——7/0 换牌后的窗口 unoPending 为 false，报 UNO 永远
- * 不可用，不带后缀）。
+ * 窗口的出牌者（不提有几名真人可以跳——两人对局里说法也成立）；我是这次
+ * 窗口的出牌者（「UNO!」按钮由 callUnoControl 单独给出，已经可用时不再
+ * 预告「随后可用」，前端修复五）。
  * 连接状态不是「已连接」（connected 为 false）时不显示：「可以跳牌！点
  * 高亮的牌抢先打出」同样属于催促文案，且此时手牌不再高亮。
  */
@@ -216,13 +230,10 @@ export function responseWindowHint(
     return undefined;
   }
   if (window.playerId === meId) {
-    const unoAvailable = window.unoPending && !window.unoCalled;
-    return unoAvailable
-      ? "等待其他玩家回应…（报 UNO 的按钮随后可用）"
-      : "等待其他玩家回应…";
+    return "等待其他玩家回应…";
   }
   const canJump = match.legalActions.some((action) => action.type === "play");
-  return canJump ? "可以跳牌！点高亮的牌抢先打出" : "其他玩家可以跳牌，稍等…";
+  return canJump ? "可以跳牌！点高亮的牌抢先打出" : "等待响应窗口结束…";
 }
 
 /** 此刻「UNO!」按钮的信息；不该显示时是 none */

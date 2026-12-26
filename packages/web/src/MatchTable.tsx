@@ -12,6 +12,7 @@ import {
   callUnoControl,
   catchUnoControl,
   challengeControl,
+  challengeHint,
   handCardStates,
   matchControls,
   responseWindowHint,
@@ -146,8 +147,10 @@ export default function MatchTable({
   const drawControl = acceptDrawControl(match, meId);
   // 叠加接不上时的原因提示（issue #14）：只在叠加房规开启且轮到我时可能有
   const stackHint = stackBlockedHint(match, meId, stacking);
-  // 轮到我且这次摸牌可质疑：操作区在「摸 N 张」旁显示「质疑」（issue #11）
+  // 轮到我且这次摸牌可质疑：操作区在「摸 N 张」旁显示「质疑」（issue #11），
+  // 按钮旁带一句说明（规格用户故事 52，前端修复五）
   const challenge = challengeControl(match, meId);
+  const challengeNote = challengeHint(match, meId);
   // 有 UNO 要报的响应窗口（issue #13）：我是出牌者且还没报 →「UNO!」按钮；
   // 不是出牌者且他还没报 →「抓 UNO」按钮。两者按角色互斥，与跳牌高亮不互斥
   const callUno = callUnoControl(match, meId);
@@ -612,19 +615,25 @@ export default function MatchTable({
                 摸 {drawControl.count} 张
               </button>
             )}
-            {/* 质疑刚才的 +4：成功则出牌者收回 +4 摸 4 张，失败则我摸 6 张并跳过回合 */}
+            {/* 质疑刚才的 +4：成功则出牌者收回 +4 摸 4 张，失败则我摸 6 张并跳过回合；
+                按钮旁说明「质疑只能作为你的第一个动作」（用户故事 52） */}
             {challenge.kind === "challenge" && (
-              <button
-                type="button"
-                className={appStyles.button}
-                disabled={!connected}
-                onClick={() => {
-                  clearHint();
-                  roomClient.challenge();
-                }}
-              >
-                质疑
-              </button>
+              <>
+                <button
+                  type="button"
+                  className={appStyles.button}
+                  disabled={!connected}
+                  onClick={() => {
+                    clearHint();
+                    roomClient.challenge();
+                  }}
+                >
+                  质疑
+                </button>
+                {challengeNote !== undefined && (
+                  <span className={styles.actionLabel}>{challengeNote}</span>
+                )}
+              </>
             )}
           </div>
         )}
