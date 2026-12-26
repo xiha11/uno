@@ -1495,7 +1495,11 @@ describe("等待选择与等待摸牌回应", () => {
     expect(afterChoice.match?.phase).toBe("awaiting_draw_response");
     expect(afterChoice.match?.currentPlayerId).toBe(guestPlayerId);
     expect(afterChoice.match?.currentColor).toBe("blue");
-    expect(afterChoice.match?.pendingDraw).toEqual({ count: 4 });
+    // 视图新增 canChallenge：这是出 +4 的房主自己的视图，不能质疑
+    expect(afterChoice.match?.pendingDraw).toEqual({
+      count: 4,
+      canChallenge: false,
+    });
     guest.receive();
 
     guest.send({ type: "accept_draw" });
@@ -1589,6 +1593,256 @@ describe("等待选择与等待摸牌回应", () => {
       { type: "played", playerId: hostPlayerId, card: playedCard },
     ]);
     expect(snapshotOf(hostMessages).match?.currentPlayerId).toBe(guestPlayerId);
+    server.close();
+  });
+});
+
+describe("质疑", () => {
+  /** 种子 102：房主先手，第一个合法动作是出 +4，手里没有当前颜色的牌（质疑必败） */
+  const HOST_PLUS4_SEED = 102;
+  /**
+   * 种子 26：房主先手、当前颜色蓝；房主先出一张蓝牌（blue-9-2），客人摸一张
+   * 摸到的不能出、回合交回，房主再出 +4（选红）——他手里仍留有蓝牌，质疑成功。
+   */
+  const CHALLENGE_SUCCESS_SEED = 26;
+  /** 等待阶段超时：30 秒，见 rooms.ts 的 TURN_TIMEOUT_MS */
+  const TURN_TIMEOUT_MS = 30_000;
+  // 心跳超时放大到 24 小时：推进时钟到超时点时不被默认 30 秒心跳超时打断
+  const HEARTBEAT_NEVER_MS = 24 * 60 * 60 * 1000;
+
+  /**
+   * 把种子 26 的对局驱动到「客人面对可质疑的 +4」：房主出一张蓝牌、客人摸一张
+   * （摸到的不能出，回合自动交回）、房主出 +4 并选红。返回房间和房主先出的
+   * 那张蓝牌（质疑成功后它会回到弃牌堆顶）。
+   */
+  function driveToChallengeablePlusFour(options?: {
+    heartbeatTimeoutMs?: number;
+  }): { room: HumanMatchRoom; step1Card: MatchView["hand"][number] } {
+    const room = createHumanMatchRoom(CHALLENGE_SUCCESS_SEED, options);
+    const { host, guest, guestPlayerId, hostView } = room;
+    expect(hostView.currentPlayerId).toBe(room.hostPlayerId);
+    expect(hostView.currentColor).toBe("blue");
+    const step1Action = hostView.legalActions.find((action) => {
+      if (action.type !== "play") {
+        return false;
+      }
+      const card = hostView.hand.find((entry) => entry.id === action.cardId);
+      return (
+        card !== undefined &&
+        "color" in card &&
+        card.color === hostView.currentColor &&
+        card.kind !== "draw_two"
+      );
+    });
+    if (step1Action?.type !== "play") {
+      throw new Error("种子前提不成立：房主没有当前颜色的牌可出");
+    }
+    const step1Played = hostView.hand.find(
+      (entry) => entry.id === step1Action.cardId,
+    );
+    if (step1Played === undefined) {
+      throw new Error("种子前提不成立：要出的牌不在手牌里");
+    }
+
+    host.send({ type: "play", cardId: step1Action.cardId });
+    const afterStep1 = snapshotOf(host.receive());
+    expect(afterStep1.match?.discardTop).toEqual(step1Played);
+    expect(afterStep1.match?.currentColor).toBe("blue");
+    expect(afterStep1.match?.currentPlayerId).toBe(guestPlayerId);
+    guest.receive();
+
+    guest.send({ type: "draw" });
+    const afterDraw = snapshotOf(guest.receive());
+    // 种子前提：客人摸到的牌不能出，回合自动交回房主
+    expect(afterDraw.match?.currentPlayerId).toBe(room.hostPlayerId);
+    expect(afterDraw.match?.phase).toBe("awaiting_play");
+    const hostAfterDraw = snapshotOf(host.receive());
+    if (hostAfterDraw.match === undefined) {
+      throw new Error("对局中快照没有对局视图");
+    }
+    const plusFour = hostAfterDraw.match.hand.find(
+      (entry) => entry.kind === "wild_draw_four",
+    );
+    if (plusFour === undefined) {
+      throw new Error("种子前提不成立：房主手里没有 +4 了");
+    }
+    host.send({ type: "play", cardId: plusFour.id });
+    const afterPlay = snapshotOf(host.receive());
+    expect(afterPlay.match?.phase).toBe("awaiting_choice");
+    guest.receive();
+    host.send({ type: "choose_color", color: "red" });
+    const afterChoice = snapshotOf(host.receive());
+    expect(afterChoice.match?.phase).toBe("awaiting_draw_response");
+    expect(afterChoice.match?.currentPlayerId).toBe(guestPlayerId);
+    expect(afterChoice.match?.pendingDraw).toEqual({
+      count: 4,
+      canChallenge: false,
+    });
+    guest.receive();
+    return { room, step1Card: step1Played };
+  }
+
+  it("真人被 +4 指到后质疑成功：+4 回到出牌者手里、他摸 4 张，当前颜色恢复，质疑者照常行动", () => {
+    const { room, step1Card } = driveToChallengeablePlusFour();
+    const { server, host, guest, hostPlayerId, guestPlayerId } = room;
+
+    guest.send({ type: "challenge" });
+    const guestMessages = guest.receive();
+    const guestRoom = snapshotOf(guestMessages);
+    // 事件：谁质疑了谁、成功、+4 退回且当前颜色恢复为出 +4 之前的蓝、出牌者摸 4 张
+    expect(eventsOf(guestMessages)).toEqual([
+      {
+        type: "challenged",
+        challengerId: guestPlayerId,
+        accusedId: hostPlayerId,
+        success: true,
+      },
+      {
+        type: "wild_draw_four_returned",
+        playerId: hostPlayerId,
+        color: "blue",
+      },
+      { type: "drew", playerId: hostPlayerId, count: 4 },
+    ]);
+    // 质疑者照常行动：轮到他，回到等待出牌
+    expect(guestRoom.match?.phase).toBe("awaiting_play");
+    expect(guestRoom.match?.currentPlayerId).toBe(guestPlayerId);
+    // 当前颜色恢复为出 +4 之前的蓝，弃牌堆顶恢复为房主先出的那张蓝牌
+    expect(guestRoom.match?.currentColor).toBe("blue");
+    expect(guestRoom.match?.discardTop).toEqual(step1Card);
+    expect(guestRoom.match?.pendingDraw).toBeUndefined();
+    // 出牌者 6 张（出 +4 后）+1（收回）+4（摸）= 10 张；质疑者 8 张不变
+    expect(guestRoom.match?.players.map((seat) => seat.handCount)).toEqual([
+      10, 8,
+    ]);
+    // 摸牌堆 93 - 1（客人脚本里摸的那张）- 4（出牌者摸 4）
+    expect(guestRoom.match?.drawPileCount).toBe(88);
+    expect(guestRoom.match?.legalActions).not.toEqual([]);
+
+    const hostMessages = host.receive();
+    expect(eventsOf(hostMessages)).toEqual(eventsOf(guestMessages));
+    expect(snapshotOf(hostMessages).match?.legalActions).toEqual([]);
+    server.close();
+  });
+
+  it("真人被 +4 指到后质疑失败：质疑者摸 6 张、失去回合；+4 留在弃牌堆顶，当前颜色不变", () => {
+    const room = createHumanMatchRoom(HOST_PLUS4_SEED);
+    const { server, host, guest, hostPlayerId, guestPlayerId, hostView } = room;
+    // 种子前提：房主先手，第一个合法动作是出 +4
+    const play = hostView.legalActions[0];
+    if (play?.type !== "play") {
+      throw new Error("种子前提不成立：房主的第一个合法动作不是出牌");
+    }
+    const plusFour = hostView.hand.find((card) => card.id === play.cardId);
+    if (plusFour?.kind !== "wild_draw_four") {
+      throw new Error("种子前提不成立：打出的不是 +4");
+    }
+
+    // 不在等待摸牌回应阶段：房主在等待出牌阶段发 challenge，被拒且状态不变
+    host.send({ type: "challenge" });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "illegal_action",
+        message: "现在不能这样操作",
+      },
+    ]);
+
+    host.send({ type: "play", cardId: play.cardId });
+    expect(snapshotOf(host.receive()).match?.phase).toBe("awaiting_choice");
+    guest.receive();
+    host.send({ type: "choose_color", color: "blue" });
+    const afterChoice = snapshotOf(host.receive());
+    expect(afterChoice.match?.phase).toBe("awaiting_draw_response");
+    expect(afterChoice.match?.currentPlayerId).toBe(guestPlayerId);
+    expect(afterChoice.match?.pendingDraw).toEqual({
+      count: 4,
+      canChallenge: false,
+    });
+    // 客人自己的视图里才是能质疑
+    const guestRoom = snapshotOf(guest.receive());
+    expect(guestRoom.match?.pendingDraw).toEqual({
+      count: 4,
+      canChallenge: true,
+    });
+
+    // 不轮到的玩家发 challenge：房主此时发被拒，客人没有收到任何新快照
+    host.send({ type: "challenge" });
+    expect(host.receive()).toEqual([
+      {
+        type: "error",
+        code: "illegal_action",
+        message: "还没轮到你",
+      },
+    ]);
+    expect(guest.receive()).toEqual([]);
+
+    guest.send({ type: "challenge" });
+    const guestMessages = guest.receive();
+    const afterChallenge = snapshotOf(guestMessages);
+    expect(eventsOf(guestMessages)).toEqual([
+      {
+        type: "challenged",
+        challengerId: guestPlayerId,
+        accusedId: hostPlayerId,
+        success: false,
+      },
+      { type: "drew", playerId: guestPlayerId, count: 6 },
+    ]);
+    // 质疑者摸 6 张并失去回合：两人局轮到出 +4 的房主
+    expect(afterChallenge.match?.phase).toBe("awaiting_play");
+    expect(afterChallenge.match?.currentPlayerId).toBe(hostPlayerId);
+    // +4 留在弃牌堆顶，当前颜色不变
+    expect(afterChallenge.match?.discardTop).toEqual({
+      id: plusFour.id,
+      kind: "wild_draw_four",
+    });
+    expect(afterChallenge.match?.currentColor).toBe("blue");
+    expect(afterChallenge.match?.pendingDraw).toBeUndefined();
+    // 质疑者 7 + 6 = 13 张；出牌者 6 张不变；摸牌堆 93-6
+    expect(afterChallenge.match?.players.map((seat) => seat.handCount)).toEqual(
+      [6, 13],
+    );
+    expect(afterChallenge.match?.drawPileCount).toBe(87);
+    expect(afterChallenge.match?.legalActions).toEqual([]);
+
+    const hostMessages = host.receive();
+    expect(eventsOf(hostMessages)).toEqual(eventsOf(guestMessages));
+    expect(snapshotOf(hostMessages).match?.legalActions).not.toEqual([]);
+    server.close();
+  });
+
+  it("可以质疑的真人超时：服务器代为接受摸牌而不是质疑，事件里没有 challenged", () => {
+    const { room } = driveToChallengeablePlusFour({
+      heartbeatTimeoutMs: HEARTBEAT_NEVER_MS,
+    });
+    const { server, clock, host, guest, guestPlayerId, hostPlayerId } = room;
+    const guestCountBefore = 8;
+
+    clock.advance(TURN_TIMEOUT_MS - 1);
+    expect(host.receive()).toEqual([]);
+    expect(guest.receive()).toEqual([]);
+
+    clock.advance(1);
+    const hostMessages = host.receive();
+    // 超时是接受摸牌：摸 4 张并失去回合，不是质疑（没有 challenged 事件）
+    expect(eventsOf(hostMessages)).toEqual([
+      { type: "drew", playerId: guestPlayerId, count: 4 },
+    ]);
+    const hostRoom = snapshotOf(hostMessages);
+    expect(hostRoom.match?.phase).toBe("awaiting_play");
+    expect(hostRoom.match?.currentPlayerId).toBe(hostPlayerId);
+    expect(hostRoom.match?.pendingDraw).toBeUndefined();
+    const guestMessages = guest.receive();
+    expect(eventsOf(guestMessages)).toEqual([
+      { type: "drew", playerId: guestPlayerId, count: 4 },
+    ]);
+    const guestRoom = snapshotOf(guestMessages);
+    expect(guestRoom.match?.currentPlayerId).toBe(hostPlayerId);
+    const guestCount = guestRoom.match?.players.find(
+      (seat) => seat.playerId === guestPlayerId,
+    )?.handCount;
+    expect(guestCount).toBe(guestCountBefore + 4);
     server.close();
   });
 });
@@ -1932,6 +2186,8 @@ describe("自动行动", () => {
           host.send({ type: "choose_color", color: action.color });
         } else if (action.type === "accept_draw") {
           host.send({ type: "accept_draw" });
+        } else if (action.type === "challenge") {
+          host.send({ type: "challenge" });
         } else {
           host.send({ type: "keep_drawn" });
         }
@@ -2010,8 +2266,9 @@ describe("自动行动", () => {
     // 它是否重排空闲定时器决定了房间此刻还在不在
     const server = createTestServer({
       clock,
-      // 种子 5：房主断线后纯自动行动能打完一局（一次性枚举，见 notes/handoff.md）
-      random: createFakeRandomSource(5),
+      // 种子 48：房主断线后纯自动行动能打完一局（一次性枚举，见 notes/handoff.md；
+      // 旧种子 5 在质疑规则下打得太久，超出循环上限）
+      random: createFakeRandomSource(48),
       heartbeatTimeoutMs: 24 * 60 * 60 * 1000,
       autoActionDelayMs: 60 * 60 * 1000,
     });
@@ -2042,8 +2299,8 @@ describe("自动行动", () => {
 
     // 自动行动持续重置空闲计时；对局结束后不再有动作，
     // 结算空闲满 2 小时房间被删除（路人从 room_in_match 变成 room_not_found）。
-    // 上限 500 小时：种子 5 的全自动随机对局在万能牌与 +4 规则下要走 250 到
-    // 500 步左右（一次性枚举，见 notes/handoff.md），步数给足才能等到删除。
+    // 上限 500 小时：种子 48 的全自动随机对局（随机挑合法动作，含质疑）大约
+    // 22 步结束（一次性枚举，见 notes/handoff.md），步数给足才能等到删除。
     let deleted = false;
     for (let i = 0; i < 1000 && !deleted; i += 1) {
       clock.advance(30 * 60 * 1000);
@@ -2324,6 +2581,8 @@ function driveWholeMatch(seed: number): WholeMatchDrive {
         clients[index]?.send({ type: "choose_color", color: action.color });
       } else if (action.type === "accept_draw") {
         clients[index]?.send({ type: "accept_draw" });
+      } else if (action.type === "challenge") {
+        clients[index]?.send({ type: "challenge" });
       } else {
         clients[index]?.send({ type: "keep_drawn" });
       }
@@ -2482,6 +2741,8 @@ describe("结算与再来一局", () => {
           host.send({ type: "choose_color", color: action.color });
         } else if (action.type === "accept_draw") {
           host.send({ type: "accept_draw" });
+        } else if (action.type === "challenge") {
+          host.send({ type: "challenge" });
         } else {
           host.send({ type: "keep_drawn" });
         }
@@ -2622,6 +2883,8 @@ describe("结算与再来一局", () => {
           host.send({ type: "choose_color", color: action.color });
         } else if (action.type === "accept_draw") {
           host.send({ type: "accept_draw" });
+        } else if (action.type === "challenge") {
+          host.send({ type: "challenge" });
         } else {
           host.send({ type: "keep_drawn" });
         }
