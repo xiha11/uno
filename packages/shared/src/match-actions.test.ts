@@ -2,6 +2,7 @@
 // 种子都是一次性脚本枚举出来的（已删），每个用例的弃牌堆顶、手牌和下一张摸的牌写在注释里。
 
 import { describe, expect, it } from "vitest";
+import { createDeck } from "./cards.js";
 import {
   createMatch,
   getLegalActions,
@@ -521,6 +522,200 @@ describe("获胜与结算", () => {
           ok: false,
           reason: "wrong_phase",
         });
+      }
+    }
+  });
+});
+
+describe("确定性与一致性", () => {
+  /** 整局记录：每步之后各座位的视图序列和累计事件 */
+  interface WholeMatch {
+    match: Match;
+    events: MatchEvent[];
+    /** views[第几步][第几个座位] */
+    views: MatchView[][];
+  }
+
+  /** 用固定种子和「永远挑第一个合法动作」的策略打完整局，记录每步的视图和事件 */
+  function playWholeMatch(seed: number, playerCount: number): WholeMatch {
+    const playerIds = Array.from(
+      { length: playerCount },
+      (_, index) => `p${index + 1}`,
+    );
+    let match = createMatch({
+      seed,
+      houseRules: HOUSE_RULES,
+      players: playerIds.map((playerId) => ({ playerId, isAi: false })),
+    });
+    const views: MatchView[][] = [];
+    const events: MatchEvent[] = [];
+    for (let step = 0; step < MAX_STEPS; step += 1) {
+      const view = getView(match, playerIds[0] ?? "");
+      if (view.phase === "finished") {
+        views.push(playerIds.map((id) => getView(match, id)));
+        return { match, events, views };
+      }
+      const playerId = view.currentPlayerId;
+      const result = submitAction(
+        match,
+        playerId,
+        firstAction(getLegalActions(match, playerId)),
+      );
+      if (!result.ok) {
+        throw new Error(`策略提交了非法动作 ${playerId}: ${result.reason}`);
+      }
+      events.push(...result.events);
+      match = result.match;
+      views.push(playerIds.map((id) => getView(match, id)));
+    }
+    throw new Error("对局没有在步数上限内结束");
+  }
+
+  it("同一种子加同样的动作序列，整局的视图序列和事件完全一致", () => {
+    const first = playWholeMatch(13, 2);
+    const second = playWholeMatch(13, 2);
+    expect(second.views).toEqual(first.views);
+    expect(second.events).toEqual(first.events);
+    const firstFive = playWholeMatch(2, 5);
+    const secondFive = playWholeMatch(2, 5);
+    expect(secondFive.views).toEqual(firstFive.views);
+    expect(secondFive.events).toEqual(firstFive.events);
+  });
+
+  it("getLegalActions 与 submitAction 整局一致：合法动作都能提交，非法动作都被拒", () => {
+    const playerIds = ["p1", "p2"];
+    let match = createMatch({
+      seed: 13,
+      houseRules: HOUSE_RULES,
+      players: playerIds.map((playerId) => ({ playerId, isAi: false })),
+    });
+    for (let step = 0; step < MAX_STEPS; step += 1) {
+      const view = getView(match, "p1");
+      if (view.phase === "finished") {
+        return;
+      }
+      const current = view.currentPlayerId;
+      const legal = getLegalActions(match, current);
+      expect(legal).not.toEqual([]);
+      // 每个合法动作都提交成功（提交不修改入参，可以用原对局逐个探测）
+      for (const action of legal) {
+        const probe = submitAction(match, current, action);
+        if (!probe.ok) {
+          throw new Error(
+            `合法动作被拒 ${current}: ${JSON.stringify(action)} → ${probe.reason}`,
+          );
+        }
+      }
+      // 非当前玩家没有任何合法动作，提交摸牌被拒为 not_your_turn
+      for (const other of playerIds) {
+        if (other === current) continue;
+        expect(getLegalActions(match, other)).toEqual([]);
+        expect(submitAction(match, other, { type: "draw" })).toEqual({
+          ok: false,
+          reason: "not_your_turn",
+        });
+      }
+      // 阶段对应的非法动作
+      if (view.phase === "awaiting_play") {
+        const own = getView(match, current);
+        const discardTop = own.discardTop;
+        for (const card of own.hand) {
+          const playable =
+            card.kind === "number" &&
+            (card.color === view.currentColor ||
+              (discardTop.kind === "number" &&
+                card.value === discardTop.value));
+          if (!playable) {
+            expect(
+              submitAction(match, current, { type: "play", cardId: card.id }),
+            ).toEqual({
+              ok: false,
+              reason: "illegal_card",
+            });
+          }
+        }
+        expect(
+          submitAction(match, current, {
+            type: "play",
+            cardId: "no-such-card",
+          }),
+        ).toEqual({
+          ok: false,
+          reason: "unknown_card",
+        });
+        expect(
+          submitAction(match, current, {
+            type: "play_drawn",
+            cardId: "no-such-card",
+          }),
+        ).toEqual({
+          ok: false,
+          reason: "wrong_phase",
+        });
+        expect(submitAction(match, current, { type: "keep_drawn" })).toEqual({
+          ok: false,
+          reason: "wrong_phase",
+        });
+      } else {
+        // 等待出摸到的牌：只能出刚摸到的那张或放弃
+        expect(
+          submitAction(match, current, {
+            type: "play",
+            cardId: "no-such-card",
+          }),
+        ).toEqual({
+          ok: false,
+          reason: "wrong_phase",
+        });
+        expect(submitAction(match, current, { type: "draw" })).toEqual({
+          ok: false,
+          reason: "wrong_phase",
+        });
+      }
+      // 推进主对局
+      const result = submitAction(match, current, legal[0]!);
+      if (!result.ok) {
+        throw new Error(`合法动作被拒 ${current}: ${result.reason}`);
+      }
+      match = result.match;
+    }
+    throw new Error("对局没有在步数上限内结束");
+  });
+
+  it("p1 的事件和他的视图序列化后，不出现摸牌堆和别人的手牌里的牌", () => {
+    const whole = playWholeMatch(13, 2);
+    // p1 视角能拿到的东西：只有他自己的视图序列和公共事件
+    const ownViews = whole.views.map((stepViews) => stepViews[0]);
+    // p1 全程能看到的牌：自己每一步的手牌、弃牌堆顶、自己摸到的牌、事件里打出的牌
+    const visible = new Set<string>();
+    for (const mine of ownViews) {
+      for (const card of mine?.hand ?? []) {
+        visible.add(card.id);
+      }
+      visible.add(mine?.discardTop.id ?? "");
+      if (mine?.drawnCard !== undefined) {
+        visible.add(mine.drawnCard.id);
+      }
+    }
+    for (const event of whole.events) {
+      if (event.type === "played") {
+        visible.add(event.card.id);
+      }
+    }
+    const text = JSON.stringify({ views: ownViews, events: whole.events });
+    for (const card of createDeck()) {
+      if (!visible.has(card.id)) {
+        expect(text).not.toContain(card.id);
+      }
+    }
+    // 事件里摸牌只带张数
+    for (const event of whole.events) {
+      if (event.type === "drew") {
+        expect(Object.keys(event).sort()).toEqual([
+          "count",
+          "playerId",
+          "type",
+        ]);
       }
     }
   });
