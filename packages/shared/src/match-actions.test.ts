@@ -2225,7 +2225,9 @@ describe("房规叠加：+2 与 stack 动作", () => {
     if (!accepted.ok) {
       throw new Error(`合法动作被拒：${accepted.reason}`);
     }
-    expect(accepted.events).toEqual([{ type: "drew", playerId: "p2", count: 6 }]);
+    expect(accepted.events).toEqual([
+      { type: "drew", playerId: "p2", count: 6 },
+    ]);
     const view = getView(accepted.match, "p1");
     expect(view.phase).toBe("awaiting_play");
     expect(view.currentPlayerId).toBe("p1");
@@ -2310,7 +2312,9 @@ describe("房规叠加：+2 与 stack 动作", () => {
     if (!accepted.ok) {
       throw new Error(`合法动作被拒：${accepted.reason}`);
     }
-    expect(accepted.events).toEqual([{ type: "drew", playerId: "p2", count: 2 }]);
+    expect(accepted.events).toEqual([
+      { type: "drew", playerId: "p2", count: 2 },
+    ]);
     const view = getView(accepted.match, "p1");
     expect(view.phase).toBe("awaiting_play");
     expect(view.currentPlayerId).toBe("p1");
@@ -2424,7 +2428,9 @@ describe("房规叠加：+4", () => {
     if (!accepted.ok) {
       throw new Error(`合法动作被拒：${accepted.reason}`);
     }
-    expect(accepted.events).toEqual([{ type: "drew", playerId: "p1", count: 6 }]);
+    expect(accepted.events).toEqual([
+      { type: "drew", playerId: "p1", count: 6 },
+    ]);
     const view = getView(accepted.match, "p1");
     expect(view.phase).toBe("awaiting_play");
     expect(view.currentPlayerId).toBe("p2");
@@ -2474,9 +2480,10 @@ describe("房规叠加：+4", () => {
     expect(choosing.currentColor).toBe(null);
     expect("pendingDraw" in choosing).toBe(false);
     expect(choosing.players.map((seat) => seat.handCount)).toEqual([6, 6]);
-    expect(
-      submitAction(stacked.match, "p1", { type: "challenge" }),
-    ).toEqual({ ok: false, reason: "not_your_turn" });
+    expect(submitAction(stacked.match, "p1", { type: "challenge" })).toEqual({
+      ok: false,
+      reason: "not_your_turn",
+    });
     // 选完颜色：累计 4 + 4 = 8，下一位（p1）进入等待摸牌回应，可以质疑
     const colored = submitAction(stacked.match, "p2", {
       type: "choose_color",
@@ -2505,7 +2512,9 @@ describe("房规叠加：+4", () => {
     if (!accepted.ok) {
       throw new Error(`合法动作被拒：${accepted.reason}`);
     }
-    expect(accepted.events).toEqual([{ type: "drew", playerId: "p1", count: 8 }]);
+    expect(accepted.events).toEqual([
+      { type: "drew", playerId: "p1", count: 8 },
+    ]);
     const view = getView(accepted.match, "p1");
     expect(view.players.map((seat) => seat.handCount)).toEqual([14, 6]);
     expect(view.drawPileCount).toBe(93 - 8);
