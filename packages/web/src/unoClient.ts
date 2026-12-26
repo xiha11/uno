@@ -31,8 +31,18 @@ unoClient.onStatusChange((status) => {
 roomClient.onRoomChange((room) => {
   const state = useRoomStore.getState();
   state.setRoom(room);
+  if (room === undefined) {
+    return;
+  }
+  // 「单机」：建房成功（第一份快照）后自动添加 1 个 AI；期间保持在途，
+  // 等 AI 加上后的下一份快照再解除
+  if (state.soloRequested) {
+    state.setSoloRequested(false);
+    roomClient.addAi();
+    return;
+  }
   // 收到新的房间快照即提交有了结果，解除在途
-  if (room !== undefined && settlesPendingSubmit({ kind: "room_snapshot" })) {
+  if (settlesPendingSubmit({ kind: "room_snapshot" })) {
     state.setPendingSubmit(false);
   }
 });

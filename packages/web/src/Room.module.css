@@ -32,6 +32,30 @@
   font-size: 0.875rem;
 }
 
+/* 对局中的容器：牌桌比大厅面板宽，沿用牌桌自身 56rem 的宽度上限 */
+.matchView {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--uno-space-md);
+  width: min(56rem, 100%);
+  padding: var(--uno-space-md);
+  border-radius: 0.75rem;
+  background-color: var(--uno-color-panel);
+}
+
+.hostActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--uno-space-sm);
+}
+
+/* 断线座位的「连接中断」标记：徽标本体沿用 .badge（边框跟 currentColor 变色） */
+.disconnectedBadge {
+  color: var(--uno-color-error);
+}
+
 .sectionTitle {
   margin: 0;
   font-size: 1.125rem;

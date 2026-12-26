@@ -21,6 +21,10 @@ export interface RoomClient {
   leaveRoom(): void;
   /** 房主移出一个座位（对真人是移出房间）；服务器校验房主身份，非房主收到错误 */
   removeSeat(playerId: string): void;
+  /** 房主往房间里添加一个 AI 座位；服务器校验房主、大厅与空位，被拒收到错误 */
+  addAi(): void;
+  /** 房主开始对局；服务器校验房主、大厅状态与人数，被拒收到错误 */
+  startMatch(): void;
   /** 当前房间快照；不在任何房间里时是 undefined */
   getRoom(): RoomSnapshot | undefined;
   /** 订阅房间状态变化（含离开或被移出时变为 undefined），返回取消订阅函数 */
@@ -132,6 +136,12 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     },
     removeSeat(playerId) {
       client.send({ type: "remove_seat", playerId });
+    },
+    addAi() {
+      client.send({ type: "add_ai" });
+    },
+    startMatch() {
+      client.send({ type: "start_match" });
     },
     getRoom: () => room,
     onRoomChange(listener) {

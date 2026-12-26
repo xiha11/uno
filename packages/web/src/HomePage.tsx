@@ -9,8 +9,8 @@ import ConnectionStatusText from "./ConnectionStatusText";
 import { roomClient } from "./unoClient";
 import styles from "./App.module.css";
 
-// 首页：填昵称，建房，或输入房间码去加入页。
-// 未连接（含连接中、重连中）时两个按钮都不可用；建房提交后到有结果前禁用（在途保护）。
+// 首页：填昵称，单机（建房并自动加 1 个 AI），建房，或输入房间码去加入页。
+// 未连接（含连接中、重连中）时三个入口都不可用；提交后到有结果前禁用（在途保护）。
 
 export default function HomePage() {
   const status = useConnectionStore((state) => state.status);
@@ -26,6 +26,7 @@ export default function HomePage() {
   const setRoomLost = useRoomStore((state) => state.setRoomLost);
   const pendingSubmit = useRoomStore((state) => state.pendingSubmit);
   const setPendingSubmit = useRoomStore((state) => state.setPendingSubmit);
+  const setSoloRequested = useRoomStore((state) => state.setSoloRequested);
   const [roomCodeInput, setRoomCodeInput] = useState("");
 
   const connected = status === "connected";
@@ -37,7 +38,23 @@ export default function HomePage() {
     setKicked(false);
     setRoomExpired(false);
     setRoomLost(false);
+    // 走普通建房，取消可能残留的「单机」标记
+    setSoloRequested(false);
     // 在途保护：提交后禁用，收到房间快照或错误、或连接断开时由桥接处解除
+    setPendingSubmit(true);
+    const trimmed = nickname.trim();
+    roomClient.createRoom(trimmed === "" ? undefined : trimmed);
+  }
+
+  // 「单机」：建房成功后由 unoClient.ts 在第一份快照到达时自动添加 1 个 AI，
+  // 之后由玩家自己在房间页点「开始对局」
+  function handleSolo() {
+    clearError();
+    setKicked(false);
+    setRoomExpired(false);
+    setRoomLost(false);
+    setSoloRequested(true);
+    // 在途保护覆盖建房加 AI 全程：AI 加上（第二份快照）后才解除
     setPendingSubmit(true);
     const trimmed = nickname.trim();
     roomClient.createRoom(trimmed === "" ? undefined : trimmed);
@@ -65,6 +82,14 @@ export default function HomePage() {
       <button
         type="button"
         className={styles.primaryButton}
+        disabled={!connected || pendingSubmit}
+        onClick={handleSolo}
+      >
+        单机
+      </button>
+      <button
+        type="button"
+        className={styles.button}
         disabled={!connected || pendingSubmit}
         onClick={handleCreateRoom}
       >
