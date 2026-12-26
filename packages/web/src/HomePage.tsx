@@ -6,11 +6,12 @@ import { NICKNAME_MAX_LENGTH } from "./nickname";
 import { useProfileStore } from "./profileStore";
 import { normalizeRoomCode, ROOM_CODE_LENGTH } from "./roomCode";
 import { useRoomStore } from "./roomStore";
+import { advanceSoloFlow } from "./soloFlow";
 import ConnectionStatusText from "./ConnectionStatusText";
 import { roomClient } from "./unoClient";
 import styles from "./App.module.css";
 
-// 首页：填昵称，单机（建房并自动加 1 个 AI），建房，或输入房间码去加入页。
+// 首页：填昵称，单机（建房加 1 个 AI 并立刻开局），建房，或输入房间码去加入页。
 // 未连接（含连接中、重连中）时三个入口都不可用；提交后到有结果前禁用（在途保护）。
 
 export default function HomePage() {
@@ -27,7 +28,7 @@ export default function HomePage() {
   const setRoomLost = useRoomStore((state) => state.setRoomLost);
   const pendingSubmit = useRoomStore((state) => state.pendingSubmit);
   const setPendingSubmit = useRoomStore((state) => state.setPendingSubmit);
-  const setSoloRequested = useRoomStore((state) => state.setSoloRequested);
+  const setSoloStep = useRoomStore((state) => state.setSoloStep);
   const [roomCodeInput, setRoomCodeInput] = useState("");
 
   const connected = status === "connected";
@@ -39,26 +40,29 @@ export default function HomePage() {
     setKicked(undefined);
     setRoomExpired(false);
     setRoomLost(false);
-    // 走普通建房，取消可能残留的「单机」标记
-    setSoloRequested(false);
+    // 走普通建房（玩家自己调整 AI 数量与开局时机），取消可能残留的「单机」流程
+    setSoloStep("idle");
     // 在途保护：提交后禁用，收到房间快照或错误、或连接断开时由桥接处解除
     setPendingSubmit(true);
     const trimmed = nickname.trim();
     roomClient.createRoom(trimmed === "" ? undefined : trimmed);
   }
 
-  // 「单机」：建房成功后由 unoClient.ts 在第一份快照到达时自动添加 1 个 AI，
-  // 之后由玩家自己在房间页点「开始对局」
+  // 「单机」（规格第 19 行：1 名真人加 1 到 7 个 AI，立刻开局）：点一下就
+  // 连续完成建房、加 1 个 AI、开始对局。三步由 unoClient.ts 的桥接按
+  // soloFlow 状态机推进——每步等上一步的快照再发下一条；在途保护覆盖全程。
   function handleSolo() {
     clearError();
     setKicked(undefined);
     setRoomExpired(false);
     setRoomLost(false);
-    setSoloRequested(true);
-    // 在途保护覆盖建房加 AI 全程：AI 加上（第二份快照）后才解除
+    const { step, action } = advanceSoloFlow("idle", { kind: "start" });
+    setSoloStep(step);
     setPendingSubmit(true);
-    const trimmed = nickname.trim();
-    roomClient.createRoom(trimmed === "" ? undefined : trimmed);
+    if (action === "create_room") {
+      const trimmed = nickname.trim();
+      roomClient.createRoom(trimmed === "" ? undefined : trimmed);
+    }
   }
 
   function handleGoToJoin() {
