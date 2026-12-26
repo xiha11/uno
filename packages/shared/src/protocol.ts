@@ -2,7 +2,7 @@
 // 信封用 type 字段判别；新增消息类型只需给对应方向的联合加一个成员，
 // 再在下方校验表里加一条对应的校验函数。
 
-import type { MatchView } from "./match.js";
+import type { MatchEvent, MatchView } from "./match.js";
 
 /** 服务器发给客户端的错误代码，保持稳定，客户端据此分支 */
 export const ERROR_CODES = {
@@ -26,6 +26,8 @@ export const ERROR_CODES = {
   ROOM_IN_MATCH: "room_in_match",
   /** 已经在房间里，请先离开当前房间 */
   ALREADY_IN_ROOM: "already_in_room",
+  /** 动作不合法，message 按原因区分 */
+  ILLEGAL_ACTION: "illegal_action",
 } as const;
 
 export type ErrorMessageCode = (typeof ERROR_CODES)[keyof typeof ERROR_CODES];
@@ -67,6 +69,28 @@ export interface StartMatchMessage {
   type: "start_match";
 }
 
+// 对局中的动作：形状与规则引擎的 MatchAction 一致，由服务器原样交给 submitAction
+
+export interface PlayMessage {
+  type: "play";
+  /** 要打出的那张手牌 */
+  cardId: string;
+}
+
+export interface DrawMessage {
+  type: "draw";
+}
+
+export interface PlayDrawnMessage {
+  type: "play_drawn";
+  /** 刚摸到的那张牌 */
+  cardId: string;
+}
+
+export interface KeepDrawnMessage {
+  type: "keep_drawn";
+}
+
 export type ClientMessage =
   | HeartbeatMessage
   | CreateRoomMessage
@@ -74,7 +98,11 @@ export type ClientMessage =
   | LeaveRoomMessage
   | RemoveSeatMessage
   | AddAiMessage
-  | StartMatchMessage;
+  | StartMatchMessage
+  | PlayMessage
+  | DrawMessage
+  | PlayDrawnMessage
+  | KeepDrawnMessage;
 
 // 服务器到客户端 ---------------------------------------------------------------
 
@@ -137,6 +165,11 @@ export interface RoomJoinedMessage {
 export interface RoomSnapshotMessage {
   type: "room_snapshot";
   room: RoomSnapshot;
+  /**
+   * 自上次给这个真人发快照以来发生的对局事件；没有对局或没有新事件时字段不存在。
+   * 事件本身是公共信息（摸牌只带张数），不按收件人过滤。
+   */
+  events?: MatchEvent[];
 }
 
 /** 被房主移出房间；随后该连接与房间解绑，可以再次建房或加入 */
@@ -326,7 +359,18 @@ function roomSnapshotParser(
     }
     snapshotRoom.match = parsedMatch;
   }
-  return { type: "room_snapshot", room: snapshotRoom };
+  const message: RoomSnapshotMessage = {
+    type: "room_snapshot",
+    room: snapshotRoom,
+  };
+  // 事件列表宽松校验：是数组即放行，不逐项校验（规则线之后还会增加事件类型）
+  if (value.events !== undefined) {
+    if (!Array.isArray(value.events)) {
+      return undefined;
+    }
+    message.events = value.events as MatchEvent[];
+  }
+  return message;
 }
 
 // 每个方向一张表：type 字面量 → 校验并构造消息。加类型即加条目。
@@ -354,6 +398,32 @@ function startMatchParser(): StartMatchMessage {
   return { type: "start_match" };
 }
 
+function playParser(value: Record<string, unknown>): PlayMessage | undefined {
+  const { cardId } = value;
+  if (typeof cardId !== "string") {
+    return undefined;
+  }
+  return { type: "play", cardId };
+}
+
+function drawParser(): DrawMessage {
+  return { type: "draw" };
+}
+
+function playDrawnParser(
+  value: Record<string, unknown>,
+): PlayDrawnMessage | undefined {
+  const { cardId } = value;
+  if (typeof cardId !== "string") {
+    return undefined;
+  }
+  return { type: "play_drawn", cardId };
+}
+
+function keepDrawnParser(): KeepDrawnMessage {
+  return { type: "keep_drawn" };
+}
+
 function kickedParser(): KickedMessage {
   return { type: "kicked" };
 }
@@ -366,6 +436,10 @@ const CLIENT_PARSERS = new Map<string, Parser<ClientMessage>>([
   ["remove_seat", removeSeatParser],
   ["add_ai", addAiParser],
   ["start_match", startMatchParser],
+  ["play", playParser],
+  ["draw", drawParser],
+  ["play_drawn", playDrawnParser],
+  ["keep_drawn", keepDrawnParser],
 ]);
 
 const SERVER_PARSERS = new Map<string, Parser<ServerMessage>>([
