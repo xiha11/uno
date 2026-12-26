@@ -13,11 +13,18 @@ import {
 
 export const WEBSOCKET_PATH = "/ws";
 
+/** 单条 WebSocket 消息的大小上限；合法消息不足 200 字节，16 KiB 已远超需要 */
+export const MAX_MESSAGE_BYTES = 16 * 1024;
+
 export function attachWebSocketServer(
   httpServer: HttpServer,
   options: ProtocolServerOptions = {},
 ): WebSocketServer {
-  const wss = new WebSocketServer({ server: httpServer, path: WEBSOCKET_PATH });
+  const wss = new WebSocketServer({
+    server: httpServer,
+    path: WEBSOCKET_PATH,
+    maxPayload: MAX_MESSAGE_BYTES,
+  });
   const protocolServer = createProtocolServer(options);
 
   wss.on("connection", (socket: WebSocket) => {
