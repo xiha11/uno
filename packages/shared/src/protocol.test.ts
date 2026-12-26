@@ -111,6 +111,21 @@ describe("编码", () => {
     expect(encodeClientMessage({ type: "rematch" })).toBe('{"type":"rematch"}');
   });
 
+  it.each(["red", "yellow", "green", "blue"] as const)(
+    "选颜色消息（%s）编码为 JSON 文本",
+    (color) => {
+      expect(encodeClientMessage({ type: "choose_color", color })).toBe(
+        `{"type":"choose_color","color":"${color}"}`,
+      );
+    },
+  );
+
+  it("接受摸牌消息编码为 JSON 文本", () => {
+    expect(encodeClientMessage({ type: "accept_draw" })).toBe(
+      '{"type":"accept_draw"}',
+    );
+  });
+
   it("带对局事件的快照编码为 JSON 文本", () => {
     const room: RoomSnapshot = {
       roomCode: "AB2D",
@@ -318,6 +333,34 @@ describe("解码客户端消息", () => {
     expect(decodeClientMessage('{"type":"keep_drawn","extra":1}')).toEqual({
       ok: true,
       message: { type: "keep_drawn" },
+    });
+  });
+
+  it.each(["red", "yellow", "green", "blue"] as const)(
+    "选颜色消息（%s）解码成功，多余字段忽略",
+    (color) => {
+      expect(
+        decodeClientMessage(
+          `{"type":"choose_color","color":"${color}","extra":1}`,
+        ),
+      ).toEqual({ ok: true, message: { type: "choose_color", color } });
+    },
+  );
+
+  it.each([
+    ["选颜色缺 color", '{"type":"choose_color"}'],
+    ["选颜色 color 是数字", '{"type":"choose_color","color":42}'],
+    ["选颜色 color 是 null", '{"type":"choose_color","color":null}'],
+    ["选颜色 color 未知", '{"type":"choose_color","color":"purple"}'],
+    ["选颜色 color 是对象", '{"type":"choose_color","color":{"a":1}}'],
+  ])("非法输入（%s）返回失败", (_name, text) => {
+    expect(decodeClientMessage(text)).toEqual({ ok: false });
+  });
+
+  it("接受摸牌消息解码成功，多余字段忽略", () => {
+    expect(decodeClientMessage('{"type":"accept_draw","extra":1}')).toEqual({
+      ok: true,
+      message: { type: "accept_draw" },
     });
   });
 
