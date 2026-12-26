@@ -55,6 +55,8 @@ interface Room {
 export interface RoomRegistry {
   /** 处理房间里可用的客户端消息；heartbeat 由通路层处理，不进这里 */
   handleMessage(message: ClientMessage, session: Session): void;
+  /** 连接关闭：等同主动离开。断线保留座位（大厅 60 秒）等后续任务改这里 */
+  handleClose(session: Session): void;
 }
 
 export interface RoomRegistryOptions {
@@ -323,6 +325,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
           return;
         // 开始对局等由后续任务接入
       }
+    },
+    handleClose(session) {
+      handleLeaveRoom(session);
     },
   };
 }

@@ -154,7 +154,8 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
         },
         onClose() {
           cancelHeartbeatTimeout();
-          // 连接关闭时的业务处理（座位保留、挤位、房间删除）留给后半
+          // 连接关闭等同主动离开；断线保留座位（大厅 60 秒）等后续任务改这里
+          rooms.handleClose(session);
         },
       };
     },

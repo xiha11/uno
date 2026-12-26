@@ -509,3 +509,50 @@ describe("移除座位", () => {
     server.close();
   });
 });
+
+describe("断线", () => {
+  it("非房主断线等同离开：其余人收到少一人的快照，新连接可凭码再加入", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+
+    guest.close();
+    expect(guest.isOpen).toBe(false);
+    const hostRoom = snapshotOf(host.receive());
+    expect(hostRoom.seats.map(nicknameOf)).toEqual(["房主"]);
+
+    // 新连接凭同一个房间码再加入成功
+    const rejoiner = server.connect();
+    rejoiner.send({ type: "join_room", roomCode, nickname: "小明" });
+    expect(snapshotOf(rejoiner.receive()).seats.map(nicknameOf)).toEqual([
+      "房主",
+      "小明",
+    ]);
+    server.close();
+  });
+
+  it("房主断线：房主立即转给加入最早的真人", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "甲" });
+    guest.receive();
+    host.receive();
+
+    host.close();
+    const guestRoom = snapshotOf(guest.receive());
+    expect(guestRoom.seats.map(nicknameOf)).toEqual(["甲"]);
+    expect(guestRoom.hostPlayerId).toBe(guestRoom.seats[0]?.playerId);
+    expect(guestRoom.you.playerId).toBe(guestRoom.hostPlayerId);
+    server.close();
+  });
+});
