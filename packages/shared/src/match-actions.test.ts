@@ -7,6 +7,7 @@ import {
   createMatch,
   getLegalActions,
   getView,
+  pickAutoColor,
   submitAction,
   type Match,
   type MatchAction,
@@ -1387,6 +1388,69 @@ describe("最后一张牌", () => {
     expect(view.players.find((seat) => seat.playerId === "p1")?.handCount).toBe(
       0,
     );
+  });
+});
+
+describe("自动选颜色", () => {
+  /** 驱动对局，直到 p1 的手牌只剩无色牌（万能牌和 +4），返回那时的对局 */
+  function driveToOnlyWildHand(seed: number): Match {
+    let current = twoPlayerMatch(seed);
+    for (let step = 0; step < MAX_STEPS; step += 1) {
+      const view = getView(current, "p1");
+      if (view.phase === "finished") {
+        throw new Error(`种子 ${seed}：对局在手牌变成全无色牌之前就结束了`);
+      }
+      if (
+        view.hand.length > 0 &&
+        view.hand.every(
+          (card) => card.kind === "wild" || card.kind === "wild_draw_four",
+        )
+      ) {
+        return current;
+      }
+      const playerId = view.currentPlayerId;
+      const result = submitAction(
+        current,
+        playerId,
+        firstAction(getLegalActions(current, playerId)),
+      );
+      if (!result.ok) {
+        throw new Error(`策略提交了非法动作 ${playerId}: ${result.reason}`);
+      }
+      current = result.match;
+    }
+    throw new Error("对局没有在步数上限内等到全无色手牌");
+  }
+
+  // 各种子各位开局手牌的颜色张数是一次性扫描出来的（已删），注释里写明。
+  it("选手里数量最多的颜色", () => {
+    // 种子 9 的 p1：红 3、黄 2、绿 1、蓝 1
+    expect(pickAutoColor(twoPlayerMatch(9), "p1")).toBe("red");
+    // 种子 2 的 p1：红 0、黄 2、绿 1、蓝 4（最多的是蓝色）
+    expect(pickAutoColor(twoPlayerMatch(2), "p1")).toBe("blue");
+    // 种子 9 的 p2：红 0、黄 0、绿 3、蓝 4（最多的是蓝色）
+    expect(pickAutoColor(twoPlayerMatch(9), "p2")).toBe("blue");
+  });
+
+  it("平局时按红、黄、绿、蓝的固定顺序取先者", () => {
+    // 种子 3 的 p1：红 1、黄 3、绿 1、蓝 3（黄蓝平局取黄）
+    expect(pickAutoColor(twoPlayerMatch(3), "p1")).toBe("yellow");
+    // 种子 6 的 p1：红 1、黄 0、绿 2、蓝 2（绿蓝平局取绿）
+    expect(pickAutoColor(twoPlayerMatch(6), "p1")).toBe("green");
+    // 种子 2 的 p2：红 2、黄 2、绿 2、蓝 0（三色平局取红）
+    expect(pickAutoColor(twoPlayerMatch(2), "p2")).toBe("red");
+  });
+
+  it("手里没有带颜色的牌时取红色，且只读对局状态", () => {
+    // 种子 22：p1 手牌最后只剩一张万能牌
+    const match = driveToOnlyWildHand(22);
+    const before = getView(match, "p1");
+    expect(pickAutoColor(match, "p1")).toBe("red");
+    expect(getView(match, "p1")).toEqual(before);
+  });
+
+  it("playerId 不在座位列表里时抛错", () => {
+    expect(() => pickAutoColor(twoPlayerMatch(9), "p3")).toThrow("座位列表");
   });
 });
 

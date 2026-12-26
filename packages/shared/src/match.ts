@@ -434,10 +434,37 @@ function canPlayCard(
 }
 
 /**
+ * 自动选颜色：选该玩家手里数量最多的颜色；平局时按红、黄、绿、蓝的固定顺序
+ * 取先者；手里没有带颜色的牌（只有万能牌/+4 或没有手牌）时取红色。
+ * 结果只取决于对局状态（该玩家的手牌），是「超时自动选色」和 AI 变色的依据；
+ * playerId 不在座位列表里时抛错（与 getView 同样的做法）。
+ */
+export function pickAutoColor(match: Match, playerId: string): Color {
+  const state = match[stateKey];
+  const index = seatIndexOf(state, playerId);
+  const counts = new Map<Color, number>(COLORS.map((color) => [color, 0]));
+  for (const card of state.hands[index] ?? []) {
+    if (card.kind !== "wild" && card.kind !== "wild_draw_four") {
+      counts.set(card.color, (counts.get(card.color) ?? 0) + 1);
+    }
+  }
+  let best: Color = "red";
+  let bestCount = -1;
+  for (const color of COLORS) {
+    const count = counts.get(color) ?? 0;
+    if (count > bestCount) {
+      bestCount = count;
+      best = color;
+    }
+  }
+  return best;
+}
+
+/**
  * 查询该玩家此刻可以提交的动作。
  * 不轮到他、或对局不处于等待他行动的阶段时，返回空数组。
- * 顺序固定：等待出牌阶段先按手牌排序后的顺序列出能出的牌，最后是摸牌；
- * 等待出摸到的牌阶段先出刚摸到的那张，再是放弃。
+ * 顺序固定：等待出牌阶段先按手牌排序后的顺序列出能出的牌（万能牌和 +4 在
+ * 有颜色的牌之后），最后是摸牌；等待出摸到的牌阶段先出刚摸到的那张，再是放弃。
  */
 export function getLegalActions(match: Match, playerId: string): MatchAction[] {
   const state = match[stateKey];

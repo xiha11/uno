@@ -11,11 +11,13 @@ export {
   type MatchResult,
   type MatchSeat,
   type MatchView,
+  type PendingDraw,
   type PlayDirection,
   createMatch,
   getLegalActions,
   getOpeningEvents,
   getView,
+  pickAutoColor,
   submitAction,
 } from "./match.js";
 export {
