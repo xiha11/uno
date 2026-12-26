@@ -270,8 +270,10 @@ describe("首张翻牌", () => {
 });
 
 describe("首张功能牌", () => {
-  // 种子 20：首张 red-skip-2（方向 forward），起始玩家 p2，下一位 p1 被跳过
-  it("首张是跳过：下一位失去回合，开局事件顺序固定", () => {
+  // 种子 20：首张 red-skip-2（方向 forward），起始玩家 p2。
+  // 规格写的是首张效果作用于起始玩家：失去回合的是起始玩家 p2，
+  // 先出牌的是他在出牌方向上的下一位 p1。
+  it("首张是跳过：起始玩家失去回合，由他的下一位先出牌，开局事件顺序固定", () => {
     const match = createTwoPlayerMatchWithSeed(20);
     expect(getOpeningEvents(match)).toEqual([
       {
@@ -279,11 +281,11 @@ describe("首张功能牌", () => {
         openingCard: { id: "red-skip-2", kind: "skip", color: "red" },
         direction: "forward",
       },
-      { type: "skipped", playerId: "p1" },
+      { type: "skipped", playerId: "p2" },
     ]);
     const view = getView(match, "p1");
     expect(view.phase).toBe("awaiting_play");
-    expect(view.currentPlayerId).toBe("p2");
+    expect(view.currentPlayerId).toBe("p1");
     expect(view.direction).toBe("forward");
   });
 

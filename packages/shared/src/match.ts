@@ -384,12 +384,19 @@ export function createMatch(options: {
   ];
   let currentPlayerIndex = startDraw.value;
   let playDirection = direction;
-  if (
-    openingCard.kind === "skip" ||
+  if (openingCard.kind === "skip") {
+    // 首张是跳过：失去回合的是起始玩家（规格：首张效果作用于起始玩家），
+    // 先出牌的是他在出牌方向上的下一位
+    currentPlayerIndex = stepFrom(direction, players.length, startDraw.value);
+    openingEvents.push({
+      type: "skipped",
+      playerId: players[startDraw.value]?.playerId ?? "",
+    });
+  } else if (
     openingCard.kind === "reverse" ||
     openingCard.kind === "draw_two"
   ) {
-    // 首张是功能牌：效果立即作用在起始玩家身上
+    // 首张是反转或 +2：效果立即作用在起始玩家身上（两人局的反转等同跳过）
     const resolved = resolveActionCard(
       openingCard,
       players,

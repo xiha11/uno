@@ -819,9 +819,10 @@ describe("连续跳牌与两人同时跳", () => {
   });
 
   it("连续跳牌：两次跳牌各开一次窗口，每次都按当时的顶牌校验", () => {
-    // 种子 34：能跳就跳的策略下整局出现 3 次跳牌机会（一次性扫描）。
+    // 种子 10：能跳就跳的策略下整局出现 2 次以上跳牌机会（一次性扫描；
+    // 旧种子 34 在「首张跳过跳起始玩家」修复后轨迹变了）。
     // 逐个跳入并断言每次都为跳入者重开窗口、unoCalled 重置。
-    let current = twoPlayerMatch(34);
+    let current = twoPlayerMatch(10);
     let jumps = 0;
     for (let step = 0; step < MAX_STEPS && jumps < 2; step += 1) {
       const view = getView(current, "p1");

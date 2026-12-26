@@ -503,7 +503,8 @@ describe("抓 UNO", () => {
 });
 
 describe("倒数第二张是 +4", () => {
-  // 种子 34：p1 轮到出牌、手牌 2 张，其中 +4 可出（一次性扫描）。
+  // 种子 74：p1 轮到出牌、手牌 2 张，其中 +4 可出（一次性扫描；
+  // 首张是跳过的旧种子 34 在「首张跳过跳起始玩家」修复后轨迹变了）。
   // 选完颜色才开窗口；窗口关闭后下一位带着 4 张进入等待摸牌回应（可质疑），
   // 质疑成败依据是打出那一刻的事实（手里有没有打出前当前颜色的牌）。
   function windowAfterChoice(): {
@@ -511,7 +512,7 @@ describe("倒数第二张是 +4", () => {
     challengeable: boolean;
   } {
     const { match, cardId, card } = driveToPenultimatePlay(
-      34,
+      74,
       "wild_draw_four",
     );
     expect(card.kind).toBe("wild_draw_four");
