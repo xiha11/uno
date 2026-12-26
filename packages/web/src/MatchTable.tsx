@@ -1,12 +1,15 @@
-import type { Color, MatchView } from "@uno/client-core";
+import type { Color, MatchEvent, MatchView } from "@uno/client-core";
 import CardFace from "./CardFace";
 import { computeSeatPositions } from "./tableSeats";
+import RecentActions from "./RecentActions";
+import type { NicknameEntry } from "./describeEvent";
 import styles from "./MatchTable.module.css";
 
 // 牌桌展示组件（issue #6）：把一份对局视图画出来，只看不动——
 // 不含操作按钮、不发送任何动作（出牌、摸牌等由之后的任务接入）。
-// 三块结构：围桌的座位（其他玩家 + 标「我」的桌边位置）、中央信息区、底部我的手牌。
-// 可出的高亮、回合计时、最近动作、动画都留给之后的任务。
+// 结构：顶部最近动作提示（可选）、围桌的座位（其他玩家 + 标「我」的桌边位置）、
+// 中央信息区、底部我的手牌。
+// 可出的高亮、回合计时、动画都留给之后的任务。
 
 interface MatchTableProps {
   /** 我的对局视图，即房间快照里的 room.match */
@@ -14,7 +17,9 @@ interface MatchTableProps {
   /** 我自己的 playerId */
   meId: string;
   /** 来自房间快照的 seats */
-  nicknames: ReadonlyArray<{ playerId: string; nickname: string }>;
+  nicknames: ReadonlyArray<NicknameEntry>;
+  /** 对局事件（快照附带，按发生顺序）；不传就不显示最近动作提示 */
+  events?: ReadonlyArray<MatchEvent>;
 }
 
 // 颜色中文名（界面文案；与 cardFaceLabel 里的映射一致，那边面向读屏标签，暂不互相依赖）
@@ -107,6 +112,7 @@ export default function MatchTable({
   match,
   meId,
   nicknames,
+  events,
 }: MatchTableProps) {
   const nicknameById = new Map(
     nicknames.map((entry) => [entry.playerId, entry.nickname]),
@@ -121,6 +127,9 @@ export default function MatchTable({
 
   return (
     <section className={styles.matchTable} aria-label="牌桌">
+      {events !== undefined && (
+        <RecentActions events={events} nicknames={nicknames} meId={meId} />
+      )}
       <div className={styles.table}>
         <div className={styles.seatLayer}>
           {match.players.map((seat, index) => {
