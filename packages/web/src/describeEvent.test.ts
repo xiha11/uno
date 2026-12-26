@@ -84,10 +84,10 @@ describe("对局事件的中文提示", () => {
       direction: "forward",
     };
     expect(describeEvent(toBackward, nicknames, "p1")).toBe(
-      "出牌方向反转，现在逆时针",
+      "出牌方向反转，现在反向",
     );
     expect(describeEvent(toForward, nicknames, "p1")).toBe(
-      "出牌方向反转，现在顺时针",
+      "出牌方向反转，现在正向",
     );
   });
 

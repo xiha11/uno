@@ -1,15 +1,21 @@
+import { useEffect, useState } from "react";
 import type { Color, MatchEvent, MatchView } from "@uno/client-core";
 import CardFace from "./CardFace";
 import { computeSeatPositions } from "./tableSeats";
 import RecentActions from "./RecentActions";
 import type { NicknameEntry } from "./describeEvent";
+import { handCardStates, matchControls } from "./matchControls";
+import { useConnectionStore } from "./connectionStore";
+import { roomClient } from "./unoClient";
+import appStyles from "./App.module.css";
 import styles from "./MatchTable.module.css";
 
-// 牌桌展示组件（issue #6）：把一份对局视图画出来，只看不动——
-// 不含操作按钮、不发送任何动作（出牌、摸牌等由之后的任务接入）。
+// 牌桌组件（issue #6 展示 + issue #7 操作）：一份对局视图 + 我的操作。
 // 结构：顶部最近动作提示（可选）、围桌的座位（其他玩家 + 标「我」的桌边位置）、
-// 中央信息区、底部我的手牌。
-// 可出的高亮、回合计时、动画都留给之后的任务。
+// 中央信息区、我的操作区（摸牌 / 打出摸到的牌 / 保留，按阶段出现）、底部我的手牌。
+// 能出的牌高亮、不能出的变暗；点手牌出牌；本地提示（还没轮到你、这张牌不能出）
+// 短暂显示，服务器拒绝（illegal_action）走房间页的错误区块。
+// 未连接时所有对局操作不可用；回合计时、动画留给之后的任务。
 
 interface MatchTableProps {
   /** 我的对局视图，即房间快照里的 room.match */
@@ -71,7 +77,7 @@ function CurrentColorShape({ color }: { color: Color }) {
   }
 }
 
-// 出牌方向箭头：forward 顺时针绕（屏幕坐标 sweep=1），backward 逆时针绕（sweep=0），
+// 出牌方向箭头：forward 的弧沿屏幕绕行方向画（sweep=1），backward 相反（sweep=0），
 // 两条弧绕行方向相反、箭头落点分别在左、右侧，配合文字可辨。
 function DirectionArrow({ forward }: { forward: boolean }) {
   return (
@@ -114,6 +120,51 @@ export default function MatchTable({
   nicknames,
   events,
 }: MatchTableProps) {
+  const status = useConnectionStore((state) => state.status);
+  const connected = status === "connected";
+  const cardStates = handCardStates(match, meId);
+  const controls = matchControls(match, meId);
+  // 本地操作提示：点不能出的牌、没轮到等，短暂显示后自动消失
+  const [hint, setHint] = useState<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (hint === undefined) {
+      return;
+    }
+    const timer = window.setTimeout(() => setHint(undefined), 2500);
+    return () => window.clearTimeout(timer);
+  }, [hint]);
+
+  function showHint(text: string): void {
+    setHint(text);
+  }
+
+  function clearHint(): void {
+    setHint(undefined);
+  }
+
+  // 点手牌：点可出的牌出牌（等待出摸到的牌阶段点摸到的那张走 play_drawn）；
+  // 点不能出的牌不发消息只提示；未连接时点击不可用
+  function handleCardClick(cardId: string): void {
+    if (!connected) {
+      return;
+    }
+    if (match.currentPlayerId !== meId) {
+      showHint("还没轮到你");
+      return;
+    }
+    if (cardStates.get(cardId) !== "playable") {
+      showHint("这张牌现在不能出");
+      return;
+    }
+    clearHint();
+    if (match.phase === "awaiting_play_drawn") {
+      roomClient.playDrawn(cardId);
+    } else {
+      roomClient.play(cardId);
+    }
+  }
+
   const nicknameById = new Map(
     nicknames.map((entry) => [entry.playerId, entry.nickname]),
   );
@@ -202,17 +253,77 @@ export default function MatchTable({
             <DirectionArrow forward={match.direction === "forward"} />
             <p className={styles.infoText}>
               出牌方向：
-              {match.direction === "forward" ? "顺时针" : "逆时针"}
+              {match.direction === "forward" ? "正向" : "反向"}
             </p>
           </div>
         </div>
       </div>
 
-      {/* 我的手牌：按 match.hand 的顺序（服务器已排好）一行排开，
-          现在全部 state="normal"，可出/不可出的高亮由之后的任务加 */}
+      {/* 我的操作区：按阶段出现（摸一张 / 打出这张牌 + 保留），未连接时禁用 */}
+      {(controls.kind === "draw" || controls.kind === "play_drawn") && (
+        <div className={styles.actionRow}>
+          {controls.kind === "draw" && (
+            <button
+              type="button"
+              className={appStyles.primaryButton}
+              disabled={!connected}
+              onClick={() => {
+                clearHint();
+                roomClient.draw();
+              }}
+            >
+              摸一张
+            </button>
+          )}
+          {controls.kind === "play_drawn" && (
+            <>
+              <span className={styles.actionLabel}>刚摸到的牌能出</span>
+              <button
+                type="button"
+                className={appStyles.primaryButton}
+                disabled={!connected}
+                onClick={() => {
+                  clearHint();
+                  roomClient.playDrawn(controls.drawnCard.id);
+                }}
+              >
+                打出这张牌
+              </button>
+              <button
+                type="button"
+                className={appStyles.button}
+                disabled={!connected}
+                onClick={() => {
+                  clearHint();
+                  roomClient.keepDrawn();
+                }}
+              >
+                保留
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {/* 本地操作提示的固定占位：内容变化时读屏播报（aria-live="polite"） */}
+      <p className={styles.actionHint} aria-live="polite">
+        {hint ?? ""}
+      </p>
+      {/* 我的手牌：按 match.hand 的顺序（服务器已排好）一行排开；
+          能出的 playable、不能出的 dimmed，点牌出牌（见 handleCardClick） */}
       <div className={styles.handRow}>
         {match.hand.map((card) => (
-          <CardFace key={card.id} card={card} size="hand" state="normal" />
+          <button
+            key={card.id}
+            type="button"
+            className={styles.handCardButton}
+            onClick={() => handleCardClick(card.id)}
+          >
+            <CardFace
+              card={card}
+              size="hand"
+              state={cardStates.get(card.id) ?? "normal"}
+            />
+          </button>
         ))}
       </div>
     </section>
