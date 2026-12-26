@@ -1856,9 +1856,20 @@ describe("确定性与一致性", () => {
           );
         }
       }
-      // 非当前玩家没有任何合法动作，提交摸牌被拒为 not_your_turn
+      // 非当前玩家没有任何合法动作，提交摸牌被拒为 not_your_turn；
+      // 响应窗口期间例外：其他每个人的合法动作是抓打出者，摸牌被拒为 wrong_phase
       for (const other of playerIds) {
         if (other === current) continue;
+        if (view.phase === "response_window") {
+          expect(getLegalActions(match, other)).toEqual([
+            { type: "catch_uno", targetPlayerId: current },
+          ]);
+          expect(submitAction(match, other, { type: "draw" })).toEqual({
+            ok: false,
+            reason: "wrong_phase",
+          });
+          continue;
+        }
         expect(getLegalActions(match, other)).toEqual([]);
         expect(submitAction(match, other, { type: "draw" })).toEqual({
           ok: false,
@@ -1955,6 +1966,22 @@ describe("确定性与一致性", () => {
           ok: false,
           reason: "wrong_phase",
         });
+      } else if (view.phase === "response_window") {
+        // 响应窗口：只能报 UNO（打出者）或抓 UNO（其他人），其余动作一律拒绝
+        const illegal: MatchAction[] = [
+          { type: "play", cardId: "no-such-card" },
+          { type: "draw" },
+          { type: "play_drawn", cardId: "no-such-card" },
+          { type: "keep_drawn" },
+          { type: "choose_color", color: "red" },
+          { type: "accept_draw" },
+        ];
+        for (const action of illegal) {
+          expect(submitAction(match, current, action)).toEqual({
+            ok: false,
+            reason: "wrong_phase",
+          });
+        }
       } else {
         // 等待出摸到的牌：只能出刚摸到的那张或放弃
         expect(
@@ -2044,6 +2071,9 @@ describe("整局扫描", () => {
   /**
    * 用给定策略打完整局，返回用掉的动作数；cap 步内没打完返回 null。
    * 任何一步没有合法动作或动作被拒都会让测试失败（引擎卡住）。
+   * 响应窗口（打出倒数第二张之后）由驱动器处理：窗口内提交打出者的第一个
+   * 合法动作（报 UNO），不计入步数预算、不占用策略的随机序列，
+   * 其余轨迹与没有窗口机制时一致。
    */
   function playToFinish(
     seed: number,
@@ -2068,11 +2098,19 @@ describe("整局扫描", () => {
       const playerId = view.currentPlayerId;
       const legal = getLegalActions(match, playerId);
       expect(legal).not.toEqual([]);
-      const result = submitAction(match, playerId, strategy(legal));
+      const inWindow = view.phase === "response_window";
+      const result = submitAction(
+        match,
+        playerId,
+        inWindow ? legal[0]! : strategy(legal),
+      );
       if (!result.ok) {
         throw new Error(`策略提交了非法动作 ${playerId}: ${result.reason}`);
       }
       match = result.match;
+      if (inWindow) {
+        step -= 1;
+      }
     }
     return -1;
   }
