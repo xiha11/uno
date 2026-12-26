@@ -177,7 +177,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   /** 每次状态变化（有人加入、离开、被移出，以及将来的改房规等）都重排空闲定时器 */
   function touchRoom(room: Room): void {
     room.cancelIdleTimer();
-    room.cancelIdleTimer = clock.setTimeout(() => expireRoom(room), ROOM_IDLE_EXPIRE_MS);
+    room.cancelIdleTimer = clock.setTimeout(
+      () => expireRoom(room),
+      ROOM_IDLE_EXPIRE_MS,
+    );
   }
 
   /**
