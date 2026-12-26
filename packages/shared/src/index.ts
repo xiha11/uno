@@ -5,6 +5,7 @@ export {
   type Match,
   type MatchAction,
   type MatchEvent,
+  type MatchOutcome,
   type MatchPhase,
   type MatchRanking,
   type MatchResult,
@@ -13,6 +14,7 @@ export {
   type PlayDirection,
   createMatch,
   getLegalActions,
+  getOpeningEvents,
   getView,
   submitAction,
 } from "./match.js";

@@ -698,7 +698,8 @@ describe("重洗弃牌堆", () => {
 });
 
 describe("两堆都空", () => {
-  // 从不出牌时弃牌堆只剩首张顶牌；93 张摸完后两堆都空
+  // 从不出牌时弃牌堆只剩首张顶牌；首张是 +2（起始玩家先摸 2 张）之后
+  // 摸牌堆剩 91 张，摸完后两堆都空
   it("摸牌不生效：没有摸到牌的事件、回合直接结束、对局不卡住", () => {
     const { match, events } = driveUntil(
       1,
@@ -707,13 +708,14 @@ describe("两堆都空", () => {
       neverPlay,
     );
     const view = getView(match, "p1");
-    // 93 张全部被摸进手牌（neverPlay 从不出牌），每人 7 张起手
+    // 除首张顶牌外的 107 张全部被摸进手牌（首张 +2 的 2 张也算在内）
     const handsSum = view.players.reduce(
       (sum, seat) => sum + seat.handCount,
       0,
     );
     expect(handsSum).toBe(107);
-    expect(events.filter((event) => event.type === "drew")).toHaveLength(93);
+    // 首张 +2 的 drew 事件不经过提交动作，这里只统计动作摸牌
+    expect(events.filter((event) => event.type === "drew")).toHaveLength(91);
     expect(events.some((event) => event.type === "played")).toBe(false);
     expect(events.some((event) => event.type === "no_draw")).toBe(false);
 
@@ -823,6 +825,35 @@ describe("获胜与结算", () => {
         });
       }
     }
+  });
+});
+
+describe("最后一张牌", () => {
+  // 种子是一次性扫描出来的（已删）：种子 7 用「能出就出」策略 21 步打完，
+  // 最后落地的是 p2 的 green-draw_two-1。
+  it("最后一张是功能牌时只产生出牌和结束事件，不结算效果", () => {
+    const { match, events } = driveUntil(
+      7,
+      2,
+      (view) => view.phase === "finished",
+    );
+    expect(events.at(-2)).toEqual({
+      type: "played",
+      playerId: "p2",
+      card: { id: "green-draw_two-1", kind: "draw_two", color: "green" },
+    });
+    const finished = events.at(-1);
+    if (finished?.type !== "finished") {
+      throw new Error("最后一个事件不是对局结束");
+    }
+    expect(finished.winnerId).toBe("p2");
+    expect(finished.rankings[0]).toEqual({ playerId: "p2", handCount: 0 });
+    expect(finished.rankings).toHaveLength(2);
+    const view = getView(match, "p1");
+    expect(view.phase).toBe("finished");
+    expect(view.players.find((seat) => seat.playerId === "p2")?.handCount).toBe(
+      0,
+    );
   });
 });
 

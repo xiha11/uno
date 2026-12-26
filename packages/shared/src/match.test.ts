@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { createDeck } from "./cards.js";
 import { sortHand } from "./hand.js";
-import { createMatch, getView, type MatchView } from "./match.js";
+import {
+  createMatch,
+  getOpeningEvents,
+  getView,
+  type MatchView,
+} from "./match.js";
 
 const HOUSE_RULES = { stacking: false, sevenZero: false, jumpIn: false };
 
@@ -16,8 +21,9 @@ function createTwoPlayerMatchWithSeed(seed: number) {
   });
 }
 
+// 首张是数字牌 green-1-2 的种子：创建对局不产生首张效果，基础断言用它
 function createTwoPlayerMatch() {
-  return createTwoPlayerMatchWithSeed(1);
+  return createTwoPlayerMatchWithSeed(13);
 }
 
 /** 依次以每名玩家身份取视图；同一种子的对局完全可复现，各玩家手牌都能看到 */
@@ -166,9 +172,10 @@ describe("发牌人数", () => {
 
 describe("首张翻牌", () => {
   // 种子是一次性脚本枚举出来的（已删）：种子 9、11、42 第一次翻出的牌都是 +4
-  // （11 重洗了两次才翻到普通牌），种子 51 第一次翻出的是万能牌
-  it.each([9, 11, 42])(
-    "种子 %i：首张是 +4 时放回摸牌堆重洗重翻，牌数守恒",
+  // （11 重洗了两次才翻到普通牌），种子 51 第一次翻出的是万能牌，
+  // 种子 52 也是 +4 开头，重洗后翻到的是 +2（首张效果会让起始玩家摸两张）
+  it.each([9, 11, 42, 51])(
+    "种子 %i：首张不是万能牌/+4，放回重洗的牌数守恒，首张效果不影响牌数",
     (seed) => {
       const match = createTwoPlayerMatchWithSeed(seed);
       const view = getView(match, "p1");
@@ -180,11 +187,128 @@ describe("首张翻牌", () => {
     },
   );
 
-  it.each([51, 52])("种子 %i：首张是万能牌时同样重洗重翻，牌数守恒", (seed) => {
-    const match = createTwoPlayerMatchWithSeed(seed);
+  it("种子 52：重洗后翻到 +2，起始玩家摸两张，牌数守恒", () => {
+    // 首张 red-draw_two-2，起始玩家 p2，方向 forward
+    const match = createTwoPlayerMatchWithSeed(52);
     const view = getView(match, "p1");
-    expect(["wild", "wild_draw_four"]).not.toContain(view.discardTop.kind);
-    expect(view.drawPileCount).toBe(108 - 14 - 1);
+    expect(view.discardTop).toEqual({
+      id: "red-draw_two-2",
+      kind: "draw_two",
+      color: "red",
+    });
+    expect(view.players.map((seat) => seat.handCount)).toEqual([7, 9]);
+    expect(view.drawPileCount).toBe(108 - 14 - 1 - 2);
+  });
+});
+
+describe("首张功能牌", () => {
+  // 种子 20：首张 red-skip-2（方向 forward），起始玩家 p2，下一位 p1 被跳过
+  it("首张是跳过：下一位失去回合，开局事件顺序固定", () => {
+    const match = createTwoPlayerMatchWithSeed(20);
+    expect(getOpeningEvents(match)).toEqual([
+      {
+        type: "match_started",
+        openingCard: { id: "red-skip-2", kind: "skip", color: "red" },
+        direction: "forward",
+      },
+      { type: "skipped", playerId: "p1" },
+    ]);
+    const view = getView(match, "p1");
+    expect(view.phase).toBe("awaiting_play");
+    expect(view.currentPlayerId).toBe("p2");
+    expect(view.direction).toBe("forward");
+  });
+
+  // 种子 15：首张 red-reverse-1（方向 backward），起始玩家 p1，
+  // 两人局的反转等同跳过：p2 失去回合，方向不变
+  it("首张是反转（两人局）：下一位失去回合，方向不变", () => {
+    const match = createTwoPlayerMatchWithSeed(15);
+    expect(getOpeningEvents(match)).toEqual([
+      {
+        type: "match_started",
+        openingCard: { id: "red-reverse-1", kind: "reverse", color: "red" },
+        direction: "backward",
+      },
+      { type: "skipped", playerId: "p2" },
+    ]);
+    const view = getView(match, "p1");
+    expect(view.currentPlayerId).toBe("p1");
+    expect(view.direction).toBe("backward");
+  });
+
+  // 种子 3（三人局）：首张 green-reverse-2（方向 forward），起始玩家 p3，
+  // 反转调换方向后回合沿 backward 传给 p2
+  it("首张是反转（三人局）：调换出牌方向", () => {
+    const match = createMatch({
+      seed: 3,
+      houseRules: HOUSE_RULES,
+      players: [
+        { playerId: "p1", isAi: false },
+        { playerId: "p2", isAi: false },
+        { playerId: "p3", isAi: false },
+      ],
+    });
+    expect(getOpeningEvents(match)).toEqual([
+      {
+        type: "match_started",
+        openingCard: { id: "green-reverse-2", kind: "reverse", color: "green" },
+        direction: "forward",
+      },
+      { type: "direction_reversed", direction: "backward" },
+    ]);
+    const view = getView(match, "p1");
+    expect(view.direction).toBe("backward");
+    expect(view.currentPlayerId).toBe("p2");
+  });
+
+  // 种子 1：首张 red-draw_two-1（方向 backward），起始玩家 p1 摸两张并失去回合，
+  // 回合沿 backward 传给 p2
+  it("首张是 +2：起始玩家摸两张并失去回合", () => {
+    const match = createTwoPlayerMatchWithSeed(1);
+    expect(getOpeningEvents(match)).toEqual([
+      {
+        type: "match_started",
+        openingCard: { id: "red-draw_two-1", kind: "draw_two", color: "red" },
+        direction: "backward",
+      },
+      { type: "drew", playerId: "p1", count: 2 },
+    ]);
+    const view = getView(match, "p1");
+    expect(view.phase).toBe("awaiting_play");
+    expect(view.currentPlayerId).toBe("p2");
+    expect(view.direction).toBe("backward");
+    expect(view.players.map((seat) => seat.handCount)).toEqual([9, 7]);
+    expect(view.drawPileCount).toBe(108 - 14 - 1 - 2);
+  });
+
+  it("首张是数字牌：开局事件只有 match_started", () => {
+    const match = createTwoPlayerMatchWithSeed(13);
+    expect(getOpeningEvents(match)).toEqual([
+      {
+        type: "match_started",
+        openingCard: { id: "green-1-2", kind: "number", color: "green", value: 1 },
+        direction: "backward",
+      },
+    ]);
+    const view = getView(match, "p1");
+    expect(view.currentPlayerId).toBe("p1");
+    expect(view.direction).toBe("backward");
+  });
+
+  it("getOpeningEvents 返回副本：改动返回的事件不影响对局", () => {
+    const match = createTwoPlayerMatchWithSeed(20);
+    const before = getOpeningEvents(match);
+    const mutated = getOpeningEvents(match);
+    const started = mutated[0];
+    if (started?.type !== "match_started") {
+      throw new Error("第一个开局事件不是 match_started");
+    }
+    if (!("color" in started.openingCard)) {
+      throw new Error("首张应该是带颜色的牌");
+    }
+    started.openingCard.color = "blue";
+    mutated[1] = { type: "skipped", playerId: "p9" };
+    expect(getOpeningEvents(match)).toEqual(before);
   });
 });
 
