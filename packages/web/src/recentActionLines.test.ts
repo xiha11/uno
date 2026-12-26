@@ -229,29 +229,30 @@ describe("最近动作的跨批次累积", () => {
   });
 });
 
-// 叠加（issue #14）：+2 接在叠加链上时文案带累计张数，张数由调用方从
-// 视图的 pendingDraw.count 传入（事件本身不带）。
+// 叠加（issue #14，前端修复五）：叠加动作打出的 +2/+4 事件自带 stacked 与
+// 累计张数，文案直接用事件字段，不再由调用方从视图传 pendingDrawCount。
 describe("最近动作里的叠加文案", () => {
   const stackedDrawTwo: MatchEvent = {
     type: "played",
     playerId: "p1",
     card: { id: "red-draw_two-1", kind: "draw_two", color: "red" },
+    stacked: true,
+    drawCount: 6,
   };
 
-  it("带累计张数：+2 落在链上显示「叠加 +2，累计要摸 N 张」", () => {
-    expect(recentActionLines([stackedDrawTwo], nicknames, "p2", 6)).toEqual([
+  it("叠加的 +2：显示「叠加 +2，累计要摸 N 张」", () => {
+    expect(recentActionLines([stackedDrawTwo], nicknames, "p2")).toEqual([
       "阿明 叠加 +2，累计要摸 6 张",
     ]);
   });
 
-  it("链头那张普通打出的 +2（累计 2）：按普通打出的文案", () => {
-    expect(recentActionLines([stackedDrawTwo], nicknames, "p2", 2)).toEqual([
-      "阿明 打出了 红色 +2",
-    ]);
-  });
-
-  it("不传累计张数（叠加关闭等）：按普通打出的文案", () => {
-    expect(recentActionLines([stackedDrawTwo], nicknames, "p2")).toEqual([
+  it("链头那张普通打出的 +2（没有叠加字段）：按普通打出的文案", () => {
+    const plainDrawTwo: MatchEvent = {
+      type: "played",
+      playerId: "p1",
+      card: { id: "red-draw_two-1", kind: "draw_two", color: "red" },
+    };
+    expect(recentActionLines([plainDrawTwo], nicknames, "p2")).toEqual([
       "阿明 打出了 红色 +2",
     ]);
   });
@@ -259,10 +260,9 @@ describe("最近动作里的叠加文案", () => {
   it("跨批次累积同样点出累计数", () => {
     const update = appendRecentActionLines(
       ["阿明 打出了 红色 +2"],
-      [stackedDrawTwo],
+      [{ ...stackedDrawTwo, drawCount: 4 }],
       nicknames,
       "p2",
-      4,
     );
     expect(update.lines).toEqual([
       "阿明 打出了 红色 +2",

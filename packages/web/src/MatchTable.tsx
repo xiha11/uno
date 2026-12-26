@@ -341,12 +341,7 @@ export default function MatchTable({
   return (
     <section className={styles.matchTable} aria-label="牌桌">
       {events !== undefined && (
-        <RecentActions
-          events={events}
-          nicknames={nicknames}
-          meId={meId}
-          pendingDrawCount={match.pendingDraw?.count}
-        />
+        <RecentActions events={events} nicknames={nicknames} meId={meId} />
       )}
       <div className={styles.table}>
         <div className={styles.seatLayer}>
