@@ -8,6 +8,9 @@ import {
   getView,
   submitAction,
   type Match,
+  type MatchAction,
+  type MatchEvent,
+  type MatchView,
 } from "./match.js";
 
 const HOUSE_RULES = { stacking: false, sevenZero: false, jumpIn: false };
@@ -299,5 +302,146 @@ describe("摸牌", () => {
         cardId: "red-9-2",
       }),
     ).toEqual({ ok: false, reason: "illegal_card" });
+  });
+});
+
+// 下面是整局驱动的辅助：只走公共接口（getLegalActions + submitAction）。
+
+/** 按策略从合法动作里挑一个 */
+type Strategy = (actions: MatchAction[]) => MatchAction;
+
+/** 永远挑第一个合法动作：能出就出，摸到能出的就出摸到的那张 */
+const firstAction: Strategy = (actions) => actions[0]!;
+
+/** 从不主动出牌：等待出牌阶段就摸，摸到能出的也放弃 */
+const neverPlay: Strategy = (actions) =>
+  actions.find((action) => action.type === "draw") ??
+  actions.find((action) => action.type === "keep_drawn") ??
+  actions[0]!;
+
+/** 步数上限：防御策略打不出目标状态时测试直接失败，而不是挂死 */
+const MAX_STEPS = 20000;
+
+/**
+ * 用策略驱动对局，直到 target 视图成立或对局结束，
+ * 返回那时的对局和累计的全部事件。
+ */
+function driveUntil(
+  seed: number,
+  playerCount: number,
+  target: (view: MatchView) => boolean,
+  strategy: Strategy = firstAction,
+): { match: Match; events: MatchEvent[] } {
+  let match = createMatch({
+    seed,
+    houseRules: HOUSE_RULES,
+    players: Array.from({ length: playerCount }, (_, index) => ({
+      playerId: `p${index + 1}`,
+      isAi: false,
+    })),
+  });
+  let events: MatchEvent[] = [];
+  for (let step = 0; step < MAX_STEPS; step += 1) {
+    const view = getView(match, "p1");
+    if (target(view)) {
+      return { match, events };
+    }
+    const playerId = view.currentPlayerId;
+    const result = submitAction(
+      match,
+      playerId,
+      strategy(getLegalActions(match, playerId)),
+    );
+    if (!result.ok) {
+      throw new Error(`策略提交了非法动作 ${playerId}: ${result.reason}`);
+    }
+    events = [...events, ...result.events];
+    match = result.match;
+  }
+  throw new Error("对局没有在步数上限内到达目标状态");
+}
+
+describe("重洗弃牌堆", () => {
+  it("摸牌堆用完时把弃牌堆除顶牌外重洗成新的摸牌堆，顶牌保留", () => {
+    // 「能出就出」策略会让弃牌堆持续变厚；第一次把摸牌堆打到 0 时还没有重洗过
+    const { match, events } = driveUntil(
+      1,
+      2,
+      (view) => view.phase === "awaiting_play" && view.drawPileCount === 0,
+    );
+    const view = getView(match, "p1");
+    const playedCount = events.filter(
+      (event) => event.type === "played",
+    ).length;
+    expect(playedCount).toBeGreaterThan(0);
+    const handsSum = view.players.reduce(
+      (sum, seat) => sum + seat.handCount,
+      0,
+    );
+    // 牌数守恒：手牌 + 摸牌堆(0) + 弃牌堆(顶牌 1 张 + 打出的 playedCount 张) = 108
+    expect(handsSum + 1 + playedCount).toBe(108);
+
+    const before = getView(match, view.currentPlayerId);
+    const result = submitAction(match, view.currentPlayerId, { type: "draw" });
+    if (!result.ok) {
+      throw new Error(`摸牌被拒：${result.reason}`);
+    }
+    expect(result.events).toEqual([
+      { type: "drew", playerId: view.currentPlayerId, count: 1 },
+    ]);
+    const after = getView(result.match, view.currentPlayerId);
+    // 顶牌保留：弃牌堆顶还是原来那张
+    expect(after.discardTop).toEqual(before.discardTop);
+    // 重洗把弃牌堆的其余 playedCount 张变成摸牌堆，摸走 1 张
+    expect(after.drawPileCount).toBe(playedCount - 1);
+  });
+});
+
+describe("两堆都空", () => {
+  // 从不出牌时弃牌堆只剩首张顶牌；93 张摸完后两堆都空
+  it("摸牌不生效：没有摸到牌的事件、回合直接结束、对局不卡住", () => {
+    const { match, events } = driveUntil(
+      1,
+      2,
+      (view) => view.phase === "awaiting_play" && view.drawPileCount === 0,
+      neverPlay,
+    );
+    const view = getView(match, "p1");
+    // 93 张全部被摸进手牌（neverPlay 从不出牌），每人 7 张起手
+    const handsSum = view.players.reduce(
+      (sum, seat) => sum + seat.handCount,
+      0,
+    );
+    expect(handsSum).toBe(107);
+    expect(events.filter((event) => event.type === "drew")).toHaveLength(93);
+    expect(events.some((event) => event.type === "played")).toBe(false);
+    expect(events.some((event) => event.type === "no_draw")).toBe(false);
+
+    const first = submitAction(match, view.currentPlayerId, { type: "draw" });
+    if (!first.ok) {
+      throw new Error(`摸牌被拒：${first.reason}`);
+    }
+    expect(first.events).toEqual([
+      { type: "no_draw", playerId: view.currentPlayerId },
+    ]);
+    const afterFirst = getView(first.match, "p1");
+    expect(afterFirst.phase).toBe("awaiting_play");
+    expect(afterFirst.drawPileCount).toBe(0);
+    // 回合传给了下一位
+    expect(afterFirst.currentPlayerId).not.toBe(view.currentPlayerId);
+
+    // 下一位照样能行动，对局不卡住
+    const second = submitAction(first.match, afterFirst.currentPlayerId, {
+      type: "draw",
+    });
+    if (!second.ok) {
+      throw new Error(`摸牌被拒：${second.reason}`);
+    }
+    expect(second.events).toEqual([
+      { type: "no_draw", playerId: afterFirst.currentPlayerId },
+    ]);
+    expect(getView(second.match, "p1").currentPlayerId).toBe(
+      view.currentPlayerId,
+    );
   });
 });
