@@ -67,6 +67,12 @@ describe("房间动作", () => {
     ]);
   });
 
+  it("移出座位发出 remove_seat，带上目标 playerId", () => {
+    const { transport, rooms } = setup();
+    rooms.removeSeat("p3");
+    expect(transport.sent).toEqual(['{"type":"remove_seat","playerId":"p3"}']);
+  });
+
   it("未连接时建房和加入的消息被丢弃", () => {
     const clock = createFakeClock();
     const transport = new FakeTransport(clock);

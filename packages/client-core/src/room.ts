@@ -19,6 +19,8 @@ export interface RoomClient {
   joinRoom(roomCode: string, nickname?: string): void;
   /** 请求离开房间；无论连接与否都清除本机凭据和房间状态 */
   leaveRoom(): void;
+  /** 房主移出一个座位（对真人是移出房间）；服务器校验房主身份，非房主收到错误 */
+  removeSeat(playerId: string): void;
   /** 当前房间快照；不在任何房间里时是 undefined */
   getRoom(): RoomSnapshot | undefined;
   /** 订阅房间状态变化（含离开时变为 undefined），返回取消订阅函数 */
@@ -78,6 +80,9 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
         room = undefined;
         notifyRoom(undefined);
       }
+    },
+    removeSeat(playerId) {
+      client.send({ type: "remove_seat", playerId });
     },
     getRoom: () => room,
     onRoomChange(listener) {
