@@ -1,5 +1,6 @@
 import { createRoomClient, createUnoClient } from "@uno/client-core";
 import { useConnectionStore } from "./connectionStore";
+import { serverWebSocketUrl } from "./config";
 import {
   createSessionCredentialStorage,
   createSessionRoomStorage,
@@ -9,7 +10,8 @@ import { useRoomStore } from "./roomStore";
 import { createWebSocketTransport } from "./webSocketTransport";
 import { resolveWebSocketUrl } from "./wsUrl";
 
-// 页面级的无界面核心实例：传输地址与页面同源，凭据与房间状态只保存在当前标签页。
+// 页面级的无界面核心实例：传输地址默认与页面同源，配置了 VITE_SERVER_URL
+// 时连配置的服务器（见 config.ts）；凭据与房间状态只保存在当前标签页。
 // 房间状态、错误、被移出、房间过期、房间链路连接状态与提交在途在这里桥接进
 // zustand，界面只订阅 store。
 
@@ -17,7 +19,9 @@ export const credentialStorage = createSessionCredentialStorage(sessionStorage);
 export const roomStorage = createSessionRoomStorage(sessionStorage);
 
 export const unoClient = createUnoClient({
-  transport: createWebSocketTransport(resolveWebSocketUrl(window.location)),
+  transport: createWebSocketTransport(
+    serverWebSocketUrl ?? resolveWebSocketUrl(window.location),
+  ),
 });
 
 export const roomClient = createRoomClient({

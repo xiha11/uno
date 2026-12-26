@@ -87,6 +87,7 @@ pnpm start
 | --- | --- | --- |
 | `PORT` | 服务端监听端口 | `1357` |
 | `VITE_GAME_NAME` | 网页端显示的游戏名，构建期读取（构建前设置，或参照 `packages/web/.env.example`） | `UNO` |
+| `VITE_SERVER_URL` | 服务器地址；`ws://`、`wss://` 开头原样使用，`http://`、`https://` 开头加上 `/ws` 路径，不配置时连接页面同源的 `/ws`，其它开头不合法（告警并退回同源）。构建期读取（见 `packages/web/.env.example`） | 页面同源 |
 
 ## Docker
 
