@@ -1,18 +1,23 @@
 import { describe, expect, it } from "vitest";
+import { createDeck } from "./cards.js";
 import { sortHand } from "./hand.js";
 import { createMatch, getView, type MatchView } from "./match.js";
 
 const HOUSE_RULES = { stacking: false, sevenZero: false, jumpIn: false };
 
-function createTwoPlayerMatch() {
+function createTwoPlayerMatchWithSeed(seed: number) {
   return createMatch({
-    seed: 1,
+    seed,
     houseRules: HOUSE_RULES,
     players: [
       { playerId: "p1", isAi: false },
       { playerId: "p2", isAi: false },
     ],
   });
+}
+
+function createTwoPlayerMatch() {
+  return createTwoPlayerMatchWithSeed(1);
 }
 
 /** 依次以每名玩家身份取视图；同一种子的对局完全可复现，各玩家手牌都能看到 */
@@ -88,5 +93,125 @@ describe("创建对局", () => {
       ].sort(),
     );
     expect(view.hand).toEqual(sortHand(view.hand));
+  });
+});
+
+describe("确定性", () => {
+  it("同一种子、同样的输入创建出的对局完全相等（所有座位的视图深比较）", () => {
+    const options = {
+      seed: 1,
+      houseRules: HOUSE_RULES,
+      players: [
+        { playerId: "p1", isAi: false },
+        { playerId: "ai1", isAi: true },
+        { playerId: "p2", isAi: false },
+      ] as const,
+    };
+    expect(viewsForAllSeats(createMatch(options))).toEqual(
+      viewsForAllSeats(createMatch(options)),
+    );
+  });
+
+  it("种子不同则对局不同", () => {
+    const options = {
+      houseRules: HOUSE_RULES,
+      players: [
+        { playerId: "p1", isAi: false },
+        { playerId: "p2", isAi: false },
+      ] as const,
+    };
+    const views = viewsForAllSeats(createMatch({ ...options, seed: 1 }));
+    const other = viewsForAllSeats(createMatch({ ...options, seed: 2 }));
+    expect(other).not.toEqual(views);
+  });
+});
+
+describe("发牌人数", () => {
+  // 2、3、8 名玩家各创建一次；座位里混入 AI 座位
+  it.each([2, 3, 8])("%i 名玩家时每人 7 张，手牌、摸牌堆、弃牌堆合计 108 张", (count) => {
+    const players = Array.from({ length: count }, (_, index) => ({
+      playerId: `p${index + 1}`,
+      isAi: index % 2 === 1,
+    }));
+    const match = createMatch({ seed: 7, houseRules: HOUSE_RULES, players });
+    const view = getView(match, "p1");
+    expect(view.players.map((seat) => seat.handCount)).toEqual(
+      Array<number>(count).fill(7),
+    );
+    // 弃牌堆恰有顶牌一张，摸牌堆是其余的牌
+    expect(view.drawPileCount).toBe(108 - 7 * count - 1);
+  });
+
+  it("玩家数量不在 2 到 8 之间时抛错", () => {
+    const players = [{ playerId: "p1", isAi: false }];
+    expect(() =>
+      createMatch({ seed: 1, houseRules: HOUSE_RULES, players }),
+    ).toThrow("玩家数量");
+  });
+
+  it("玩家 id 重复时抛错", () => {
+    const players = [
+      { playerId: "p1", isAi: false },
+      { playerId: "p1", isAi: true },
+    ];
+    expect(() =>
+      createMatch({ seed: 1, houseRules: HOUSE_RULES, players }),
+    ).toThrow("玩家 id");
+  });
+});
+
+describe("首张翻牌", () => {
+  // 种子是一次性脚本枚举出来的（已删）：种子 9、11、42 第一次翻出的牌都是 +4
+  // （11 重洗了两次才翻到普通牌），种子 51 第一次翻出的是万能牌
+  it.each([9, 11, 42])("种子 %i：首张是 +4 时放回摸牌堆重洗重翻，牌数守恒", (seed) => {
+    const match = createTwoPlayerMatchWithSeed(seed);
+    const view = getView(match, "p1");
+    expect(["wild", "wild_draw_four"]).not.toContain(view.discardTop.kind);
+    expect(view.drawPileCount).toBe(108 - 14 - 1);
+    expect(view.currentColor).toBe(
+      "color" in view.discardTop ? view.discardTop.color : undefined,
+    );
+  });
+
+  it.each([51, 52])("种子 %i：首张是万能牌时同样重洗重翻，牌数守恒", (seed) => {
+    const match = createTwoPlayerMatchWithSeed(seed);
+    const view = getView(match, "p1");
+    expect(["wild", "wild_draw_four"]).not.toContain(view.discardTop.kind);
+    expect(view.drawPileCount).toBe(108 - 14 - 1);
+  });
+});
+
+describe("视图过滤", () => {
+  it("playerId 不在座位列表里时抛错", () => {
+    const match = createTwoPlayerMatch();
+    expect(() => getView(match, "p3")).toThrow("座位列表");
+  });
+
+  it("视图序列化成文本后，不出现别人手牌和摸牌堆里任何一张牌", () => {
+    const match = createTwoPlayerMatch();
+    const view = getView(match, "p1");
+    const text = JSON.stringify(view);
+    // 整副牌里除自己的手牌和弃牌堆顶之外的所有 id（含对手手牌和摸牌堆的实际内容）
+    // 都不该出现在文本里
+    const visible = new Set([...view.hand.map((card) => card.id), view.discardTop.id]);
+    for (const card of createDeck()) {
+      if (!visible.has(card.id)) {
+        expect(text).not.toContain(card.id);
+      }
+    }
+  });
+
+  it("视图是副本：改动视图不影响后续取到的视图", () => {
+    const match = createTwoPlayerMatch();
+    const view = getView(match, "p1");
+    const handSize = view.hand.length;
+    view.hand.splice(0, 1);
+    if ("color" in view.discardTop) {
+      view.discardTop.color = "blue";
+    }
+    const fresh = getView(match, "p1");
+    expect(fresh.hand).toHaveLength(handSize);
+    expect(fresh.hand).toEqual(sortHand(fresh.hand));
+    expect(fresh.discardTop).toEqual(getView(match, "p2").discardTop);
   });
 });
