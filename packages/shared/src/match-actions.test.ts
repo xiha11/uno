@@ -1604,15 +1604,11 @@ describe("最后一张牌", () => {
     ]);
   });
 
-  // 规格第 53 条：质疑最后一张 +4 成功时对局继续。出牌者打出最后一张 +4 后
-  // 手里必然没有同色牌，所以「最后一张 +4」的质疑不按「手里有没有同色牌」
-  // 判定，必定成功：出牌者收回这张 +4 并摸 4 张，当前颜色恢复，对局继续。
-  it("最后一张 +4 被质疑：质疑必定成功，出牌者收回它并摸 4 张，对局继续", () => {
+  // 规格第 49-53 条、第 209 行：质疑成败只按判定依据——出 +4 之前出牌者手里
+  // 有没有出牌前当前颜色的牌。出牌者把 +4 作为最后一张打出时手里没有别的牌，
+  // 质疑必然失败：质疑者摸 6 张并跳过回合；出牌者手牌为 0，对局结束、他是获胜者。
+  it("最后一张 +4 被质疑：质疑失败，质疑者摸 6 张并跳过回合，出牌者获胜，对局结束", () => {
     const { match, cardId } = driveToLastWildCard(87, "wild_draw_four");
-    // 出 +4 之前的当前颜色和弃牌堆顶（质疑成功后恢复），轨迹依赖种子，从视图读
-    const before = getView(match, "p1");
-    const previousColor = before.currentColor;
-    const previousTop = before.discardTop;
     const played = submitAction(match, "p1", { type: "play", cardId });
     if (!played.ok) {
       throw new Error(`合法动作被拒：${played.reason}`);
@@ -1624,6 +1620,9 @@ describe("最后一张牌", () => {
     if (!chosen.ok) {
       throw new Error(`合法动作被拒：${chosen.reason}`);
     }
+    const victimCount =
+      getView(chosen.match, "p2").players.find((seat) => seat.playerId === "p2")
+        ?.handCount ?? 0;
     const result = submitAction(chosen.match, "p2", { type: "challenge" });
     if (!result.ok) {
       throw new Error(`合法动作被拒：${result.reason}`);
@@ -1633,29 +1632,26 @@ describe("最后一张牌", () => {
         type: "challenged",
         challengerId: "p2",
         accusedId: "p1",
-        success: true,
+        success: false,
       },
+      { type: "drew", playerId: "p2", count: 6 },
       {
-        type: "wild_draw_four_returned",
-        playerId: "p1",
-        color: previousColor,
+        type: "finished",
+        winnerId: "p1",
+        rankings: [
+          { playerId: "p1", handCount: 0 },
+          { playerId: "p2", handCount: victimCount + 6 },
+        ],
       },
-      { type: "drew", playerId: "p1", count: 4 },
     ]);
     const view = getView(result.match, "p1");
-    // 对局继续：回到等待出牌，轮到质疑者 p2
-    expect(view.phase).toBe("awaiting_play");
-    expect(view.currentPlayerId).toBe("p2");
-    expect(getLegalActions(result.match, "p2")).not.toEqual([]);
-    expect(getLegalActions(result.match, "p1")).toEqual([]);
-    // 出牌者收回 +4（0 + 1）再摸 4 张 = 5 张；摸牌堆少 4 张
+    // 对局结束：出牌者手牌为 0，他是获胜者；+4 留在弃牌堆顶
+    expect(view.phase).toBe("finished");
+    expect(view.result?.winnerId).toBe("p1");
     expect(view.players.find((seat) => seat.playerId === "p1")?.handCount).toBe(
-      5,
+      0,
     );
-    // 当前颜色恢复为出 +4 之前的颜色，弃牌堆顶恢复为之前那张牌
-    expect(view.currentColor).toBe(previousColor);
-    expect(view.discardTop).toEqual(previousTop);
-    expect("pendingDraw" in view).toBe(false);
+    expect(view.discardTop).toEqual({ id: cardId, kind: "wild_draw_four" });
   });
 
   it("最后一张 +4：接受摸牌，出牌者获胜", () => {
@@ -3067,32 +3063,42 @@ describe("房规叠加：最后一张 +4", () => {
     );
   });
 
-  it("最后一张 +4 被质疑成功：出牌者收回这张牌并摸 4 张，对局继续", () => {
+  it("最后一张 +4 被质疑：质疑失败，质疑者摸 6 张并跳过回合，出牌者获胜", () => {
     const chosen = lastPlusFourDrawResponse(LAST_PLUS_FOUR_SEED);
+    const victimCount =
+      getView(chosen, "p2").players.find((seat) => seat.playerId === "p2")
+        ?.handCount ?? 0;
     const result = submitAction(chosen, "p2", { type: "challenge" });
     if (!result.ok) {
       throw new Error(`合法动作被拒：${result.reason}`);
     }
-    // 最后一张 +4 的质疑必定成功（打出那一刻手里必然没有同色牌）
+    // 出牌前手里没有别的牌，质疑必然失败（判定依据与普通打出的 +4 相同）
     expect(result.events[0]).toEqual({
       type: "challenged",
       challengerId: "p2",
       accusedId: "p1",
-      success: true,
+      success: false,
     });
-    expect(result.events.at(-1)).toEqual({
+    const finished = result.events.at(-1);
+    if (finished?.type !== "finished") {
+      throw new Error("质疑失败后对局没有结束");
+    }
+    expect(finished.winnerId).toBe("p1");
+    expect(result.events.at(-2)).toEqual({
       type: "drew",
-      playerId: "p1",
-      count: 4,
+      playerId: "p2",
+      count: 6,
     });
     const view = getView(result.match, "p1");
-    // 对局继续：p1 收回 +4（0 + 1）再摸 4 张 = 5 张，轮到质疑者 p2
-    expect(view.phase).toBe("awaiting_play");
-    expect(view.currentPlayerId).toBe("p2");
+    // 对局结束：出牌者手牌为 0，他是获胜者；质疑者摸了 6 张
+    expect(view.phase).toBe("finished");
+    expect(view.result?.winnerId).toBe("p1");
     expect(view.players.find((seat) => seat.playerId === "p1")?.handCount).toBe(
-      5,
+      0,
     );
-    expect(getLegalActions(result.match, "p2")).not.toEqual([]);
+    expect(view.players.find((seat) => seat.playerId === "p2")?.handCount).toBe(
+      victimCount + 6,
+    );
   });
 });
 
