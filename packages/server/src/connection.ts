@@ -62,6 +62,14 @@ export interface ProtocolServerOptions {
   random?: RandomSource;
   /** AI 和托管断线真人的自动行动延迟；不传用 rooms.ts 的 AUTO_ACTION_DELAY_MS */
   autoActionDelayMs?: number;
+  /** AI 报 UNO 的延迟；不传用 rooms.ts 的 AI_CALL_UNO_DELAY_MS */
+  aiCallUnoDelayMs?: number;
+  /** AI 抓 UNO 的时间点（窗口打开后第几毫秒）；不传用 rooms.ts 的 AI_CATCH_UNO_AT_MS */
+  aiCatchUnoAtMs?: number;
+  /** AI 跳牌延迟的下界；不传用 rooms.ts 的 AI_JUMP_IN_MIN_DELAY_MS */
+  aiJumpInMinDelayMs?: number;
+  /** AI 跳牌延迟的上界（不含）；不传用 rooms.ts 的 AI_JUMP_IN_MAX_DELAY_MS */
+  aiJumpInMaxDelayMs?: number;
   /** 回合计时的期限时长；不传用 rooms.ts 的 TURN_TIMEOUT_MS */
   turnTimeoutMs?: number;
   /** UNO 窗口（有 UNO 要报）的时长；不传用 rooms.ts 的 UNO_WINDOW_TIMEOUT_MS */
@@ -101,6 +109,10 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
     random,
     clock,
     autoActionDelayMs: options.autoActionDelayMs,
+    aiCallUnoDelayMs: options.aiCallUnoDelayMs,
+    aiCatchUnoAtMs: options.aiCatchUnoAtMs,
+    aiJumpInMinDelayMs: options.aiJumpInMinDelayMs,
+    aiJumpInMaxDelayMs: options.aiJumpInMaxDelayMs,
     turnTimeoutMs: options.turnTimeoutMs,
     unoWindowTimeoutMs: options.unoWindowTimeoutMs,
     jumpInWindowTimeoutMs: options.jumpInWindowTimeoutMs,

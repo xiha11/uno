@@ -463,11 +463,12 @@ describe("解码客户端消息", () => {
   });
 
   it("叠加消息解码成功，多余字段忽略", () => {
-    expect(decodeClientMessage('{"type":"stack","cardId":"red-2-1","extra":1}'))
-      .toEqual({
-        ok: true,
-        message: { type: "stack", cardId: "red-2-1" },
-      });
+    expect(
+      decodeClientMessage('{"type":"stack","cardId":"red-2-1","extra":1}'),
+    ).toEqual({
+      ok: true,
+      message: { type: "stack", cardId: "red-2-1" },
+    });
   });
 
   it.each([
