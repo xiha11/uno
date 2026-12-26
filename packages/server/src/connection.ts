@@ -7,7 +7,7 @@ import {
   type MatchAction,
   type ServerMessage,
 } from "@uno/shared";
-import { createRoomRegistry } from "./rooms.js";
+import { createRoomRegistry, INVALID_MESSAGE_TEXT } from "./rooms.js";
 import { realRandomSource, type RandomSource } from "./random.js";
 
 // 服务器协议的核心：与传输方式无关。
@@ -99,8 +99,8 @@ export const DEFAULT_RATE_LIMIT: RateLimitOptions = {
 
 // 限速错误最多每秒一条，避免被刷屏
 const RATE_LIMIT_ERROR_INTERVAL_MS = 1_000;
-/** 非法消息的固定文案；ws 适配器兜底时也用它 */
-export const INVALID_MESSAGE_TEXT = "消息格式不正确，已被拒绝";
+/** 非法消息的固定文案（定义在 rooms.ts）；ws 适配器兜底时也用它，这里转发导出 */
+export { INVALID_MESSAGE_TEXT };
 const RATE_LIMITED_TEXT = "发送过快，该消息已被丢弃";
 
 export function createProtocolServer(options: ProtocolServerOptions = {}) {
