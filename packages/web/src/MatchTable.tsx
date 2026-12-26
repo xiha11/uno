@@ -117,6 +117,8 @@ export default function MatchTable({
   const nicknameById = new Map(
     nicknames.map((entry) => [entry.playerId, entry.nickname]),
   );
+  // 当前颜色是 null 表示有人在选颜色（万能牌/+4 已打出、颜色未定），界面显示「待选择」
+  const currentColor = match.currentColor;
   // 我的座位下标不在座位列表时（正常不会发生）按 0 处理，保证布局函数拿到合法输入
   const myIndex = match.players.findIndex((seat) => seat.playerId === meId);
   const positions = computeSeatPositions(
@@ -177,7 +179,7 @@ export default function MatchTable({
             <CardFace
               card={match.discardTop}
               size="discard"
-              chosenColor={match.currentColor}
+              chosenColor={currentColor ?? undefined}
             />
             <p className={styles.pileLabel}>弃牌堆</p>
           </div>
@@ -188,17 +190,23 @@ export default function MatchTable({
             </p>
           </div>
           <div className={styles.centerInfo}>
-            <div
-              className={[
-                styles.currentColor,
-                styles[`currentColor_${match.currentColor}`],
-              ].join(" ")}
-            >
-              <CurrentColorShape color={match.currentColor} />
-            </div>
-            <p className={styles.infoText}>
-              当前颜色：{COLOR_NAMES[match.currentColor]}
-            </p>
+            {currentColor === null ? (
+              <p className={styles.infoText}>当前颜色：待选择</p>
+            ) : (
+              <>
+                <div
+                  className={[
+                    styles.currentColor,
+                    styles[`currentColor_${currentColor}`],
+                  ].join(" ")}
+                >
+                  <CurrentColorShape color={currentColor} />
+                </div>
+                <p className={styles.infoText}>
+                  当前颜色：{COLOR_NAMES[currentColor]}
+                </p>
+              </>
+            )}
             <DirectionArrow forward={match.direction === "forward"} />
             <p className={styles.infoText}>
               出牌方向：

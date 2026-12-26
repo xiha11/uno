@@ -3,7 +3,7 @@
 // 那时沿用这里的发生器状态约定：所有随机数都从 Match 里保存的发生器状态取，
 // 取完连同新状态一起返回，不引用任何模块级可变量。
 
-import { createDeck, type Card, type Color } from "./cards.js";
+import { COLORS, createDeck, type Card, type Color } from "./cards.js";
 import { sortHand } from "./hand.js";
 import type { HouseRules } from "./protocol.js";
 import { nextRandomInt, type RngState } from "./random.js";
@@ -25,7 +25,9 @@ export type MatchAction =
   | { type: "play"; cardId: string } // 出一张手牌
   | { type: "draw" } // 摸一张
   | { type: "play_drawn"; cardId: string } // 出刚摸到的那张
-  | { type: "keep_drawn" }; // 放弃出刚摸到的牌
+  | { type: "keep_drawn" } // 放弃出刚摸到的牌
+  | { type: "choose_color"; color: Color } // 万能牌落地后选当前颜色
+  | { type: "accept_draw" }; // 接受被 +4 指到的摸牌
 
 /** 动作被拒的原因 */
 export type IllegalActionReason =
@@ -54,6 +56,7 @@ export type MatchEvent =
   | { type: "no_draw"; playerId: string } // 摸牌堆和弃牌堆都空，没有摸到牌，回合结束
   | { type: "skipped"; playerId: string } // 一名玩家被跳过，失去了回合
   | { type: "direction_reversed"; direction: PlayDirection } // 出牌方向调换后的新方向
+  | { type: "color_chosen"; playerId: string; color: Color } // 万能牌/+4 落地前，打出者选定了当前颜色
   | { type: "finished"; winnerId: string; rankings: MatchRanking[] }; // 对局结束：获胜者和按剩余张数升序的名次
 
 /** 提交动作的结果：非法动作返回原因，不抛异常 */
@@ -68,14 +71,19 @@ export interface MatchSeat {
   handCount: number;
 }
 
+/** 被迫摸牌的信息：处于「等待摸牌回应」阶段时所有玩家都能看到要摸的张数 */
+export interface PendingDraw {
+  count: number;
+}
+
 /** 按玩家过滤的只读视图：自己的手牌完整可见，别人的只有张数，摸牌堆只有张数 */
 export interface MatchView {
   phase: MatchPhase;
   /** 轮到谁出牌 */
   currentPlayerId: string;
   direction: PlayDirection;
-  /** 当前颜色；万能牌/+4 选色后的生效颜色 */
-  currentColor: Color;
+  /** 当前颜色；等待选择（万能牌/+4 已打出但还没选颜色）时是 null */
+  currentColor: Color | null;
   /** 弃牌堆顶的牌 */
   discardTop: Card;
   /** 摸牌堆剩下的张数 */
@@ -88,8 +96,21 @@ export interface MatchView {
   legalActions: MatchAction[];
   /** 处在「等待出摸到的牌」阶段且轮到他时，是他刚摸到的那张牌；其它情况下这个字段不存在 */
   drawnCard?: Card;
+  /** 处在「等待摸牌回应」阶段时存在：轮到的玩家要摸的张数，所有玩家都看得到 */
+  pendingDraw?: PendingDraw;
   /** 对局的结算数据；阶段为「已结束」时存在，内容和 finished 事件一致 */
   result?: MatchOutcome;
+}
+
+/**
+ * 等待选择阶段里待结算的牌（万能牌或 +4）：打出者已经把它打上弃牌堆顶，
+ * 选定颜色后才结算效果。advanceAfterChoice 表示选完后是否把回合交给下一位——
+ * 打出的牌要交（+4 交给的是被迫摸牌的下家），开局翻出的首张不交（起始玩家接着出牌）。
+ */
+interface PendingChoice {
+  card: Card;
+  actorIndex: number;
+  advanceAfterChoice: boolean;
 }
 
 /** 对局的内部状态；只通过本模块的公共函数访问 */
@@ -107,9 +128,14 @@ interface MatchState {
   discardPile: Card[];
   currentPlayerIndex: number;
   direction: PlayDirection;
-  currentColor: Color;
+  /** 当前颜色；等待选择阶段（颜色未定）是 null */
+  currentColor: Color | null;
   /** 等待出摸到的牌阶段里刚摸到的那张牌；其它阶段是 null */
   drawnCard: Card | null;
+  /** 等待选择阶段里待结算的万能牌/+4；其它阶段是 null */
+  pendingChoice: PendingChoice | null;
+  /** 等待摸牌回应阶段里轮到的玩家要摸的张数；其它阶段是 0 */
+  pendingDrawCount: number;
   /** 创建对局时发生的事件（match_started 在前，其后是首张效果），顺序固定 */
   openingEvents: MatchEvent[];
   /** 对局结束时的结算数据；其它阶段是 null */
@@ -157,10 +183,10 @@ function shuffle(
 /**
  * 创建对局：洗整副 108 张、每人发 7 张、定起始玩家和出牌方向、翻首张。
  * 顺序固定：洗整副 → 逐张轮流发牌 → 抽起始玩家 → 抽出牌方向 → 翻首张。
- * 首张是万能牌或 +4 时放回摸牌堆、重洗、再翻，直到不是这两种为止；
+ * 首张是 +4 时放回摸牌堆、重洗、再翻；首张是万能牌时不重洗，对局直接进入
+ * 「等待选择」，由起始玩家选颜色（选完仍由起始玩家先出牌，见 chooseColor）。
  * 首张是功能牌时效果立即作用在起始玩家身上（跳过：失去回合；反转：调换方向，
  * 两人局等同跳过；+2：摸两张并失去回合），事件可用 getOpeningEvents 查询。
- * 首张是 +4 或万能牌时的重洗重翻仍沿用本段的做法，由后续 ticket 再改。
  * 座位数不在 2 到 8 之间、id 为空或重复时抛错。
  */
 export function createMatch(options: {
@@ -209,13 +235,14 @@ export function createMatch(options: {
   const direction: PlayDirection =
     directionDraw.value === 0 ? "forward" : "backward";
 
-  // 翻首张：万能牌和 +4 放回摸牌堆重洗再翻（此时还没有选颜色的动作）
+  // 翻首张：+4 放回摸牌堆重洗再翻；万能牌不重洗，等起始玩家选颜色（见下）
   const discardPile: Card[] = [];
-  let currentColor: Color;
+  let currentColor: Color | null;
   let openingCard: Card;
+  let openingChoice: PendingChoice | null = null;
   for (;;) {
     const card = takeTop(drawPile);
-    if (card.kind === "wild" || card.kind === "wild_draw_four") {
+    if (card.kind === "wild_draw_four") {
       drawPile.push(card);
       const reshuffled = shuffle(drawPile, rng);
       rng = reshuffled.rng;
@@ -223,9 +250,19 @@ export function createMatch(options: {
       continue;
     }
     discardPile.push(card);
-    currentColor = card.color;
     openingCard = card;
     break;
+  }
+  if (openingCard.kind === "wild") {
+    // 首张是万能牌：直接进入等待选择，起始玩家选完颜色后仍由他先出牌
+    currentColor = null;
+    openingChoice = {
+      card: { ...openingCard },
+      actorIndex: startDraw.value,
+      advanceAfterChoice: false,
+    };
+  } else {
+    currentColor = openingCard.color;
   }
 
   // 开局事件：match_started 在前（带抽到的出牌方向），其后是首张效果产生的事件
@@ -258,7 +295,7 @@ export function createMatch(options: {
   }
 
   const state: MatchState = {
-    phase: "awaiting_play",
+    phase: openingChoice === null ? "awaiting_play" : "awaiting_choice",
     houseRules: { ...options.houseRules },
     rng,
     players,
@@ -269,6 +306,8 @@ export function createMatch(options: {
     direction: playDirection,
     currentColor,
     drawnCard: null,
+    pendingChoice: openingChoice,
+    pendingDrawCount: 0,
     openingEvents,
     result: null,
   };
@@ -331,6 +370,10 @@ export function getView(match: Match, playerId: string): MatchView {
   ) {
     view.drawnCard = { ...state.drawnCard };
   }
+  if (state.phase === "awaiting_draw_response") {
+    // 所有玩家都能看到被指到的玩家要摸几张
+    view.pendingDraw = { count: state.pendingDrawCount };
+  }
   if (state.phase === "finished" && state.result !== null) {
     view.result = {
       winnerId: state.result.winnerId,
@@ -340,11 +383,6 @@ export function getView(match: Match, playerId: string): MatchView {
   return view;
 }
 
-/**
- * 这张牌现在能不能出：与当前颜色同色，或与弃牌堆顶的牌面相同
- * （数字牌对数字、跳过对跳过、反转对反转、+2 对 +2）。
- * 万能牌和 +4 本段还不能出。
- */
 /** 复制事件（深拷贝其中的牌和名次），调用方改动返回值不影响对局状态 */
 function copyEvent(event: MatchEvent): MatchEvent {
   if (event.type === "played") {
@@ -372,13 +410,19 @@ export function getOpeningEvents(match: Match): MatchEvent[] {
   return match[stateKey].openingEvents.map(copyEvent);
 }
 
+/**
+ * 这张牌现在能不能出：与当前颜色同色，或与弃牌堆顶的牌面相同
+ * （数字牌对数字、跳过对跳过、反转对反转、+2 对 +2）。
+ * 万能牌和 +4 轮到自己时恒可出（「手里有同色牌就不该出 +4」是质疑的事，
+ * 与出牌合法性无关）。
+ */
 function canPlayCard(
   card: Card,
-  currentColor: Color,
+  currentColor: Color | null,
   discardTop: Card,
 ): boolean {
   if (card.kind === "wild" || card.kind === "wild_draw_four") {
-    return false;
+    return true;
   }
   if (card.color === currentColor) {
     return true;
@@ -390,10 +434,37 @@ function canPlayCard(
 }
 
 /**
+ * 自动选颜色：选该玩家手里数量最多的颜色；平局时按红、黄、绿、蓝的固定顺序
+ * 取先者；手里没有带颜色的牌（只有万能牌/+4 或没有手牌）时取红色。
+ * 结果只取决于对局状态（该玩家的手牌），是「超时自动选色」和 AI 变色的依据；
+ * playerId 不在座位列表里时抛错（与 getView 同样的做法）。
+ */
+export function pickAutoColor(match: Match, playerId: string): Color {
+  const state = match[stateKey];
+  const index = seatIndexOf(state, playerId);
+  const counts = new Map<Color, number>(COLORS.map((color) => [color, 0]));
+  for (const card of state.hands[index] ?? []) {
+    if (card.kind !== "wild" && card.kind !== "wild_draw_four") {
+      counts.set(card.color, (counts.get(card.color) ?? 0) + 1);
+    }
+  }
+  let best: Color = "red";
+  let bestCount = -1;
+  for (const color of COLORS) {
+    const count = counts.get(color) ?? 0;
+    if (count > bestCount) {
+      bestCount = count;
+      best = color;
+    }
+  }
+  return best;
+}
+
+/**
  * 查询该玩家此刻可以提交的动作。
  * 不轮到他、或对局不处于等待他行动的阶段时，返回空数组。
- * 顺序固定：等待出牌阶段先按手牌排序后的顺序列出能出的牌，最后是摸牌；
- * 等待出摸到的牌阶段先出刚摸到的那张，再是放弃。
+ * 顺序固定：等待出牌阶段先按手牌排序后的顺序列出能出的牌（万能牌和 +4 在
+ * 有颜色的牌之后），最后是摸牌；等待出摸到的牌阶段先出刚摸到的那张，再是放弃。
  */
 export function getLegalActions(match: Match, playerId: string): MatchAction[] {
   const state = match[stateKey];
@@ -408,6 +479,14 @@ export function getLegalActions(match: Match, playerId: string): MatchAction[] {
       .map((card) => ({ type: "play", cardId: card.id }));
     actions.push({ type: "draw" });
     return actions;
+  }
+  if (state.phase === "awaiting_choice") {
+    // 万能牌/+4 已经打出：打出者从四种颜色里选一种作为当前颜色（按红黄绿蓝固定顺序列出）
+    return COLORS.map((color) => ({ type: "choose_color", color }));
+  }
+  if (state.phase === "awaiting_draw_response") {
+    // 本段只有「接受摸牌」：质疑与继续叠加由后续 ticket 加入
+    return [{ type: "accept_draw" }];
   }
   if (state.phase === "awaiting_play_drawn") {
     const drawn = state.drawnCard;
@@ -484,7 +563,7 @@ function drawCards(
   return { hands, drawPile: pile, discardPile: discard, rng: state, drawn };
 }
 
-/** 组装一个新对局状态（所有数组都是新的，不与旧状态共享） */
+/** 组装一个新对局状态（所有数组都是新的，不与旧状态共享）；阶段专属字段默认清空 */
 function nextState(
   state: MatchState,
   changes: Partial<MatchState> & {
@@ -493,7 +572,15 @@ function nextState(
     discardPile: Card[];
   },
 ): Match {
-  return { [stateKey]: { ...state, drawnCard: null, ...changes } };
+  return {
+    [stateKey]: {
+      ...state,
+      drawnCard: null,
+      pendingChoice: null,
+      pendingDrawCount: 0,
+      ...changes,
+    },
+  };
 }
 
 /** 手牌数升序的名次；张数相同时按座位顺序（sort 是稳定排序） */
@@ -628,12 +715,31 @@ function landCard(state: MatchState, card: Card, hands: Card[][]): MatchResult {
       events,
     };
   }
+  if (card.kind === "wild" || card.kind === "wild_draw_four") {
+    // 万能牌/+4：先等打出者选颜色（牌已在弃牌堆顶、手牌已减一），选完才结算效果
+    return {
+      ok: true,
+      match: nextState(state, {
+        phase: "awaiting_choice",
+        hands,
+        drawPile: [...state.drawPile],
+        discardPile,
+        currentColor: null,
+        pendingChoice: {
+          card: { ...card },
+          actorIndex: state.currentPlayerIndex,
+          advanceAfterChoice: true,
+        },
+      }),
+      events,
+    };
+  }
   if (
     card.kind !== "skip" &&
     card.kind !== "reverse" &&
     card.kind !== "draw_two"
   ) {
-    // canPlayCard 不放行万能牌和 +4，能走到这里的只有功能牌
+    // 能走到这里的只有功能牌、万能牌和 +4
     throw new Error("对局状态不完整");
   }
   const resolved = resolveActionCard(
@@ -695,7 +801,9 @@ export function submitAction(
   const index = seatIndexOf(state, playerId);
   if (
     state.phase !== "awaiting_play" &&
-    state.phase !== "awaiting_play_drawn"
+    state.phase !== "awaiting_play_drawn" &&
+    state.phase !== "awaiting_choice" &&
+    state.phase !== "awaiting_draw_response"
   ) {
     return { ok: false, reason: "wrong_phase" };
   }
@@ -711,23 +819,128 @@ export function submitAction(
     }
     return { ok: false, reason: "wrong_phase" };
   }
-  if (action.type === "play_drawn") {
-    return playDrawnCard(state, index, action.cardId);
+  if (state.phase === "awaiting_play_drawn") {
+    if (action.type === "play_drawn") {
+      return playDrawnCard(state, index, action.cardId);
+    }
+    if (action.type === "keep_drawn") {
+      return {
+        ok: true,
+        match: nextState(state, {
+          phase: "awaiting_play",
+          hands: state.hands.map((hand) => [...hand]),
+          drawPile: [...state.drawPile],
+          discardPile: [...state.discardPile],
+          currentPlayerIndex: advanceTurn(state),
+        }),
+        events: [],
+      };
+    }
+    return { ok: false, reason: "wrong_phase" };
   }
-  if (action.type === "keep_drawn") {
+  if (state.phase === "awaiting_choice") {
+    if (action.type === "choose_color") {
+      return chooseColor(state, action.color);
+    }
+    return { ok: false, reason: "wrong_phase" };
+  }
+  if (state.phase === "awaiting_draw_response") {
+    // 本段只有「接受摸牌」：质疑与继续叠加由后续 ticket 加入
+    if (action.type === "accept_draw") {
+      return acceptDraw(state);
+    }
+    return { ok: false, reason: "wrong_phase" };
+  }
+  return { ok: false, reason: "wrong_phase" };
+}
+
+/**
+ * 万能牌（后续切片起还有 +4）落地前的选颜色：更新当前颜色、产生 color_chosen
+ * 事件，然后结算待落地那张牌的效果——万能牌轮到下一位；开局翻出的首张不轮转，
+ * 仍由起始玩家接着出牌。颜色不在四种颜色里时抛错（调用方传入的动作类型不合法）。
+ */
+function chooseColor(state: MatchState, color: Color): MatchResult {
+  const pending = state.pendingChoice;
+  if (pending === null) {
+    throw new Error("对局状态不完整");
+  }
+  if (!COLORS.includes(color)) {
+    throw new Error(`未知的颜色：${String(color)}`);
+  }
+  const playerId = state.players[pending.actorIndex]?.playerId ?? "";
+  const events: MatchEvent[] = [{ type: "color_chosen", playerId, color }];
+  if (pending.card.kind === "wild_draw_four") {
+    // +4：选完颜色轮到下一位，并让他进入等待摸牌回应（摸 4 张；质疑由后续 ticket 加入）
+    const victim = stepFrom(
+      state.direction,
+      state.players.length,
+      pending.actorIndex,
+    );
     return {
       ok: true,
       match: nextState(state, {
-        phase: "awaiting_play",
+        phase: "awaiting_draw_response",
         hands: state.hands.map((hand) => [...hand]),
         drawPile: [...state.drawPile],
         discardPile: [...state.discardPile],
-        currentPlayerIndex: advanceTurn(state),
+        currentColor: color,
+        currentPlayerIndex: victim,
+        pendingDrawCount: 4,
       }),
-      events: [],
+      events,
     };
   }
-  return { ok: false, reason: "wrong_phase" };
+  return {
+    ok: true,
+    match: nextState(state, {
+      phase: "awaiting_play",
+      hands: state.hands.map((hand) => [...hand]),
+      drawPile: [...state.drawPile],
+      discardPile: [...state.discardPile],
+      currentColor: color,
+      currentPlayerIndex: pending.advanceAfterChoice
+        ? stepFrom(state.direction, state.players.length, pending.actorIndex)
+        : state.currentPlayerIndex,
+    }),
+    events,
+  };
+}
+
+/**
+ * 接受摸牌（等待摸牌回应阶段）：摸掉该摸的张数（摸牌堆空先重洗弃牌堆并保留顶牌，
+ * 与摸牌动作一致；摸不到也照样失去回合），产生 drew 事件（一张没摸到是 no_draw），
+ * 失去回合并轮到他的下一位。
+ */
+function acceptDraw(state: MatchState): MatchResult {
+  const count = state.pendingDrawCount;
+  if (count <= 0) {
+    throw new Error("对局状态不完整");
+  }
+  const playerId = state.players[state.currentPlayerIndex]?.playerId ?? "";
+  const outcome = drawCards(
+    count,
+    state.hands.map((hand) => [...hand]),
+    state.currentPlayerIndex,
+    [...state.drawPile],
+    [...state.discardPile],
+    state.rng,
+  );
+  const drawEvent: MatchEvent =
+    outcome.drawn > 0
+      ? { type: "drew", playerId, count: outcome.drawn }
+      : { type: "no_draw", playerId };
+  return {
+    ok: true,
+    match: nextState(state, {
+      phase: "awaiting_play",
+      hands: outcome.hands,
+      drawPile: outcome.drawPile,
+      discardPile: outcome.discardPile,
+      rng: outcome.rng,
+      currentPlayerIndex: advanceTurn(state),
+    }),
+    events: [drawEvent],
+  };
 }
 
 /** 摸一张：摸牌堆空时先重洗弃牌堆（保留顶牌）；两堆都空时摸牌不生效，回合结束 */
