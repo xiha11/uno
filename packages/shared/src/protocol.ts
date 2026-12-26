@@ -244,6 +244,11 @@ export interface RoomSnapshotMessage {
   /** 当前回合的截止时间戳（服务器时间）；不计时的时候是 null。服务器每条快照都带 */
   turnDeadline?: number | null;
   /**
+   * 当前响应窗口的截止时间戳（服务器时间）；没有响应窗口的时候是 null。
+   * 服务器每条快照都带，客户端据此显示窗口剩余时间，不用按 3 秒或 2 秒自己估
+   */
+  windowDeadline?: number | null;
+  /**
    * 自上次给这个真人发快照以来发生的对局事件；没有对局或没有新事件时字段不存在。
    * 事件本身是公共信息（摸牌只带张数），不按收件人过滤。
    */
@@ -451,8 +456,9 @@ function roomSnapshotParser(
     type: "room_snapshot",
     room: snapshotRoom,
   };
-  // 时间字段：存在时必须是有限数字（turnDeadline 还可以是 null 表示不计时）；
-  // 缺失放行——解码端对没有这两个字段的旧格式快照保持兼容
+  // 时间字段：存在时必须是有限数字（turnDeadline、windowDeadline 还可以是
+  // null 表示不计时/没有响应窗口）；缺失放行——解码端对没有这些字段的
+  // 旧格式快照保持兼容
   if (value.serverTime !== undefined) {
     if (!isFiniteNumber(value.serverTime)) {
       return undefined;
@@ -464,6 +470,15 @@ function roomSnapshotParser(
       return undefined;
     }
     message.turnDeadline = value.turnDeadline;
+  }
+  if (value.windowDeadline !== undefined) {
+    if (
+      value.windowDeadline !== null &&
+      !isFiniteNumber(value.windowDeadline)
+    ) {
+      return undefined;
+    }
+    message.windowDeadline = value.windowDeadline;
   }
   // 事件列表宽松校验：是数组即放行，不逐项校验（规则线之后还会增加事件类型）
   if (value.events !== undefined) {

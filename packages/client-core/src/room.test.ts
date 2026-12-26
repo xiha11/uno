@@ -78,10 +78,11 @@ function setup(startAt = 0) {
   return { clock, transport, client, rooms, credentialStorage, roomStorage };
 }
 
-/** 带时间字段的快照消息：serverTime/turnDeadline 在消息上、不在 room 里 */
+/** 带时间字段的快照消息：serverTime/turnDeadline/windowDeadline 在消息上、不在 room 里 */
 function timeSnapshotText(time: {
   serverTime?: number;
   turnDeadline?: number | null;
+  windowDeadline?: number | null;
 }): string {
   let text = `{"type":"room_snapshot","room":${JSON.stringify(lobbySnapshot())}`;
   if (time.serverTime !== undefined) {
@@ -89,6 +90,9 @@ function timeSnapshotText(time: {
   }
   if (time.turnDeadline !== undefined) {
     text += `,"turnDeadline":${JSON.stringify(time.turnDeadline)}`;
+  }
+  if (time.windowDeadline !== undefined) {
+    text += `,"windowDeadline":${JSON.stringify(time.windowDeadline)}`;
   }
   return `${text}}`;
 }
@@ -713,7 +717,11 @@ describe("回合计时", () => {
     // 本地时钟从 0 开始，serverTime 200_000 → 偏移估计 200_000，
     // 剩余 = 230_000 − 200_000 = 30_000（serverTime 经时钟同步保存，从这里可观察）
     transport.fireText(
-      timeSnapshotText({ serverTime: 200_000, turnDeadline: 230_000 }),
+      timeSnapshotText({
+        serverTime: 200_000,
+        turnDeadline: 230_000,
+        windowDeadline: null,
+      }),
     );
     expect(rooms.getTurnDeadline()).toBe(230_000);
     expect(seen).toEqual([30_000]);
@@ -724,14 +732,22 @@ describe("回合计时", () => {
     // 偏快 5 秒：本地 105_000 时服务器说 100_000
     const fast = setup(105_000);
     fast.transport.fireText(
-      timeSnapshotText({ serverTime: 100_000, turnDeadline: 130_000 }),
+      timeSnapshotText({
+        serverTime: 100_000,
+        turnDeadline: 130_000,
+        windowDeadline: null,
+      }),
     );
     expect(fast.rooms.remainingMs()).toBe(30_000);
 
     // 偏慢 5 秒：本地 95_000 时服务器说 100_000
     const slow = setup(95_000);
     slow.transport.fireText(
-      timeSnapshotText({ serverTime: 100_000, turnDeadline: 130_000 }),
+      timeSnapshotText({
+        serverTime: 100_000,
+        turnDeadline: 130_000,
+        windowDeadline: null,
+      }),
     );
     expect(slow.rooms.remainingMs()).toBe(30_000);
   });
@@ -741,7 +757,11 @@ describe("回合计时", () => {
     const seen: Array<number | null> = [];
     rooms.onTurnTick((remainingMs) => seen.push(remainingMs));
     transport.fireText(
-      timeSnapshotText({ serverTime: 0, turnDeadline: 30_000 }),
+      timeSnapshotText({
+        serverTime: 0,
+        turnDeadline: 30_000,
+        windowDeadline: null,
+      }),
     );
     seen.length = 0; // 快照到达的通知不计入，这里只数每秒的
 
@@ -761,7 +781,13 @@ describe("回合计时", () => {
     const seen: Array<number | null> = [];
     rooms.onTurnTick((remainingMs) => seen.push(remainingMs));
 
-    transport.fireText(timeSnapshotText({ serverTime: 0, turnDeadline: null }));
+    transport.fireText(
+      timeSnapshotText({
+        serverTime: 0,
+        turnDeadline: null,
+        windowDeadline: null,
+      }),
+    );
     expect(seen).toEqual([null]); // 快照到达即清空通知
     seen.length = 0;
     clock.advance(5000);
@@ -775,9 +801,19 @@ describe("回合计时", () => {
     const seen: Array<number | null> = [];
     rooms.onTurnTick((remainingMs) => seen.push(remainingMs));
     transport.fireText(
-      timeSnapshotText({ serverTime: 0, turnDeadline: 30_000 }),
+      timeSnapshotText({
+        serverTime: 0,
+        turnDeadline: 30_000,
+        windowDeadline: null,
+      }),
     );
-    transport.fireText(timeSnapshotText({ serverTime: 0, turnDeadline: null }));
+    transport.fireText(
+      timeSnapshotText({
+        serverTime: 0,
+        turnDeadline: null,
+        windowDeadline: null,
+      }),
+    );
     seen.length = 0;
     clock.advance(5000);
     expect(seen).toEqual([]);
@@ -789,7 +825,11 @@ describe("回合计时", () => {
     const seen: Array<number | null> = [];
     rooms.onTurnTick((remainingMs) => seen.push(remainingMs));
     transport.fireText(
-      timeSnapshotText({ serverTime: 0, turnDeadline: 30_000 }),
+      timeSnapshotText({
+        serverTime: 0,
+        turnDeadline: 30_000,
+        windowDeadline: null,
+      }),
     );
     rooms.leaveRoom();
     seen.length = 0;

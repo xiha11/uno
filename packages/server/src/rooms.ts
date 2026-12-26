@@ -163,13 +163,16 @@ interface Room {
     actedOnTimeout: boolean;
   };
   /**
-   * 当前响应窗口的打开时刻与当时的出牌者：AI 抓 UNO 的「窗口第 2 秒」以它起算。
-   * 同一出牌者的窗口保持打开（例如报了 UNO 但跳牌房规开着）时不重置；
-   * 出牌者变了（有人跳入重开窗）或窗口关闭时更新/清掉。
+   * 当前响应窗口的记录：出牌者、开窗那一刻的时刻和时长。窗口时长固定
+   * （规格：有 UNO 要报 3 秒，否则跳牌窗口 2 秒），窗口里发生报 UNO、
+   * 抓错、断线等状态变化只重排定时器、不重开窗口；只有窗口新开（出牌者
+   * 变了，或从没有窗口进入窗口）时才重建记录，窗口关闭时清掉。
+   * AI 抓 UNO 的「窗口第 2 秒」和跳牌延迟都以 at 起算。
    */
   windowOpened?: {
     playerId: string;
     at: number;
+    timeoutMs: number;
   };
 }
 
@@ -331,6 +334,12 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         turnDeadline:
           room.turnDeadline !== undefined && !room.turnDeadline.actedOnTimeout
             ? room.turnDeadline.at
+            : null,
+        // 响应窗口的截止时间（开窗时刻 + 开窗那一刻定下的时长）；
+        // 没有响应窗口时是 null
+        windowDeadline:
+          room.windowOpened !== undefined
+            ? room.windowOpened.at + room.windowOpened.timeoutMs
             : null,
       };
       // 对局事件随快照下发：发给本人后清掉他的积压队列
@@ -575,7 +584,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     touchRoom(room);
     // 先重排定时器再广播：快照要带座位在线状态变化之后的回合截止时间
     scheduleAutoActionIfNeeded(room);
-    scheduleTurnDeadlineIfNeeded(room);
+    reevaluateTurnDeadlineOnDisconnect(room);
     broadcastSnapshot(room);
   }
 
@@ -857,9 +866,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     sessionRooms.set(session, room);
     touchRoom(room);
     // 收回控制权：座位回到真人手里，取消他名下的自动行动定时器和断线定时器
-    //（大厅保留、房主转移，如有）；回合计时的期限保持原样
+    //（大厅保留、房主转移，如有）；正轮到他且对局在限时阶段时，从重连时刻
+    // 起给他这个回合排一个新的 30 秒期限（轮到别人时期限保持原样）
     cancelAutoActionTimersForSeat(room, member);
     cancelDisconnectTimersForSeat(room, member);
+    resumeTurnDeadlineOnReconnect(room, member);
     session.send({ type: "room_joined", credential: member.credential });
     // 重连的第一份快照不带事件：断线期间积攒的旧事件随重连清掉，界面以
     // 快照为准（其他人照常在这次广播里拿到各自的积压事件）
@@ -924,12 +935,14 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   /**
    * 响应窗口计时：窗口打开时排一个定时器，到点调规则引擎的
    * expireResponseWindow 并走 commitAction 的同一路径广播。
-   * 时长按窗口是否是 UNO 窗口（responseWindow.unoPending，有 UNO 要报）取
-   * 3 秒或 2 秒；窗口因报 UNO（跳牌房规关闭时）或抓 UNO 成功提前关闭后，
-   * 下一次状态变化会在这里取消已无窗口的定时器。同一房间至多一个窗口定时器。
-   * 这里同时维护窗口的打开时刻（room.windowOpened）：同一出牌者的窗口保持
-   * 打开时不重置（报 UNO 后跳牌房规开着，抓 UNO 的第 2 秒仍按最初打开算），
-   * 出牌者变了（跳入重开窗）或窗口关闭时更新/清掉。
+   * 时长在开窗那一刻按窗口是否是 UNO 窗口（responseWindow.unoPending，
+   * 有 UNO 要报）定死，记进 room.windowOpened.timeoutMs；窗口因报 UNO
+   * （跳牌房规关闭时）或抓 UNO 成功提前关闭后，下一次状态变化会在这里
+   * 取消已无窗口的定时器。同一房间至多一个窗口定时器。
+   * 这里同时维护窗口记录（room.windowOpened）：只有窗口新开（出牌者变了，
+   * 或从没有窗口进入窗口）才重建记录；窗口里发生报 UNO、抓错、断线等
+   * 状态变化时只按「开窗时刻 + 当时定下的时长」重排定时器——窗口时长
+   * 固定，不会因为窗口内的动作续期（规格：只有跳牌才为新打出的牌重新开窗）。
    */
   function scheduleWindowTimerIfNeeded(room: Room): void {
     room.cancelWindowTimer();
@@ -952,14 +965,26 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       room.windowOpened === undefined ||
       room.windowOpened.playerId !== window.playerId
     ) {
-      room.windowOpened = { playerId: window.playerId, at: clock.now() };
+      // 窗口新开：时长在开窗那一刻定死，之后窗口内的动作不改变它
+      room.windowOpened = {
+        playerId: window.playerId,
+        at: clock.now(),
+        timeoutMs: window.unoPending
+          ? unoWindowTimeoutMs
+          : jumpInWindowTimeoutMs,
+      };
     }
-    const timeoutMs = window.unoPending
-      ? unoWindowTimeoutMs
-      : jumpInWindowTimeoutMs;
+    const opened = room.windowOpened;
+    const delayMs = Math.max(0, opened.at + opened.timeoutMs - clock.now());
     room.cancelWindowTimer = clock.setTimeout(() => {
-      expireResponseWindowAndBroadcast(room);
-    }, timeoutMs);
+      // 窗口到期结算的任何异常都不允许冒出定时器：吞掉并记录，
+      // 对局留在当前状态，等回合超时等其它兜底路径处理
+      try {
+        expireResponseWindowAndBroadcast(room);
+      } catch (error) {
+        console.error("响应窗口到期结算失败", error);
+      }
+    }, delayMs);
   }
 
   /** 响应窗口到点：调规则引擎的到期结算并走 commitAction 的同一路径广播 */
@@ -1059,9 +1084,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
 
   /**
    * 响应窗口里一个自动行动座位的延迟，按策略此刻会给出的动作区分：
-   * 报 UNO 立刻（aiCallUnoDelayMs）；跳牌在 aiJumpInMinDelayMs 到
-   * aiJumpInMaxDelayMs 之间取一个注入随机源的值；抓 UNO 排到窗口打开后的
-   * 第 aiCatchUnoAtMs 毫秒（窗口已开了一阵时用 max(0, …) 补抓）。
+   * 报 UNO 立刻（aiCallUnoDelayMs）；跳牌的目标时刻以开窗那一刻
+   * （room.windowOpened.at）加 aiJumpInMinDelayMs 到 aiJumpInMaxDelayMs
+   * 之间注入随机源的值起算，重排时只把延迟收缩为 max(0, 目标时刻 − now)，
+   * 不从重排时刻重新起算；抓 UNO 排到窗口打开后的第 aiCatchUnoAtMs 毫秒
+   * （窗口已开了一阵时用 max(0, …) 补抓）。
    * 策略没事可做（例如已报过 UNO 的出牌者、换牌窗口）返回 undefined。
    * 窗口阶段的策略不消耗随机数，这里提前问一遍策略不影响后续的随机序列；
    * 到点后 runAutoAction 还会重新问一遍，状态没变时答案一致。
@@ -1076,17 +1103,17 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (chosen === null) {
       return undefined;
     }
+    const openedAt = room.windowOpened?.at ?? clock.now();
     if (chosen.type === "call_uno") {
       return aiCallUnoDelayMs;
     }
     if (chosen.type === "play") {
-      return (
+      const jumpDelayMs =
         aiJumpInMinDelayMs +
-        random.nextInt(aiJumpInMaxDelayMs - aiJumpInMinDelayMs)
-      );
+        random.nextInt(aiJumpInMaxDelayMs - aiJumpInMinDelayMs);
+      return Math.max(0, openedAt + jumpDelayMs - clock.now());
     }
     if (chosen.type === "catch_uno") {
-      const openedAt = room.windowOpened?.at ?? clock.now();
       return Math.max(0, aiCatchUnoAtMs - (clock.now() - openedAt));
     }
     return autoActionDelayMs;
@@ -1118,24 +1145,82 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
   }
 
+  /** 轮到的座位是否由期限计时：必须是轮到的在线真人，且房间里有至少 2 名真人 */
+  function turnDeadlineEligible(
+    room: Room,
+    current: RoomMember | undefined,
+  ): current is RoomMember {
+    return (
+      current !== undefined &&
+      !current.isAi &&
+      current.session !== undefined &&
+      room.members.filter((member) => !member.isAi).length >= 2
+    );
+  }
+
   /**
-   * 回合计时：一个回合一个期限。轮到在线真人、且房间里的真人（含断线但
-   * 座位保留的）达到 2 名时，给他这个回合排一个期限，覆盖等待出牌、等待出
-   * 摸到的牌、等待选择、等待摸牌回应所有阶段——阶段切换不重新计时，
-   * 轮到的玩家变了才开始新的期限；到点已代为行动过的回合不再重新计时。
+   * 按当前的期限记录排定时器；记录缺失或已因超时代作过（中间快照不再
+   * 计时）就不排。同一房间同一时间至多一个期限定时器。
+   */
+  function armTurnDeadlineTimer(room: Room, current: RoomMember): void {
+    if (room.turnDeadline === undefined || room.turnDeadline.actedOnTimeout) {
+      return;
+    }
+    const deadlineAt = room.turnDeadline.at;
+    room.cancelTurnDeadlineTimer = clock.setTimeout(() => {
+      runTurnDeadline(room, current, deadlineAt);
+    }, deadlineAt - clock.now());
+  }
+
+  /** 开一个新期限：从当前时刻起算 turnTimeoutMs */
+  function startTurnDeadline(room: Room, current: RoomMember): void {
+    room.turnDeadline = {
+      playerId: current.playerId,
+      at: clock.now() + turnTimeoutMs,
+      actedOnTimeout: false,
+    };
+  }
+
+  /**
+   * 回合计时：一个回合一个期限，从该玩家可以行动时开始（规格 217 行）。
+   * 轮到在线真人、且房间里的真人（含断线但座位保留的）达到 2 名时才计时。
+   * 「新回合」是「进入等待出牌阶段」这个事件——动作、开局、响应窗口到期
+   * 结算、选色（含超时后按 AI 规则的自动选色）之后进入等待出牌，都从这个
+   * 时刻起算一个新的 30 秒期限（规格：同一玩家连着行动两个回合时，期限
+   * 不沿用上一回合的）；进入其余限时阶段（等待出摸到的牌、等待选择、等待
+   * 摸牌回应）是同一回合的延续，期限保持不变。到点已代为行动过的回合不再
+   * 重新计时（超时代摸后的放弃出牌紧跟着发生，不另给 30 秒）。
    * 单人加 AI 不计时；AI 和断线真人由自动行动接管，不排期限。
    * 每次先取消旧的定时器再判断，同一房间同一时间至多一个期限定时器。
    */
   function scheduleTurnDeadlineIfNeeded(room: Room): void {
     room.cancelTurnDeadlineTimer();
     const current = currentTurnMember(room);
-    if (
-      current === undefined ||
-      current.isAi ||
-      current.session === undefined ||
-      room.members.filter((member) => !member.isAi).length < 2
-    ) {
+    if (!turnDeadlineEligible(room, current)) {
       // 不计时：清掉上一回合可能残留的期限记录
+      room.turnDeadline = undefined;
+      return;
+    }
+    const phase = firstMemberView(room)?.phase;
+    if (
+      phase === "awaiting_play" ||
+      room.turnDeadline === undefined ||
+      room.turnDeadline.playerId !== current.playerId
+    ) {
+      startTurnDeadline(room, current);
+    }
+    armTurnDeadlineTimer(room, current);
+  }
+
+  /**
+   * 断线后重评：断线不是新回合，轮到的仍是在线真人就保留他原有的期限
+   * （缺记录或记录属于别人时从现在起算一个，不应发生）；轮到的是断线
+   * 座位就清掉期限，由自动行动接管。
+   */
+  function reevaluateTurnDeadlineOnDisconnect(room: Room): void {
+    room.cancelTurnDeadlineTimer();
+    const current = currentTurnMember(room);
+    if (!turnDeadlineEligible(room, current)) {
       room.turnDeadline = undefined;
       return;
     }
@@ -1143,21 +1228,28 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       room.turnDeadline === undefined ||
       room.turnDeadline.playerId !== current.playerId
     ) {
-      // 轮到的玩家变了（或本回合还没有期限）：开始一个新的期限
-      room.turnDeadline = {
-        playerId: current.playerId,
-        at: clock.now() + turnTimeoutMs,
-        actedOnTimeout: false,
-      };
+      startTurnDeadline(room, current);
     }
-    if (room.turnDeadline.actedOnTimeout) {
-      // 到点已代为行动、回合还没交出去（例如选完颜色仍轮到他）：不再计时
+    armTurnDeadlineTimer(room, current);
+  }
+
+  /**
+   * 重连后（规格 223 到 227 行：四个限时阶段都受 30 秒期限约束）：轮到
+   * 这个真人就从重连时刻起给他排一个新的 30 秒期限——断线期间他的期限
+   * 已被清掉交给托管，收回了控制权就要重新计时；轮到别人时期限原样保留。
+   */
+  function resumeTurnDeadlineOnReconnect(room: Room, member: RoomMember): void {
+    const current = currentTurnMember(room);
+    if (current !== member) {
       return;
     }
-    const deadlineAt = room.turnDeadline.at;
-    room.cancelTurnDeadlineTimer = clock.setTimeout(() => {
-      runTurnDeadline(room, current, deadlineAt);
-    }, deadlineAt - clock.now());
+    room.cancelTurnDeadlineTimer();
+    if (!turnDeadlineEligible(room, current)) {
+      room.turnDeadline = undefined;
+      return;
+    }
+    startTurnDeadline(room, current);
+    armTurnDeadlineTimer(room, current);
   }
 
   /** 轮到谁：对局不在进行中、已结束或座位不存在时是 undefined */
@@ -1289,7 +1381,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
     room.state = "lobby";
     room.match = undefined;
-    // 对局清掉，回合期限与响应窗口的定时器随之作废
+    // 对局清掉，回合期限与响应窗口的定时器随之作废；遗留的自动行动
+    // 定时器一并取消（到期也不会再有对局可行动）
+    cancelAutoActionTimers(room);
     room.cancelTurnDeadlineTimer();
     room.cancelWindowTimer();
     room.turnDeadline = undefined;
