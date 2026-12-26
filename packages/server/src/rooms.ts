@@ -35,8 +35,9 @@ export const ROOM_IDLE_EXPIRE_MS = 2 * 60 * 60 * 1000;
 export const AUTO_ACTION_DELAY_MS = 1500;
 
 /**
- * 等待选择、等待摸牌回应两个阶段的超时：轮到在线真人时排定时器，
- * 到点由服务器代为提交。后续的回合计时会把它扩展成覆盖整个回合的期限。
+ * 回合计时的期限时长：轮到在线真人时开始一个期限，覆盖他这个回合里的
+ * 所有阶段（等待出牌、等待出摸到的牌、等待选择、等待摸牌回应）；
+ * 不因阶段切换重新计时，轮到的玩家变了才开始新的期限。
  */
 export const TURN_TIMEOUT_MS = 30_000;
 
@@ -97,8 +98,18 @@ interface Room {
   cancelIdleTimer: () => void;
   /** 自动行动定时器的取消函数；同一时间至多一个，每次状态变化先取消再重排 */
   cancelAutoActionTimer: () => void;
-  /** 等待阶段超时定时器的取消函数；同一时间至多一个，先取消再重排 */
-  cancelTurnTimeoutTimer: () => void;
+  /** 回合期限定时器的取消函数；同一时间至多一个，先取消再重排 */
+  cancelTurnDeadlineTimer: () => void;
+  /**
+   * 当前回合的期限：轮到的玩家、绝对截止时间（服务器时间）、是否已因到期
+   * 代为行动过。同一回合内阶段切换不重置；代作过一次后本回合不再计时。
+   * 不计时的时候是 undefined。
+   */
+  turnDeadline?: {
+    playerId: string;
+    at: number;
+    actedOnTimeout: boolean;
+  };
 }
 
 export interface RoomRegistry {
@@ -113,7 +124,7 @@ export interface RoomRegistryOptions {
   clock: Clock;
   /** 自动行动延迟；不传用 AUTO_ACTION_DELAY_MS */
   autoActionDelayMs?: number;
-  /** 等待阶段（等待选择、等待摸牌回应）的超时；不传用 TURN_TIMEOUT_MS */
+  /** 回合计时的期限时长；不传用 TURN_TIMEOUT_MS */
   turnTimeoutMs?: number;
 }
 
@@ -207,6 +218,14 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       const message: RoomSnapshotMessage = {
         type: "room_snapshot",
         room: buildSnapshot(room, member),
+        // 每条快照都带服务器时间，客户端据此校准时钟
+        serverTime: clock.now(),
+        // 本回合的截止时间；不计时（大厅、单人加 AI、轮到 AI 或断线真人、
+        // 期限已用于超时代作）时是 null
+        turnDeadline:
+          room.turnDeadline !== undefined && !room.turnDeadline.actedOnTimeout
+            ? room.turnDeadline.at
+            : null,
       };
       // 对局事件随快照下发：发给本人后清掉他的积压队列
       if (room.match !== undefined && member.pendingEvents.length > 0) {
@@ -240,7 +259,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   function deleteRoom(room: Room): void {
     room.cancelIdleTimer();
     room.cancelAutoActionTimer();
-    room.cancelTurnTimeoutTimer();
+    room.cancelTurnDeadlineTimer();
     rooms.delete(room.code);
     for (const member of room.members) {
       if (member.session !== undefined) {
@@ -285,9 +304,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (member.session !== undefined) {
       unbind(room, member.session);
     }
-    // 成员变动会改变座位的在线状态：作废旧的自动行动与等待阶段超时定时器
+    // 成员变动会改变座位的在线状态：作废旧的自动行动与回合期限定时器
     room.cancelAutoActionTimer();
-    room.cancelTurnTimeoutTimer();
+    room.cancelTurnDeadlineTimer();
+    room.turnDeadline = undefined;
     if (!room.members.some((current) => !current.isAi)) {
       // 房间里没有真人了：房间删除，无人需要通知
       deleteRoom(room);
@@ -330,10 +350,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     member.session = undefined;
     unbind(room, session);
     touchRoom(room);
-    broadcastSnapshot(room);
-    // 断线可能让轮到的座位失去真人连接：重排自动行动，等待阶段超时随之作废
+    // 先重排定时器再广播：快照要带座位在线状态变化之后的回合截止时间
     scheduleAutoActionIfNeeded(room);
-    scheduleTurnTimeoutIfNeeded(room);
+    scheduleTurnDeadlineIfNeeded(room);
+    broadcastSnapshot(room);
   }
 
   function handleRemoveSeat(
@@ -496,7 +516,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       nextAiNumber: 0,
       cancelIdleTimer: () => {},
       cancelAutoActionTimer: () => {},
-      cancelTurnTimeoutTimer: () => {},
+      cancelTurnDeadlineTimer: () => {},
     };
     rooms.set(room.code, room);
     sessionRooms.set(session, room);
@@ -575,9 +595,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
     appendEvents(room, result.events);
     touchRoom(room);
-    broadcastSnapshot(room);
+    // 先重排定时器再广播：快照要带本次状态变化之后的回合截止时间
     scheduleAutoActionIfNeeded(room);
-    scheduleTurnTimeoutIfNeeded(room);
+    scheduleTurnDeadlineIfNeeded(room);
+    broadcastSnapshot(room);
     return { ok: true };
   }
 
@@ -644,68 +665,114 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   }
 
   /**
-   * 等待选择、等待摸牌回应的超时：轮到在线真人、且房间里的真人（含断线但
-   * 座位保留的）达到 2 名时才启用——单人加 AI 不计时。
-   * AI 和断线真人由自动行动接管，不排这个定时器；每次先取消旧的再判断，
-   * 同一房间同一时间至多一个。
+   * 回合计时：一个回合一个期限。轮到在线真人、且房间里的真人（含断线但
+   * 座位保留的）达到 2 名时，给他这个回合排一个期限，覆盖等待出牌、等待出
+   * 摸到的牌、等待选择、等待摸牌回应所有阶段——阶段切换不重新计时，
+   * 轮到的玩家变了才开始新的期限；到点已代为行动过的回合不再重新计时。
+   * 单人加 AI 不计时；AI 和断线真人由自动行动接管，不排期限。
+   * 每次先取消旧的定时器再判断，同一房间同一时间至多一个期限定时器。
    */
-  function scheduleTurnTimeoutIfNeeded(room: Room): void {
-    room.cancelTurnTimeoutTimer();
-    const match = room.match;
-    if (room.state !== "match" || match === undefined) {
-      return;
-    }
-    const viewer = room.members[0];
-    if (viewer === undefined) {
-      return;
-    }
-    const view = getView(match, viewer.playerId);
-    if (
-      view.phase !== "awaiting_choice" &&
-      view.phase !== "awaiting_draw_response"
-    ) {
-      return;
-    }
-    const humanCount = room.members.filter((member) => !member.isAi).length;
-    if (humanCount < 2) {
-      return;
-    }
-    const current = room.members.find(
-      (member) => member.playerId === view.currentPlayerId,
-    );
+  function scheduleTurnDeadlineIfNeeded(room: Room): void {
+    room.cancelTurnDeadlineTimer();
+    const current = currentTurnMember(room);
     if (
       current === undefined ||
       current.isAi ||
-      current.session === undefined
+      current.session === undefined ||
+      room.members.filter((member) => !member.isAi).length < 2
     ) {
+      // 不计时：清掉上一回合可能残留的期限记录
+      room.turnDeadline = undefined;
       return;
     }
-    room.cancelTurnTimeoutTimer = clock.setTimeout(() => {
-      runTurnTimeout(room, current);
-    }, turnTimeoutMs);
+    if (
+      room.turnDeadline === undefined ||
+      room.turnDeadline.playerId !== current.playerId
+    ) {
+      // 轮到的玩家变了（或本回合还没有期限）：开始一个新的期限
+      room.turnDeadline = {
+        playerId: current.playerId,
+        at: clock.now() + turnTimeoutMs,
+        actedOnTimeout: false,
+      };
+    }
+    if (room.turnDeadline.actedOnTimeout) {
+      // 到点已代为行动、回合还没交出去（例如选完颜色仍轮到他）：不再计时
+      return;
+    }
+    const deadlineAt = room.turnDeadline.at;
+    room.cancelTurnDeadlineTimer = clock.setTimeout(() => {
+      runTurnDeadline(room, current, deadlineAt);
+    }, deadlineAt - clock.now());
   }
 
-  /** 等待阶段超时到点：服务器代为提交，走和真人完全相同的提交路径 */
-  function runTurnTimeout(room: Room, member: RoomMember): void {
+  /** 轮到谁：对局不在进行中、已结束或座位不存在时是 undefined */
+  function currentTurnMember(room: Room): RoomMember | undefined {
     const match = room.match;
     if (room.state !== "match" || match === undefined) {
+      return undefined;
+    }
+    const viewer = room.members[0];
+    if (viewer === undefined) {
+      return undefined;
+    }
+    const view = getView(match, viewer.playerId);
+    // 响应窗口不计时：期限在窗口结束、下一位玩家可以行动之后才开始
+    if (view.phase === "finished" || view.phase === "response_window") {
+      return undefined;
+    }
+    return room.members.find(
+      (member) => member.playerId === view.currentPlayerId,
+    );
+  }
+
+  /** 回合期限到点：按当前阶段代为提交，走和真人完全相同的提交路径 */
+  function runTurnDeadline(
+    room: Room,
+    member: RoomMember,
+    deadlineAt: number,
+  ): void {
+    const match = room.match;
+    if (
+      room.state !== "match" ||
+      match === undefined ||
+      room.turnDeadline?.at !== deadlineAt
+    ) {
+      // 对局已结束或期限已被别的状态变化取代：什么都不做
       return;
     }
+    // 这个回合的期限已经用掉：即使代作后仍轮到他，也不再重新计时
+    room.turnDeadline.actedOnTimeout = true;
     const view = getView(match, member.playerId);
-    let action: MatchAction;
+    if (view.phase === "awaiting_play") {
+      // 等待出牌超时：代为摸一张；摸到能出的牌也不出，紧接着放弃出牌
+      const result = commitAction(room, member.playerId, { type: "draw" });
+      const after =
+        result.ok && room.match !== undefined
+          ? getView(room.match, member.playerId)
+          : undefined;
+      if (after?.phase === "awaiting_play_drawn") {
+        commitAction(room, member.playerId, { type: "keep_drawn" });
+      }
+      return;
+    }
+    if (view.phase === "awaiting_play_drawn") {
+      commitAction(room, member.playerId, { type: "keep_drawn" });
+      return;
+    }
     if (view.phase === "awaiting_choice") {
       // 按 AI 的规则自动选颜色（手里最多的颜色，平局按固定顺序）
-      action = {
+      commitAction(room, member.playerId, {
         type: "choose_color",
         color: pickAutoColor(match, member.playerId),
-      };
-    } else if (view.phase === "awaiting_draw_response") {
-      action = { type: "accept_draw" };
-    } else {
-      // 状态已经不在等待阶段（例如刚被别的动作推进）：什么都不做
+      });
       return;
     }
-    commitAction(room, member.playerId, action);
+    if (view.phase === "awaiting_draw_response") {
+      commitAction(room, member.playerId, { type: "accept_draw" });
+      return;
+    }
+    // 其余阶段（响应窗口等）还没有接入：什么都不做，期限视为已耗尽
   }
 
   /** 真人的对局动作：从连接反查房间，成功广播新快照，失败只回发给发信人 */
@@ -760,8 +827,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
     room.state = "lobby";
     room.match = undefined;
-    // 对局清掉，等待阶段超时的定时器随之作废
-    room.cancelTurnTimeoutTimer();
+    // 对局清掉，回合期限的定时器随之作废
+    room.cancelTurnDeadlineTimer();
+    room.turnDeadline = undefined;
     // 对局的事件队列随对局一起清掉，下一局从开局事件重新开始
     for (const member of room.members) {
       member.pendingEvents = [];
@@ -810,10 +878,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     // 开局事件（match_started 加首张效果）随开局那次广播下发
     appendEvents(room, getOpeningEvents(match));
     touchRoom(room);
-    broadcastSnapshot(room);
+    // 先重排定时器再广播：开局快照就要带起始玩家的回合截止时间
     scheduleAutoActionIfNeeded(room);
-    // 首张翻出万能牌时开局就是等待选择：等待阶段超时同样从开局排起
-    scheduleTurnTimeoutIfNeeded(room);
+    scheduleTurnDeadlineIfNeeded(room);
+    broadcastSnapshot(room);
   }
 
   return {
