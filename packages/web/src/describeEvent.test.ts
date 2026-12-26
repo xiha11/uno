@@ -12,6 +12,11 @@ const nicknames = [
 const red5: Card = { id: "red-5-1", kind: "number", color: "red", value: 5 };
 const blueSkip: Card = { id: "blue-skip-1", kind: "skip", color: "blue" };
 const wild: Card = { id: "wild-1", kind: "wild" };
+const redDrawTwo: Card = {
+  id: "red-draw_two-1",
+  kind: "draw_two",
+  color: "red",
+};
 
 const rankings: MatchRanking[] = [
   { playerId: "p1", handCount: 0 },
@@ -278,5 +283,47 @@ describe("对局事件的中文提示", () => {
       playerId: "p1",
     } as unknown as MatchEvent;
     expect(describeEvent(unknown, nicknames, "p1")).toBe("对局继续");
+  });
+
+  // 叠加（issue #14）：+2 落在叠加链上时带累计张数（事件本身不带张数，
+  // 由调用方从视图的 pendingDraw.count 传入）。
+  it("叠加 +2：带累计要摸的张数，自己称「你」", () => {
+    const stack: MatchEvent = {
+      type: "played",
+      playerId: "p1",
+      card: redDrawTwo,
+    };
+    expect(describeEvent(stack, nicknames, "p2", { pendingDrawCount: 4 })).toBe(
+      "阿明 叠加 +2，累计要摸 4 张",
+    );
+    expect(describeEvent(stack, nicknames, "p2", { pendingDrawCount: 6 })).toBe(
+      "阿明 叠加 +2，累计要摸 6 张",
+    );
+    expect(describeEvent(stack, nicknames, "p1", { pendingDrawCount: 6 })).toBe(
+      "你 叠加 +2，累计要摸 6 张",
+    );
+  });
+
+  it("叠加链的第一张 +2（累计 2）是普通打出：按原有文案", () => {
+    const play: MatchEvent = {
+      type: "played",
+      playerId: "p1",
+      card: redDrawTwo,
+    };
+    expect(describeEvent(play, nicknames, "p2", { pendingDrawCount: 2 })).toBe(
+      "阿明 打出了 红色 +2",
+    );
+  });
+
+  it("没有累计信息（叠加关闭、+4 选色中等）：+2 按普通打出的文案", () => {
+    const play: MatchEvent = {
+      type: "played",
+      playerId: "p1",
+      card: redDrawTwo,
+    };
+    expect(describeEvent(play, nicknames, "p2")).toBe("阿明 打出了 红色 +2");
+    expect(describeEvent(play, nicknames, "p2", {})).toBe(
+      "阿明 打出了 红色 +2",
+    );
   });
 });

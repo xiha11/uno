@@ -9,6 +9,7 @@ import {
   matchControls,
   responseWindowHint,
   shouldChooseColor,
+  stackBlockedHint,
   swapTargetControl,
 } from "./matchControls";
 
@@ -17,6 +18,18 @@ const red5: Card = { id: "red-5-1", kind: "number", color: "red", value: 5 };
 const blue7: Card = { id: "blue-7-1", kind: "number", color: "blue", value: 7 };
 const wild: Card = { id: "wild-1", kind: "wild" };
 const greenSkip: Card = { id: "green-skip-1", kind: "skip", color: "green" };
+// 叠加用样本：+2 与 +4（issue #14）。
+const redDrawTwo: Card = {
+  id: "red-draw_two-1",
+  kind: "draw_two",
+  color: "red",
+};
+const blueDrawTwo: Card = {
+  id: "blue-draw_two-2",
+  kind: "draw_two",
+  color: "blue",
+};
+const wildDrawFour: Card = { id: "wild_draw_four-1", kind: "wild_draw_four" };
 
 // 视图样本：两人局，我是 p1；默认等待出牌、轮到我、没有合法动作。
 function matchView(overrides: Partial<MatchView>): MatchView {
@@ -95,6 +108,87 @@ describe("手牌状态", () => {
     });
     const states = handCardStates(view, "p1");
     expect(states.get("red-5-1")).toBe("normal");
+  });
+});
+
+// 叠加房规的手牌高亮（issue #14）：等待摸牌回应阶段能接的 +2/+4 按可出的牌高亮。
+describe("叠加房规的手牌状态", () => {
+  const plusTwoTop: Card = {
+    id: "green-draw_two-3",
+    kind: "draw_two",
+    color: "green",
+  };
+  const stackActions: MatchAction[] = [
+    { type: "stack", cardId: "red-draw_two-1" },
+    { type: "stack", cardId: "blue-draw_two-2" },
+    { type: "accept_draw" },
+  ];
+
+  it("轮到我、等待摸牌回应、叠加开启：能接的牌 playable，其余 dimmed", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      discardTop: plusTwoTop,
+      pendingDraw: { count: 4, canChallenge: false },
+      hand: [redDrawTwo, blueDrawTwo, wild],
+      legalActions: stackActions,
+    });
+    const states = handCardStates(view, "p1", { stacking: true });
+    expect(states.get("red-draw_two-1")).toBe("playable");
+    expect(states.get("blue-draw_two-2")).toBe("playable");
+    expect(states.get("wild-1")).toBe("dimmed");
+  });
+
+  it("叠加开启但接不上的牌也 dimmed（顶牌 +2 时手里的 +4）", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      discardTop: plusTwoTop,
+      pendingDraw: { count: 2, canChallenge: false },
+      hand: [redDrawTwo, wildDrawFour],
+      legalActions: [
+        { type: "stack", cardId: "red-draw_two-1" },
+        { type: "accept_draw" },
+      ],
+    });
+    const states = handCardStates(view, "p1", { stacking: true });
+    expect(states.get("red-draw_two-1")).toBe("playable");
+    expect(states.get("wild_draw_four-1")).toBe("dimmed");
+  });
+
+  it("叠加开启但一张也接不上：全部 dimmed（只剩接受摸牌）", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      discardTop: plusTwoTop,
+      pendingDraw: { count: 6, canChallenge: false },
+      hand: [wildDrawFour, wild],
+      legalActions: [acceptDrawAction],
+    });
+    const states = handCardStates(view, "p1", { stacking: true });
+    expect(states.get("wild_draw_four-1")).toBe("dimmed");
+    expect(states.get("wild-1")).toBe("dimmed");
+  });
+
+  it("房规关闭：等待摸牌回应没有牌因叠加而可点（全部正常显示）", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      pendingDraw: { count: 4, canChallenge: true },
+      hand: [redDrawTwo, wildDrawFour],
+      legalActions: [challengeAction, acceptDrawAction],
+    });
+    const states = handCardStates(view, "p1");
+    expect(states.get("red-draw_two-1")).toBe("normal");
+    expect(states.get("wild_draw_four-1")).toBe("normal");
+  });
+
+  it("不轮到我：叠加开启也不高亮（全部正常显示）", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      currentPlayerId: "p2",
+      pendingDraw: { count: 4, canChallenge: false },
+      hand: [redDrawTwo],
+      legalActions: [],
+    });
+    const states = handCardStates(view, "p1", { stacking: true });
+    expect(states.get("red-draw_two-1")).toBe("normal");
   });
 });
 
@@ -241,6 +335,18 @@ describe("该不该显示「摸 N 张」按钮", () => {
     expect(acceptDrawControl(view, "p1")).toEqual({
       kind: "accept_draw",
       count: 2,
+    });
+  });
+
+  it("叠加链上的累计张数照样显示（+4 再接 +2 到累计 6）", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      pendingDraw: { count: 6, canChallenge: false },
+      legalActions: [acceptDrawAction],
+    });
+    expect(acceptDrawControl(view, "p1")).toEqual({
+      kind: "accept_draw",
+      count: 6,
     });
   });
 
@@ -838,5 +944,80 @@ describe("该不该显示换牌对象弹层", () => {
       legalActions: swapActions,
     });
     expect(swapTargetControl(view, "p1")).toEqual({ kind: "none" });
+  });
+});
+
+// 叠加接不上时的原因提示（issue #14）：顶牌 +4、手里有 +2 没有 +4 时解释
+// 为什么 +2 接不上。夹具视图的 legalActions 和手牌都是手工构造的，
+// 不依赖引擎当前的叠加配对（引擎修好前后这些用例都成立）。
+describe("叠加接不上时的提示", () => {
+  const plusFourTop: Card = { id: "wild_draw_four-2", kind: "wild_draw_four" };
+
+  it("轮到我、叠加开启、顶牌 +4、手里有 +2 没有 +4：提示「+2 不能叠在 +4 上」", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      discardTop: plusFourTop,
+      pendingDraw: { count: 4, canChallenge: true },
+      hand: [redDrawTwo, wild],
+      legalActions: [acceptDrawAction],
+    });
+    expect(stackBlockedHint(view, "p1", true)).toBe("+2 不能叠在 +4 上");
+  });
+
+  it("手里同时有 +4：不提示（+4 能接上，无需解释）", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      discardTop: plusFourTop,
+      pendingDraw: { count: 4, canChallenge: true },
+      hand: [redDrawTwo, wildDrawFour],
+      legalActions: [
+        { type: "stack", cardId: "red-draw_two-1" },
+        acceptDrawAction,
+      ],
+    });
+    expect(stackBlockedHint(view, "p1", true)).toBeUndefined();
+  });
+
+  it("手里没有 +2 也没有 +4（根本没有能接的牌）：不提示原因", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      discardTop: plusFourTop,
+      pendingDraw: { count: 4, canChallenge: true },
+      hand: [red5, wild],
+      legalActions: [acceptDrawAction],
+    });
+    expect(stackBlockedHint(view, "p1", true)).toBeUndefined();
+  });
+
+  it("叠加房规关闭：不提示", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      discardTop: plusFourTop,
+      pendingDraw: { count: 4, canChallenge: true },
+      hand: [redDrawTwo],
+      legalActions: [challengeAction, acceptDrawAction],
+    });
+    expect(stackBlockedHint(view, "p1", false)).toBeUndefined();
+  });
+
+  it("不轮到我：不提示", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      currentPlayerId: "p2",
+      discardTop: plusFourTop,
+      pendingDraw: { count: 4, canChallenge: false },
+      hand: [redDrawTwo],
+      legalActions: [],
+    });
+    expect(stackBlockedHint(view, "p1", true)).toBeUndefined();
+  });
+
+  it("其他阶段不提示（等待出牌、顶牌是 +4）", () => {
+    const view = matchView({
+      discardTop: plusFourTop,
+      hand: [redDrawTwo],
+      legalActions: [{ type: "draw" }],
+    });
+    expect(stackBlockedHint(view, "p1", true)).toBeUndefined();
   });
 });
