@@ -81,7 +81,7 @@ interface Room {
   houseRules: HouseRules;
   /** AI 昵称序号：房间级计数器，只增不减，保证同一房间里 AI 不重名 */
   nextAiNumber: number;
-  /** 进行中的对局；房间状态是 "match" 时存在，成员与开局时的座位一一对应 */
+  /** 进行中的对局；房间状态是 "match" 或 "result" 时存在，成员与开局时的座位一一对应 */
   match?: Match;
   /** 空闲过期定时器的取消函数；每次状态变化重排 */
   cancelIdleTimer: () => void;
@@ -176,8 +176,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       houseRules: { ...room.houseRules },
       you: { playerId: viewer.playerId },
     };
-    if (room.state === "match" && room.match !== undefined) {
-      // 对局视图按收件人过滤：自己的手牌完整可见，别人只有张数
+    if (
+      (room.state === "match" || room.state === "result") &&
+      room.match !== undefined
+    ) {
+      // 对局视图按收件人过滤：自己的手牌完整可见，别人只有张数；结算里继续带（含 result）
       snapshot.match = getView(room.match, viewer.playerId);
     }
     return snapshot;
@@ -515,6 +518,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       return result;
     }
     room.match = result.match;
+    // 规则引擎进入已结束：房间切到结算，对局对象保留，快照继续带各人的结算视图
+    if (getView(result.match, playerId).phase === "finished") {
+      room.state = "result";
+    }
     appendEvents(room, result.events);
     touchRoom(room);
     broadcastSnapshot(room);
