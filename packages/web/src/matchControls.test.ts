@@ -5,6 +5,7 @@ import {
   callUnoControl,
   catchUnoControl,
   challengeControl,
+  challengeHint,
   handCardStates,
   matchControls,
   responseWindowHint,
@@ -490,6 +491,40 @@ describe("该不该显示「质疑」按钮", () => {
   });
 });
 
+// 质疑按钮旁的说明（规格用户故事 52）：被 +4 指到的玩家要先想清楚——质疑
+// 只能作为第一个动作。说明跟着按钮走：能质疑时显示，其余情况不显示。
+describe("质疑按钮旁的说明", () => {
+  it("可以质疑时：显示「质疑只能作为你的第一个动作」", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      pendingDraw: { count: 4, canChallenge: true },
+      legalActions: [challengeAction, acceptDrawAction],
+    });
+    expect(challengeHint(view, "p1")).toBe("质疑只能作为你的第一个动作");
+  });
+
+  it("不可质疑、不轮到我等其余情况：不显示", () => {
+    const notChallengeable = matchView({
+      phase: "awaiting_draw_response",
+      pendingDraw: { count: 2, canChallenge: false },
+      legalActions: [acceptDrawAction],
+    });
+    expect(challengeHint(notChallengeable, "p1")).toBeUndefined();
+    const notMyTurn = matchView({
+      phase: "awaiting_draw_response",
+      currentPlayerId: "p2",
+      pendingDraw: { count: 4, canChallenge: true },
+      legalActions: [challengeAction, acceptDrawAction],
+    });
+    expect(challengeHint(notMyTurn, "p1")).toBeUndefined();
+    const otherPhase = matchView({
+      phase: "awaiting_play",
+      legalActions: [{ type: "draw" }],
+    });
+    expect(challengeHint(otherPhase, "p1")).toBeUndefined();
+  });
+});
+
 // 响应窗口（issue #16 跳牌）：窗口是出牌者的（currentPlayerId 是窗口出牌者），
 // 我的 legalActions 里只有能跳的牌的 play（和 catch_uno）。样本里弃牌堆顶是
 // red5，手里另一张同色同数字的牌能跳。
@@ -610,12 +645,12 @@ describe("响应窗口期间的等待提示", () => {
     expect(responseWindowHint(view, "p1")).toBe("可以跳牌！点高亮的牌抢先打出");
   });
 
-  it("我不能跳、也不是这次窗口的出牌者：提示等其他玩家跳牌", () => {
+  it("我不能跳、也不是这次窗口的出牌者：提示等响应窗口结束（不提有几名真人）", () => {
     const view = windowView({});
-    expect(responseWindowHint(view, "p1")).toBe("其他玩家可以跳牌，稍等…");
+    expect(responseWindowHint(view, "p1")).toBe("等待响应窗口结束…");
   });
 
-  it("我是这次窗口的出牌者、还没报 UNO：提示等待回应，并预告报 UNO 按钮", () => {
+  it("我是这次窗口的出牌者、报 UNO 按钮可用：只提示等待回应，不再预告按钮", () => {
     const view = windowView({
       currentPlayerId: "p1",
       legalActions: [{ type: "call_uno" }],
@@ -626,9 +661,7 @@ describe("响应窗口期间的等待提示", () => {
         unoPending: true,
       },
     });
-    expect(responseWindowHint(view, "p1")).toBe(
-      "等待其他玩家回应…（报 UNO 的按钮随后可用）",
-    );
+    expect(responseWindowHint(view, "p1")).toBe("等待其他玩家回应…");
   });
 
   it("我是这次窗口的出牌者、已报过 UNO：只提示等待回应", () => {

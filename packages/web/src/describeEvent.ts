@@ -34,16 +34,6 @@ function directionText(direction: PlayDirection): string {
   return direction === "forward" ? "正向" : "反向";
 }
 
-/** describeEvent 的补充信息：事件本身不带、要从当前视图取的字段 */
-export interface DescribeEventOptions {
-  /**
-   * 此刻视图里的累计待摸张数（叠加链上，pendingDraw.count，issue #14）。
-   * played 的 +2 落在叠加链上（累计超过一张 +2 的 2）时用它点出累计数；
-   * 不在等待摸牌回应阶段时这个字段不存在
-   */
-  pendingDrawCount?: number;
-}
-
 /**
  * 把一条对局事件翻译成一句简体中文提示。
  * 牌的说法与卡面无障碍标签一致（cardFaceLabel）；术语按 GLOSSARY.md。
@@ -54,21 +44,19 @@ export function describeEvent(
   event: MatchEvent,
   nicknames: ReadonlyArray<NicknameEntry>,
   meId: string,
-  options?: DescribeEventOptions,
 ): string {
   switch (event.type) {
     case "match_started":
       return `对局开始，首张是 ${cardFaceLabel(event.openingCard)}`;
     case "played":
-      // 叠加（issue #14）：+2 接在叠加链上时点出累计张数（引擎保证链上的
-      // 累计 ≥ 4，链头那张普通打出的 +2 累计是 2，按普通出牌展示）；
-      // 叠加的 +4 落地先进选色、还没有累计数，走普通文案。
-      if (
-        event.card.kind === "draw_two" &&
-        options?.pendingDrawCount !== undefined &&
-        options.pendingDrawCount > 2
-      ) {
-        return `${playerName(event.playerId, nicknames, meId)} 叠加 +2，累计要摸 ${options.pendingDrawCount} 张`;
+      // 叠加（issue #14，前端修复五）：叠加动作打出的 +2/+4 事件自带
+      // stacked 与落地后的累计张数，直接用事件字段点出累计数——不再依赖
+      // 此刻视图里有没有待摸数（跳牌开启时叠加的 +2 先开响应窗口，视图里
+      // 没有 pendingDraw，旧写法会退回普通文案）。链头那张普通打出的 +2
+      // 没有这两个字段，按普通出牌展示。
+      if (event.stacked === true && event.drawCount !== undefined) {
+        const label = event.card.kind === "draw_two" ? "+2" : "+4";
+        return `${playerName(event.playerId, nicknames, meId)} 叠加 ${label}，累计要摸 ${event.drawCount} 张`;
       }
       return `${playerName(event.playerId, nicknames, meId)} 打出了 ${cardFaceLabel(event.card)}`;
     case "drew":
@@ -94,7 +82,7 @@ export function describeEvent(
     case "uno_caught":
       return `${playerName(event.byPlayerId, nicknames, meId)} 抓到 ${playerName(event.playerId, nicknames, meId)} 没报 UNO`;
     case "uno_catch_failed":
-      return `${playerName(event.byPlayerId, nicknames, meId)} 想抓 ${playerName(event.targetPlayerId, nicknames, meId)}的 UNO，但对方已经报过了`;
+      return `${playerName(event.byPlayerId, nicknames, meId)} 想抓 ${playerName(event.targetPlayerId, nicknames, meId)} 的 UNO，但对方已经报过了`;
     case "finished":
       return `${playerName(event.winnerId, nicknames, meId)} 获胜`;
     default:

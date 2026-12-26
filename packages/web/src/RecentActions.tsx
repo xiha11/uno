@@ -26,23 +26,17 @@ interface RecentActionsProps {
   nicknames: ReadonlyArray<NicknameEntry>;
   /** 我自己的 playerId，决定「你 / 昵称」的人称 */
   meId: string;
-  /**
-   * 此刻视图里的累计待摸张数（叠加链上，pendingDraw.count，issue #14）；
-   * 新批次里叠加的 +2 文案要用它点出累计数，不在等待摸牌回应时没有
-   */
-  pendingDrawCount?: number;
 }
 
 export default function RecentActions({
   events,
   nicknames,
   meId,
-  pendingDrawCount,
 }: RecentActionsProps) {
   // 初始显示挂载时事件列表的文案（列表尾部最多 4 行）；
   // 之后每次列表变化，把刚到的批次追加到已有行的后面
   const [{ lines, announced }, setUpdate] = useState(() => ({
-    lines: recentActionLines(events, nicknames, meId, pendingDrawCount),
+    lines: recentActionLines(events, nicknames, meId),
     announced: [] as string[],
   }));
   // 已显示过的事件列表：算「刚到的」部分用；挂载时与初始显示一致，
@@ -59,15 +53,9 @@ export default function RecentActions({
       return;
     }
     setUpdate((current) =>
-      appendRecentActionLines(
-        current.lines,
-        incoming,
-        nicknames,
-        meId,
-        pendingDrawCount,
-      ),
+      appendRecentActionLines(current.lines, incoming, nicknames, meId),
     );
-  }, [events, nicknames, meId, pendingDrawCount]);
+  }, [events, nicknames, meId]);
 
   return (
     <div className={styles.recentActionWrap}>

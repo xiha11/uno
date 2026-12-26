@@ -558,6 +558,8 @@ describe("质疑", () => {
         success: false,
       },
       { type: "drew", playerId: "p2", count: 6 },
+      // 质疑失败还失去回合：事件带被跳过的质疑者，界面的最近动作能接上「被跳过」
+      { type: "skipped", playerId: "p2" },
     ]);
     const view = getView(result.match, "p1");
     // 质疑者失去回合，两人对局里轮到他的下一位（即出 +4 的 p1）
@@ -2267,12 +2269,14 @@ describe("房规叠加：+2 与 stack 动作", () => {
     if (!second.ok) {
       throw new Error(`合法动作被拒：${second.reason}`);
     }
-    // 叠加出牌沿用 played 事件，累计变成 4，轮回 p1
+    // 叠加出牌沿用 played 事件，带叠加标记和落地后的累计张数，轮回 p1
     expect(second.events).toEqual([
       {
         type: "played",
         playerId: "p2",
         card: { id: "yellow-draw_two-2", kind: "draw_two", color: "yellow" },
+        stacked: true,
+        drawCount: 4,
       },
     ]);
     const afterSecond = getView(second.match, "p1");
@@ -2343,12 +2347,14 @@ describe("房规叠加：+2 与 stack 动作", () => {
     if (!stacked.ok) {
       throw new Error(`合法动作被拒：${stacked.reason}`);
     }
-    // 只有 played 事件：还没选颜色，累计不变，仍在等待选择
+    // 只有 played 事件（带叠加标记和落地后的累计张数）：还没选颜色，仍在等待选择
     expect(stacked.events).toEqual([
       {
         type: "played",
         playerId: "p2",
         card: { id: "wild_draw_four-1", kind: "wild_draw_four" },
+        stacked: true,
+        drawCount: 6,
       },
     ]);
     const choosing = getView(stacked.match, "p1");
@@ -2451,6 +2457,8 @@ describe("房规叠加：+2 与 stack 动作", () => {
         type: "played",
         playerId: "p2",
         card: { id: "wild_draw_four-1", kind: "wild_draw_four" },
+        stacked: true,
+        drawCount: 6,
       },
     ]);
     expect(getView(stacked.match, "p2").phase).toBe("awaiting_choice");
@@ -2629,6 +2637,8 @@ describe("房规叠加：+4", () => {
         type: "played",
         playerId: "p2",
         card: { id: "wild_draw_four-3", kind: "wild_draw_four" },
+        stacked: true,
+        drawCount: 8,
       },
     ]);
     // 还在等待选择：累计没有变（pendingDraw 不存在），质疑不了（不轮到 p1）
@@ -2808,6 +2818,7 @@ describe("房规叠加：叠加链上的质疑", () => {
         success: false,
       },
       { type: "drew", playerId: "p1", count: 10 },
+      { type: "skipped", playerId: "p1" },
     ]);
     const view = getView(result.match, "p1");
     // 质疑者失去回合，两人对局里轮到他的下一位（出 +4 的 p2）

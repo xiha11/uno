@@ -223,7 +223,7 @@ describe("对局事件的中文提示", () => {
     );
   });
 
-  it("抓 UNO 抓错：谁想抓谁，对方已报过没有惩罚", () => {
+  it("抓 UNO 抓错：谁想抓谁（昵称与「的」之间留空格），对方已报过没有惩罚", () => {
     const other: MatchEvent = {
       type: "uno_catch_failed",
       byPlayerId: "p1",
@@ -235,10 +235,10 @@ describe("对局事件的中文提示", () => {
       targetPlayerId: "p1",
     };
     expect(describeEvent(other, nicknames, "p2")).toBe(
-      "阿明 想抓 你的 UNO，但对方已经报过了",
+      "阿明 想抓 你 的 UNO，但对方已经报过了",
     );
     expect(describeEvent(me, nicknames, "p2")).toBe(
-      "你 想抓 阿明的 UNO，但对方已经报过了",
+      "你 想抓 阿明 的 UNO，但对方已经报过了",
     );
   });
 
@@ -285,45 +285,47 @@ describe("对局事件的中文提示", () => {
     expect(describeEvent(unknown, nicknames, "p1")).toBe("对局继续");
   });
 
-  // 叠加（issue #14）：+2 落在叠加链上时带累计张数（事件本身不带张数，
-  // 由调用方从视图的 pendingDraw.count 传入）。
-  it("叠加 +2：带累计要摸的张数，自己称「你」", () => {
+  // 叠加（issue #14，前端修复五）：+2/+4 走叠加动作（stack）时事件带
+  // stacked 与落地后的累计张数，文案直接用事件字段，不依赖此刻视图里
+  // 有没有待摸数（跳牌开启时叠加的 +2 先开响应窗口，视图里没有 pendingDraw）。
+  it("叠加 +2：事件带 stacked 与累计张数，自己称「你」", () => {
     const stack: MatchEvent = {
       type: "played",
       playerId: "p1",
       card: redDrawTwo,
+      stacked: true,
+      drawCount: 4,
     };
-    expect(describeEvent(stack, nicknames, "p2", { pendingDrawCount: 4 })).toBe(
+    expect(describeEvent(stack, nicknames, "p2")).toBe(
       "阿明 叠加 +2，累计要摸 4 张",
     );
-    expect(describeEvent(stack, nicknames, "p2", { pendingDrawCount: 6 })).toBe(
+    expect(describeEvent({ ...stack, drawCount: 6 }, nicknames, "p2")).toBe(
       "阿明 叠加 +2，累计要摸 6 张",
     );
-    expect(describeEvent(stack, nicknames, "p1", { pendingDrawCount: 6 })).toBe(
+    expect(describeEvent({ ...stack, drawCount: 6 }, nicknames, "p1")).toBe(
       "你 叠加 +2，累计要摸 6 张",
     );
   });
 
-  it("叠加链的第一张 +2（累计 2）是普通打出：按原有文案", () => {
-    const play: MatchEvent = {
+  it("叠加 +4：落地时（选色之前）就带累计张数", () => {
+    const stackedFour: MatchEvent = {
       type: "played",
       playerId: "p1",
-      card: redDrawTwo,
+      card: { id: "wild_draw_four-1", kind: "wild_draw_four" },
+      stacked: true,
+      drawCount: 6,
     };
-    expect(describeEvent(play, nicknames, "p2", { pendingDrawCount: 2 })).toBe(
-      "阿明 打出了 红色 +2",
+    expect(describeEvent(stackedFour, nicknames, "p2")).toBe(
+      "阿明 叠加 +4，累计要摸 6 张",
     );
   });
 
-  it("没有累计信息（叠加关闭、+4 选色中等）：+2 按普通打出的文案", () => {
+  it("链头那张普通打出的 +2（没有叠加字段）：按普通打出的文案", () => {
     const play: MatchEvent = {
       type: "played",
       playerId: "p1",
       card: redDrawTwo,
     };
     expect(describeEvent(play, nicknames, "p2")).toBe("阿明 打出了 红色 +2");
-    expect(describeEvent(play, nicknames, "p2", {})).toBe(
-      "阿明 打出了 红色 +2",
-    );
   });
 });

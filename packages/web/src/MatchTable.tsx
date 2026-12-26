@@ -1,5 +1,11 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import type { Card, Color, MatchEvent, MatchView } from "@uno/client-core";
+import type {
+  Card,
+  Color,
+  ErrorMessage,
+  MatchEvent,
+  MatchView,
+} from "@uno/client-core";
 import CardFace, { ColorShape } from "./CardFace";
 import { computeSeatPositions } from "./tableSeats";
 import RecentActions from "./RecentActions";
@@ -12,6 +18,7 @@ import {
   callUnoControl,
   catchUnoControl,
   challengeControl,
+  challengeHint,
   handCardStates,
   matchControls,
   responseWindowHint,
@@ -22,6 +29,11 @@ import {
 } from "./matchControls";
 import { unoBadgeSeats } from "./unoBadge";
 import { turnTimer } from "./turnTimer";
+import {
+  MATCH_ERROR_VISIBLE_MS,
+  matchErrorHintUpdate,
+  type MatchErrorHintState,
+} from "./matchErrorHint";
 import { useRoomStore } from "./roomStore";
 import { roomClient } from "./unoClient";
 import appStyles from "./App.module.css";
@@ -37,7 +49,8 @@ import styles from "./MatchTable.module.css";
 // → 底部我的手牌一行
 // （牌多时自动重叠，不出横向滚动条）。
 // 能出的牌高亮、不能出的变暗；点手牌出牌；本地提示（还没轮到你、这张牌不能出）
-// 短暂显示，服务器拒绝（illegal_action）走房间页的错误区块。
+// 短暂显示；服务器拒绝（illegal_action）同样显示在操作区的提示占位里
+// （前端修复五：几秒后自动消失，判定见 matchErrorHint），不再挂在房间页底部。
 // 叠加房规（issue #14）：等待摸牌回应阶段能接的 +2/+4 同样高亮可点（走 stack
 // 消息），接不上（顶牌 +4、手里只有 +2）时在操作区说明原因；房规关闭时
 // 不出任何叠加相关的界面。
@@ -122,6 +135,34 @@ function DirectionArrow({
   );
 }
 
+// 服务器拒绝的提示（前端修复五）：挂载即显示文案、几秒后自动消失（到点
+// 返回 null，操作区高度由 .actionArea 的最小高度兜住、不把手牌顶得跳动）；
+// 显示与到期的状态推进在 matchErrorHint（纯函数，有单测）。
+// 父级用文案做 key：新的拒绝（换了文案）重挂载、重新计时。
+function MatchErrorHint({ error }: { error: ErrorMessage }) {
+  const [state, setState] = useState<MatchErrorHintState>(() =>
+    matchErrorHintUpdate({ kind: "server_error", error }),
+  );
+  useEffect(() => {
+    if (state.text === undefined) {
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setState(matchErrorHintUpdate({ kind: "dismiss" })),
+      MATCH_ERROR_VISIBLE_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [state]);
+  if (state.text === undefined) {
+    return null;
+  }
+  return (
+    <p className={styles.actionHint} aria-live="polite">
+      {state.text}
+    </p>
+  );
+}
+
 export default function MatchTable({
   match,
   meId,
@@ -146,8 +187,10 @@ export default function MatchTable({
   const drawControl = acceptDrawControl(match, meId);
   // 叠加接不上时的原因提示（issue #14）：只在叠加房规开启且轮到我时可能有
   const stackHint = stackBlockedHint(match, meId, stacking);
-  // 轮到我且这次摸牌可质疑：操作区在「摸 N 张」旁显示「质疑」（issue #11）
+  // 轮到我且这次摸牌可质疑：操作区在「摸 N 张」旁显示「质疑」（issue #11），
+  // 按钮旁带一句说明（规格用户故事 52，前端修复五）
   const challenge = challengeControl(match, meId);
+  const challengeNote = challengeHint(match, meId);
   // 有 UNO 要报的响应窗口（issue #13）：我是出牌者且还没报 →「UNO!」按钮；
   // 不是出牌者且他还没报 →「抓 UNO」按钮。两者按角色互斥，与跳牌高亮不互斥
   const callUno = callUnoControl(match, meId);
@@ -162,6 +205,11 @@ export default function MatchTable({
   const turnTimerView = turnTimer(turnRemainingMs);
   // 本地操作提示：点不能出的牌、没轮到等，短暂显示后自动消失
   const [hint, setHint] = useState<string | undefined>(undefined);
+  // 服务器拒绝（前端修复五）：由 MatchErrorHint 显示在操作区（手牌和按钮
+  // 附近、不撑高页面），几秒后自动消失；开始新对局/进入结算时 store 层清掉
+  // 错误（unoClient.ts 桥接），提示随之不再渲染。key 用文案：新错误（哪怕
+  // 文案相同之后又来一条不同的）重挂载、重新计时
+  const serverError = useRoomStore((state) => state.error);
   // ===== 动画（issue #19）：都由快照附带的对局事件触发，本身只用 CSS（样式见
   // MatchTable.module.css）；初始值按挂载时事件列表里已有的动画事件取，避免
   // 开局挂载后先渲染一帧没有动画的手牌再重播。
@@ -341,12 +389,7 @@ export default function MatchTable({
   return (
     <section className={styles.matchTable} aria-label="牌桌">
       {events !== undefined && (
-        <RecentActions
-          events={events}
-          nicknames={nicknames}
-          meId={meId}
-          pendingDrawCount={match.pendingDraw?.count}
-        />
+        <RecentActions events={events} nicknames={nicknames} meId={meId} />
       )}
       <div className={styles.table}>
         <div className={styles.seatLayer}>
@@ -617,19 +660,25 @@ export default function MatchTable({
                 摸 {drawControl.count} 张
               </button>
             )}
-            {/* 质疑刚才的 +4：成功则出牌者收回 +4 摸 4 张，失败则我摸 6 张并跳过回合 */}
+            {/* 质疑刚才的 +4：成功则出牌者收回 +4 摸 4 张，失败则我摸 6 张并跳过回合；
+                按钮旁说明「质疑只能作为你的第一个动作」（用户故事 52） */}
             {challenge.kind === "challenge" && (
-              <button
-                type="button"
-                className={appStyles.button}
-                disabled={!connected}
-                onClick={() => {
-                  clearHint();
-                  roomClient.challenge();
-                }}
-              >
-                质疑
-              </button>
+              <>
+                <button
+                  type="button"
+                  className={appStyles.button}
+                  disabled={!connected}
+                  onClick={() => {
+                    clearHint();
+                    roomClient.challenge();
+                  }}
+                >
+                  质疑
+                </button>
+                {challengeNote !== undefined && (
+                  <span className={styles.actionLabel}>{challengeNote}</span>
+                )}
+              </>
             )}
           </div>
         )}
@@ -681,10 +730,17 @@ export default function MatchTable({
             {stackHint}
           </p>
         )}
-        {/* 本地操作提示的固定占位：内容变化时读屏播报（aria-live="polite"） */}
-        <p className={styles.actionHint} aria-live="polite">
-          {hint ?? ""}
-        </p>
+        {/* 服务器拒绝的提示（前端修复五）：显示在手牌和按钮附近的固定占位，
+            几秒自动消失（MatchErrorHint）；开始新对局/进入结算时 store 清掉
+            错误，不再渲染。没有服务器拒绝时占位让给本地操作提示 */}
+        {serverError !== undefined ? (
+          <MatchErrorHint key={serverError.message} error={serverError} />
+        ) : (
+          /* 本地操作提示的固定占位：内容变化时读屏播报（aria-live="polite"） */
+          <p className={styles.actionHint} aria-live="polite">
+            {hint ?? ""}
+          </p>
+        )}
       </div>
       {/* 我的手牌：按 match.hand 的顺序（服务器已排好）一行排开；
           能出的 playable、不能出的 dimmed，点牌出牌（见 handleCardClick；

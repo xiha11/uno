@@ -134,7 +134,12 @@
 
 .pile {
   display: flex;
-  flex-direction: column;
+  /* 标签在牌上方（前端修复五）：桌面纵向半径内的空间是「我的座位牌向下顶到
+     操作区、向上顶到摸牌堆标签」——座位牌带 UNO!/轮到你出牌/待摸 N 张时
+     向上长高，中心锚点不动、顶沿上移，正好盖住下方「摸牌堆 N 张」标签的
+     下半截。标签移到牌上方后，座位牌顶沿（约桌区中部往下）与标签错开，
+     带满标记也不再重叠；上方座位带标记时向下长高，离牌面更远 */
+  flex-direction: column-reverse;
   align-items: center;
   gap: var(--uno-space-sm);
 }

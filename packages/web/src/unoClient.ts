@@ -5,7 +5,9 @@ import {
   createSessionCredentialStorage,
   createSessionRoomStorage,
 } from "./credentialStorage";
+import { startsNewMatch } from "./matchAnimations";
 import { settlesPendingSubmit } from "./pendingSubmit";
+import { roomPageView } from "./roomPageView";
 import { useRoomStore } from "./roomStore";
 import { advanceSoloFlow } from "./soloFlow";
 import { createWebSocketTransport } from "./webSocketTransport";
@@ -49,6 +51,11 @@ unoClient.onStatusChange((status) => {
 roomClient.onRoomChange((room) => {
   const state = useRoomStore.getState();
   state.setRoom(room);
+  // 进入结算（前端修复五）：清掉对局中残留的被拒错误——错误提示已改为
+  // 牌桌操作区显示、几秒自动消失，结算页不再重复显示上一局的旧错误
+  if (room !== undefined && roomPageView(room) === "result") {
+    state.clearError();
+  }
   if (room === undefined) {
     return;
   }
@@ -74,7 +81,13 @@ roomClient.onRoomChange((room) => {
 });
 
 roomClient.onMatchEvents((events) => {
-  useRoomStore.getState().setMatchEvents(events);
+  const state = useRoomStore.getState();
+  state.setMatchEvents(events);
+  // 开始新对局（再来一局后的第一批事件带开局事件，前端修复五）：清掉
+  // 上一局残留的被拒错误
+  if (startsNewMatch(events)) {
+    state.clearError();
+  }
 });
 
 // 回合剩余时间的每秒更新由 client-core 的时钟驱动（快照带 serverTime/turnDeadline，

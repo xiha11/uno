@@ -47,6 +47,14 @@ export function consumeEvents(
   };
 }
 
+/**
+ * 这一批事件里有没有开局事件（match_started，前端修复五）：有的话是
+ * 「开始新对局」——上一局残留的东西（被拒错误等）要清掉。空批次不是。
+ */
+export function startsNewMatch(batch: ReadonlyArray<MatchEvent>): boolean {
+  return batch.some((event) => event.type === "match_started");
+}
+
 /** 出牌者相对桌心的方位，决定弃牌堆顶新牌滑入动画的来向 */
 export type DealInDirection = "left" | "right" | "top" | "bottom";
 
