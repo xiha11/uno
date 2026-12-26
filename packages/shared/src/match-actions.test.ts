@@ -156,3 +156,144 @@ describe("出牌合法性", () => {
     expect(getView(accepted.match, "p1")).not.toEqual(before);
   });
 });
+
+describe("摸牌", () => {
+  // 种子 21：p1 先手，弃牌堆顶 red-5-1（当前颜色 red），摸牌堆顶是 blue-5-2，
+  // 与弃牌堆顶同数字，摸到后能出。
+  it("摸到能出的牌进入等待出摸到的牌，drawnCard 只有自己看得到", () => {
+    const match = twoPlayerMatch(21);
+    const result = submitAction(match, "p1", { type: "draw" });
+    if (!result.ok) {
+      throw new Error(`摸牌被拒：${result.reason}`);
+    }
+    expect(result.events).toEqual([{ type: "drew", playerId: "p1", count: 1 }]);
+    const own = getView(result.match, "p1");
+    expect(own.phase).toBe("awaiting_play_drawn");
+    expect(own.currentPlayerId).toBe("p1");
+    expect(own.drawnCard).toEqual({
+      id: "blue-5-2",
+      kind: "number",
+      color: "blue",
+      value: 5,
+    });
+    expect(own.hand).toHaveLength(8);
+    expect(own.legalActions).toEqual([
+      { type: "play_drawn", cardId: "blue-5-2" },
+      { type: "keep_drawn" },
+    ]);
+    const other = getView(result.match, "p2");
+    expect(other.phase).toBe("awaiting_play_drawn");
+    expect(other.currentPlayerId).toBe("p1");
+    expect("drawnCard" in other).toBe(false);
+    expect(other.legalActions).toEqual([]);
+  });
+
+  it("可以出刚摸到的那张牌：落地换色、轮到下一位", () => {
+    const match = twoPlayerMatch(21);
+    const drawn = submitAction(match, "p1", { type: "draw" });
+    if (!drawn.ok) {
+      throw new Error(`摸牌被拒：${drawn.reason}`);
+    }
+    const result = submitAction(drawn.match, "p1", {
+      type: "play_drawn",
+      cardId: "blue-5-2",
+    });
+    if (!result.ok) {
+      throw new Error(`出摸到的牌被拒：${result.reason}`);
+    }
+    expect(result.events).toEqual([
+      {
+        type: "played",
+        playerId: "p1",
+        card: { id: "blue-5-2", kind: "number", color: "blue", value: 5 },
+      },
+    ]);
+    const view = getView(result.match, "p1");
+    expect(view.phase).toBe("awaiting_play");
+    expect(view.discardTop).toEqual({
+      id: "blue-5-2",
+      kind: "number",
+      color: "blue",
+      value: 5,
+    });
+    expect(view.currentColor).toBe("blue");
+    expect(view.currentPlayerId).toBe("p2");
+    expect(view.players.map((seat) => seat.handCount)).toEqual([7, 7]);
+    expect("drawnCard" in view).toBe(false);
+  });
+
+  it("放弃出刚摸到的牌后轮到下一位，手牌保留 8 张", () => {
+    const match = twoPlayerMatch(21);
+    const drawn = submitAction(match, "p1", { type: "draw" });
+    if (!drawn.ok) {
+      throw new Error(`摸牌被拒：${drawn.reason}`);
+    }
+    const result = submitAction(drawn.match, "p1", { type: "keep_drawn" });
+    if (!result.ok) {
+      throw new Error(`放弃被拒：${result.reason}`);
+    }
+    // 放弃本身不产生事件（摸牌的 drew 事件随摸牌那次提交返回）
+    expect(result.events).toEqual([]);
+    const view = getView(result.match, "p1");
+    expect(view.phase).toBe("awaiting_play");
+    expect(view.currentPlayerId).toBe("p2");
+    expect(view.players.map((seat) => seat.handCount)).toEqual([8, 7]);
+    expect(getLegalActions(result.match, "p1")).toEqual([]);
+    expect(getLegalActions(result.match, "p2")).toEqual([{ type: "draw" }]);
+  });
+
+  // 种子 6：p1 先手，弃牌堆顶 yellow-9-1（当前颜色 yellow），摸牌堆顶是 green-reverse-2，
+  // 不能出。
+  it("摸到不能出的牌时回合直接结束，轮到下一位", () => {
+    const match = twoPlayerMatch(6);
+    const result = submitAction(match, "p1", { type: "draw" });
+    if (!result.ok) {
+      throw new Error(`摸牌被拒：${result.reason}`);
+    }
+    expect(result.events).toEqual([{ type: "drew", playerId: "p1", count: 1 }]);
+    const view = getView(result.match, "p1");
+    expect(view.phase).toBe("awaiting_play");
+    expect(view.currentPlayerId).toBe("p2");
+    expect(view.players.map((seat) => seat.handCount)).toEqual([8, 7]);
+    expect("drawnCard" in view).toBe(false);
+    expect(getLegalActions(result.match, "p1")).toEqual([]);
+    expect(getLegalActions(result.match, "p2")).not.toEqual([]);
+  });
+
+  it("等待出牌阶段里提交出摸到的牌的动作被拒为 wrong_phase", () => {
+    const match = twoPlayerMatch(21);
+    expect(
+      submitAction(match, "p1", { type: "play_drawn", cardId: "blue-5-2" }),
+    ).toEqual({
+      ok: false,
+      reason: "wrong_phase",
+    });
+    expect(submitAction(match, "p1", { type: "keep_drawn" })).toEqual({
+      ok: false,
+      reason: "wrong_phase",
+    });
+  });
+
+  it("等待出摸到的牌阶段里只能出刚摸到的那张或放弃", () => {
+    const match = twoPlayerMatch(21);
+    const drawn = submitAction(match, "p1", { type: "draw" });
+    if (!drawn.ok) {
+      throw new Error(`摸牌被拒：${drawn.reason}`);
+    }
+    // 出别的手牌是 wrong_phase（这个阶段没有出任意手牌的动作）
+    expect(
+      submitAction(drawn.match, "p1", { type: "play", cardId: "red-9-2" }),
+    ).toEqual({ ok: false, reason: "wrong_phase" });
+    expect(submitAction(drawn.match, "p1", { type: "draw" })).toEqual({
+      ok: false,
+      reason: "wrong_phase",
+    });
+    // cardId 不是刚摸到的那张
+    expect(
+      submitAction(drawn.match, "p1", {
+        type: "play_drawn",
+        cardId: "red-9-2",
+      }),
+    ).toEqual({ ok: false, reason: "illegal_card" });
+  });
+});
