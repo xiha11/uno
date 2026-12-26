@@ -55,6 +55,21 @@ export function startsNewMatch(batch: ReadonlyArray<MatchEvent>): boolean {
   return batch.some((event) => event.type === "match_started");
 }
 
+/**
+ * 事件列表（累积）换成新的一份后，刚到的批次是否开始新对局：批次里有没有
+ * 开局事件（match_started）。事件列表按发生顺序累积、一直带着本局开头的
+ * match_started，直接对整份列表判断会让每一批都算「新对局」——上一局残留
+ * 的东西（被拒错误等）会在下一个人的行动时就清掉（前端修复六）。
+ * previous 是上一份已处理过的列表（还没收到过传 undefined）；「刚到的批次」
+ * 用 consumeEvents 的公共前缀算，两份入参都不修改。
+ */
+export function startsNewMatchSince(
+  previous: ReadonlyArray<MatchEvent> | undefined,
+  current: ReadonlyArray<MatchEvent> | undefined,
+): boolean {
+  return startsNewMatch(consumeEvents(previous, current).incoming);
+}
+
 /** 出牌者相对桌心的方位，决定弃牌堆顶新牌滑入动画的来向 */
 export type DealInDirection = "left" | "right" | "top" | "bottom";
 

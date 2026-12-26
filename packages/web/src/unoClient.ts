@@ -1,11 +1,12 @@
 import { createRoomClient, createUnoClient } from "@uno/client-core";
+import type { MatchEvent } from "@uno/client-core";
 import { useConnectionStore } from "./connectionStore";
 import { serverWebSocketUrl } from "./config";
 import {
   createSessionCredentialStorage,
   createSessionRoomStorage,
 } from "./credentialStorage";
-import { startsNewMatch } from "./matchAnimations";
+import { startsNewMatchSince } from "./matchAnimations";
 import { settlesPendingSubmit } from "./pendingSubmit";
 import { roomPageView } from "./roomPageView";
 import { useRoomStore } from "./roomStore";
@@ -80,14 +81,21 @@ roomClient.onRoomChange((room) => {
   }
 });
 
+// 已处理完的事件列表（累积）：算「刚到的批次」用（前端修复六）。列表一直
+// 带着本局开头的 match_started，判定必须只看刚到的批次，这里持有游标
+let handledMatchEvents: ReadonlyArray<MatchEvent> | undefined;
+
 roomClient.onMatchEvents((events) => {
   const state = useRoomStore.getState();
   state.setMatchEvents(events);
   // 开始新对局（再来一局后的第一批事件带开局事件，前端修复五）：清掉
-  // 上一局残留的被拒错误
-  if (startsNewMatch(events)) {
+  // 上一局残留的被拒错误。只看刚到的批次（前端修复六）——整份列表一直
+  // 带着开局事件，按整份判断每来一批事件都会清一次，被拒提示活不过
+  // 下一个人的行动
+  if (startsNewMatchSince(handledMatchEvents, events)) {
     state.clearError();
   }
+  handledMatchEvents = events;
 });
 
 // 回合剩余时间的每秒更新由 client-core 的时钟驱动（快照带 serverTime/turnDeadline，

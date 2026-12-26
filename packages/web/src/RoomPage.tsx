@@ -122,8 +122,11 @@ export default function RoomPage() {
   if (view === "match") {
     return (
       <section className={styles.matchView}>
-        <ConnectionStatusText />
-        {hintLine}
+        {/* 对局形态的状态行只保留一行（前端修复六）：断线时的提示（连接已断开，
+            正在重连…/正在回到座位…）与状态标签（重连中/回到座位中）语义重复，
+            两行并存会多出约 22px——桌区已收在 16.5rem 下限不能再让，
+            「离开」会被顶出 720 的视口。提示存在时取代状态标签，行数不变 */}
+        {hint !== undefined ? hintLine : <ConnectionStatusText />}
         {room.match !== undefined ? (
           <MatchTable
             match={room.match}
