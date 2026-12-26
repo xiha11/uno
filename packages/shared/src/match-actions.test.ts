@@ -239,7 +239,11 @@ describe("摸牌", () => {
     expect(view.currentPlayerId).toBe("p2");
     expect(view.players.map((seat) => seat.handCount)).toEqual([8, 7]);
     expect(getLegalActions(result.match, "p1")).toEqual([]);
-    expect(getLegalActions(result.match, "p2")).toEqual([{ type: "draw" }]);
+    // p2 手里的 yellow-5-1 与弃牌堆顶 red-5-1 同数字，能出
+    expect(getLegalActions(result.match, "p2")).toEqual([
+      { type: "play", cardId: "yellow-5-1" },
+      { type: "draw" },
+    ]);
   });
 
   // 种子 6：p1 先手，弃牌堆顶 yellow-9-1（当前颜色 yellow），摸牌堆顶是 green-reverse-2，
