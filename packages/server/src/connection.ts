@@ -60,8 +60,12 @@ export interface ProtocolServerOptions {
   random?: RandomSource;
   /** AI 和托管断线真人的自动行动延迟；不传用 rooms.ts 的 AUTO_ACTION_DELAY_MS */
   autoActionDelayMs?: number;
-  /** 等待阶段（等待选择、等待摸牌回应）的超时；不传用 rooms.ts 的 TURN_TIMEOUT_MS */
+  /** 回合计时的期限时长；不传用 rooms.ts 的 TURN_TIMEOUT_MS */
   turnTimeoutMs?: number;
+  /** UNO 窗口（有 UNO 要报）的时长；不传用 rooms.ts 的 UNO_WINDOW_TIMEOUT_MS */
+  unoWindowTimeoutMs?: number;
+  /** 跳牌窗口（没有 UNO 要报）的时长；不传用 rooms.ts 的 JUMP_IN_WINDOW_TIMEOUT_MS */
+  jumpInWindowTimeoutMs?: number;
 }
 
 export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 30_000;
@@ -90,6 +94,8 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
     clock,
     autoActionDelayMs: options.autoActionDelayMs,
     turnTimeoutMs: options.turnTimeoutMs,
+    unoWindowTimeoutMs: options.unoWindowTimeoutMs,
+    jumpInWindowTimeoutMs: options.jumpInWindowTimeoutMs,
   });
 
   return {

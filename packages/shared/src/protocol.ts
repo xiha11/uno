@@ -121,6 +121,25 @@ export interface ChallengeMessage {
   type: "challenge";
 }
 
+/** 报 UNO：响应窗口内、窗口的出牌者本人宣告只剩一张 */
+export interface CallUnoMessage {
+  type: "call_uno";
+}
+
+/** 抓 UNO：响应窗口内、出牌者以外的玩家举报没报 UNO 的出牌者 */
+export interface CatchUnoMessage {
+  type: "catch_uno";
+  /** 被抓的窗口出牌者 */
+  targetPlayerId: string;
+}
+
+/** 选换牌对象：打出 7（7/0 换牌房规）后的等待选择阶段，选出要交换手牌的对象 */
+export interface ChooseSwapTargetMessage {
+  type: "choose_swap_target";
+  /** 要交换手牌的对象 */
+  targetPlayerId: string;
+}
+
 export type ClientMessage =
   | HeartbeatMessage
   | CreateRoomMessage
@@ -137,7 +156,10 @@ export type ClientMessage =
   | KeepDrawnMessage
   | ChooseColorMessage
   | AcceptDrawMessage
-  | ChallengeMessage;
+  | ChallengeMessage
+  | CallUnoMessage
+  | CatchUnoMessage
+  | ChooseSwapTargetMessage;
 
 // 服务器到客户端 ---------------------------------------------------------------
 
@@ -523,6 +545,30 @@ function challengeParser(): ChallengeMessage {
   return { type: "challenge" };
 }
 
+function callUnoParser(): CallUnoMessage {
+  return { type: "call_uno" };
+}
+
+function catchUnoParser(
+  value: Record<string, unknown>,
+): CatchUnoMessage | undefined {
+  const { targetPlayerId } = value;
+  if (typeof targetPlayerId !== "string") {
+    return undefined;
+  }
+  return { type: "catch_uno", targetPlayerId };
+}
+
+function chooseSwapTargetParser(
+  value: Record<string, unknown>,
+): ChooseSwapTargetMessage | undefined {
+  const { targetPlayerId } = value;
+  if (typeof targetPlayerId !== "string") {
+    return undefined;
+  }
+  return { type: "choose_swap_target", targetPlayerId };
+}
+
 function kickedParser(): KickedMessage {
   return { type: "kicked" };
 }
@@ -544,6 +590,9 @@ const CLIENT_PARSERS = new Map<string, Parser<ClientMessage>>([
   ["choose_color", chooseColorParser],
   ["accept_draw", acceptDrawParser],
   ["challenge", challengeParser],
+  ["call_uno", callUnoParser],
+  ["catch_uno", catchUnoParser],
+  ["choose_swap_target", chooseSwapTargetParser],
 ]);
 
 const SERVER_PARSERS = new Map<string, Parser<ServerMessage>>([
