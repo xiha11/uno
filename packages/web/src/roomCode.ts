@@ -1,8 +1,6 @@
 // 房间码输入的规范化：转大写、只保留房间码字符集里的字符、最多 4 位。
-// 字符集与服务器（rooms.ts 的 ROOM_CODE_CHARSET）一致：字母数字去掉 0、O、1、I。
-
-export const ROOM_CODE_CHARSET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-export const ROOM_CODE_LENGTH = 4;
+// 字符集和长度定义在 @uno/shared（字母数字去掉 0、O、1、I），经 @uno/client-core 再导出。
+import { ROOM_CODE_CHARSET, ROOM_CODE_LENGTH } from "@uno/client-core";
 
 const ALLOWED_CHARACTERS = new Set(ROOM_CODE_CHARSET);
 

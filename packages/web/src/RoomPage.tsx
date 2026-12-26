@@ -1,12 +1,16 @@
 import { useEffect, useState } from "react";
-import type { HouseRules } from "@uno/client-core";
+import {
+  MAX_PLAYERS,
+  NOT_ENOUGH_PLAYERS_TEXT,
+  type HouseRules,
+} from "@uno/client-core";
 import ConnectionStatusText from "./ConnectionStatusText";
 import { copyText } from "./copyText";
 import { gameName } from "./config";
 import { navigateToHash } from "./hashNavigate";
 import { HOME_HASH } from "./router";
 import { buildJoinLink } from "./joinLink";
-import { addAiBlocker, MAX_SEATS, startMatchBlocker } from "./lobbyActions";
+import { addAiBlocker, startMatchBlocker } from "./lobbyActions";
 import { houseRuleSwitches } from "./houseRuleSwitches";
 import { linkHint } from "./linkHint";
 import MatchResult from "./MatchResult";
@@ -166,7 +170,7 @@ export default function RoomPage() {
   const isHost = room.you.playerId === room.hostPlayerId;
   const aiBlocker = addAiBlocker(room);
   const startBlocker = startMatchBlocker(room);
-  const emptySeatCount = MAX_SEATS - room.seats.length;
+  const emptySeatCount = MAX_PLAYERS - room.seats.length;
   // 三条房规的开关：文案固定、勾选以快照为准；非房主或提交在途时禁用
   const houseRuleSwitchList = houseRuleSwitches(room, {
     pending: pendingSubmit,
@@ -309,11 +313,11 @@ export default function RoomPage() {
           </div>
           {aiBlocker === "room_full" && (
             <p className={appStyles.note}>
-              座位已满（最多 {MAX_SEATS} 个座位）
+              座位已满（最多 {MAX_PLAYERS} 个座位）
             </p>
           )}
           {startBlocker === "not_enough_players" && (
-            <p className={appStyles.note}>至少需要 2 名玩家才能开始</p>
+            <p className={appStyles.note}>{NOT_ENOUGH_PLAYERS_TEXT}</p>
           )}
         </>
       )}

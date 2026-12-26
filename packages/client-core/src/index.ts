@@ -22,6 +22,15 @@ export type {
   RoomSeat,
   RoomSnapshot,
 } from "@uno/shared";
+// 常量的再出口：web 界面需要的房间与大厅常量从这里拿，不直接依赖 @uno/shared。
+export {
+  MAX_PLAYERS,
+  NICKNAME_MAX_LENGTH,
+  NOT_ENOUGH_PLAYERS_TEXT,
+  RANDOM_NICKNAME_PREFIX,
+  ROOM_CODE_CHARSET,
+  ROOM_CODE_LENGTH,
+} from "@uno/shared";
 export type { CredentialStorage, RoomStorage } from "./storage.js";
 export type { Transport, TransportHandler } from "./transport.js";
 export { playableCardIds } from "./playableCards.js";

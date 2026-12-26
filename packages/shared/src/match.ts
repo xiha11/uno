@@ -260,8 +260,8 @@ export interface Match {
 
 /** 座位数下限：至少两名玩家才能开始对局 */
 const MIN_PLAYERS = 2;
-/** 座位数上限：一副 108 张的牌最多发 8 人 */
-const MAX_PLAYERS = 8;
+/** 座位数上限：一副 108 张的牌最多发 8 人（房间座位上限同用这一个值） */
+export const MAX_PLAYERS = 8;
 /** 每名玩家的起手张数 */
 const HAND_SIZE = 7;
 

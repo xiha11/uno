@@ -15,6 +15,7 @@ export {
   type PendingDraw,
   type PlayDirection,
   type ResponseWindow,
+  MAX_PLAYERS,
   createMatch,
   expireResponseWindow,
   getLegalActions,
@@ -53,3 +54,10 @@ export {
   encodeClientMessage,
   encodeServerMessage,
 } from "./protocol.js";
+export {
+  NICKNAME_MAX_LENGTH,
+  NOT_ENOUGH_PLAYERS_TEXT,
+  RANDOM_NICKNAME_PREFIX,
+  ROOM_CODE_CHARSET,
+  ROOM_CODE_LENGTH,
+} from "./constants.js";
