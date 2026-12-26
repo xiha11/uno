@@ -56,6 +56,16 @@
   border-radius: 0.25rem;
 }
 
+/* 被迫摸牌徽章（+2/+4 结算中，显示在被指到的玩家座位牌上）：醒目的警示色 */
+.drawPendingBadge {
+  padding: 0.1em 0.5em;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--uno-color-bg);
+  background-color: var(--uno-color-error);
+  border-radius: 0.25rem;
+}
+
 .seatName {
   font-size: 1rem;
   font-weight: 600;
@@ -149,10 +159,28 @@
   background-color: var(--uno-card-blue);
 }
 
+/* 方向箭头：方向反转后的 1.5 秒里加 emphasized 类做短暂强调，
+   变化过程走 CSS 过渡（颜色渐变 + 放大回落），不引入动画库；正式动画是之后的任务 */
 .directionArrow {
   width: 3.5rem;
   aspect-ratio: 1;
   color: var(--uno-color-text);
+  transition:
+    color 0.3s ease,
+    transform 0.3s ease;
+}
+
+.directionArrowEmphasized {
+  color: var(--uno-color-error);
+  transform: scale(1.2);
+}
+
+/* 被迫摸牌的中央提示（+2/+4 结算中），与座位徽章同色 */
+.pendingDrawText {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--uno-color-error);
 }
 
 .infoText {

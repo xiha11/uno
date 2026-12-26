@@ -74,6 +74,21 @@ describe("对局事件的中文提示", () => {
     expect(describeEvent(meSkipped, nicknames, "p2")).toBe("你 被跳过");
   });
 
+  it("选色：谁选了哪种颜色，自己称「你」", () => {
+    const otherChose: MatchEvent = {
+      type: "color_chosen",
+      playerId: "p1",
+      color: "green",
+    };
+    const meChose: MatchEvent = {
+      type: "color_chosen",
+      playerId: "p2",
+      color: "red",
+    };
+    expect(describeEvent(otherChose, nicknames, "p2")).toBe("阿明 选择了 绿色");
+    expect(describeEvent(meChose, nicknames, "p2")).toBe("你 选择了 红色");
+  });
+
   it("出牌方向反转：带调换后的新方向", () => {
     const toBackward: MatchEvent = {
       type: "direction_reversed",

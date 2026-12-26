@@ -85,6 +85,12 @@ describe("房间动作", () => {
     ]);
   });
 
+  it("再来一局发出 rematch（不带其它字段）", () => {
+    const { transport, rooms } = setup();
+    rooms.rematch();
+    expect(transport.sent).toEqual(['{"type":"rematch"}']);
+  });
+
   it("未连接时建房和加入的消息被丢弃", () => {
     const clock = createFakeClock();
     const transport = new FakeTransport(clock);

@@ -1,13 +1,13 @@
 import type { MatchOutcome } from "@uno/client-core";
 import { nicknameOf, type NicknameEntry } from "./describeEvent";
-import { sortRankings } from "./matchResult";
+import { sortRankings } from "./matchRankings";
 import appStyles from "./App.module.css";
 import styles from "./MatchResult.module.css";
 
 // 结算页（issue #7 / #19）：对局结束后显示获胜者和名次。
 // 名次只给昵称和剩余张数，不显示任何手牌内容（规格 #91）。
 // 「再来一局」只有房主能点（服务器还会再校验一次）；非房主看到等待提示。
-// 现在还没有数据来源（服务器尚未实现结算状态），由之后的任务接进房间页。
+// 按钮的可用性由房间页传入（在途保护、连接状态），这里只负责展示。
 
 interface MatchResultProps {
   /** 对局结算数据，即 room.match.result（获胜者与全部玩家的名次） */
@@ -18,6 +18,8 @@ interface MatchResultProps {
   meId: string;
   /** 我是不是房主（room.you.playerId === room.hostPlayerId） */
   isHost: boolean;
+  /** 「再来一局」不可用（提交在途或未连接）；undefined 表示可用 */
+  rematchDisabled?: boolean;
   /** 房主点「再来一局」 */
   onRematch: () => void;
   /** 点「离开」 */
@@ -29,6 +31,7 @@ export default function MatchResult({
   nicknames,
   meId,
   isHost,
+  rematchDisabled,
   onRematch,
   onLeave,
 }: MatchResultProps) {
@@ -67,6 +70,7 @@ export default function MatchResult({
         <button
           type="button"
           className={appStyles.primaryButton}
+          disabled={rematchDisabled}
           onClick={onRematch}
         >
           再来一局

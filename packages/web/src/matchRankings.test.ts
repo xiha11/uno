@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { MatchRanking } from "@uno/client-core";
-import { sortRankings } from "./matchResult";
+import { sortRankings } from "./matchRankings";
 
 describe("结算名次排序", () => {
   it("按剩余手牌数从少到多排列", () => {
