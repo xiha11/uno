@@ -44,3 +44,9 @@ body {
   font-size: 1rem;
   opacity: 0.8;
 }
+
+.status {
+  margin: 0;
+  font-size: 1.125rem;
+  letter-spacing: 0.08em;
+}
