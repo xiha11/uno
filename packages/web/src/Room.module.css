@@ -1,13 +1,22 @@
+/* 大厅（issue #19 布局整理）：紧凑排版——座位两列、房规一行、房间码缩小，
+   整页在桌面窗口（1280×720）一屏以内放得下；房间码与加入链接保持在顶部。 */
+.lobby {
+  gap: var(--uno-space-sm);
+  width: min(32rem, 100%);
+  padding: var(--uno-space-sm) var(--uno-space-md);
+}
+
 .roomCodeLabel {
   margin: 0;
-  font-size: 1rem;
+  font-size: 0.875rem;
   opacity: 0.8;
 }
 
 .roomCode {
   margin: 0;
-  font-size: clamp(2.5rem, 10vw, 3.5rem);
+  font-size: clamp(1.75rem, 5vw, 2.5rem);
   font-weight: 700;
+  line-height: 1;
   letter-spacing: 0.3em;
   text-indent: 0.3em;
 }
@@ -32,14 +41,17 @@
   font-size: 0.875rem;
 }
 
-/* 对局中的容器：牌桌比大厅面板宽，沿用牌桌自身 56rem 的宽度上限 */
+/* 对局中的容器（issue #19 布局整理）：牌桌占满视口剩余高度（减去 App 紧凑框架，
+   见 --uno-room-chrome），内部不滚动；更矮的窗口整页滚动（min-height 只兜底）。
+   宽度上限放大到 72rem，8 人局座位沿桌沿摆得更开、互不重叠 */
 .matchView {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--uno-space-md);
-  width: min(56rem, 100%);
-  padding: var(--uno-space-md);
+  gap: var(--uno-space-sm);
+  width: min(72rem, 100%);
+  min-height: calc(100vh - var(--uno-room-chrome));
+  padding: var(--uno-space-sm) 0.75rem;
   border-radius: 0.75rem;
   background-color: var(--uno-color-panel);
 }
@@ -58,14 +70,15 @@
 
 .sectionTitle {
   margin: 0;
-  font-size: 1.125rem;
+  font-size: 1rem;
   letter-spacing: 0.08em;
 }
 
+/* 座位列表：两列网格（8 个座位固定 4 行），比单列省一半高度 */
 .seatList {
-  display: flex;
-  flex-direction: column;
-  gap: var(--uno-space-sm);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.375rem 0.5rem;
   width: 100%;
   margin: 0;
   padding: 0;
@@ -76,13 +89,16 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: var(--uno-space-sm);
-  padding: var(--uno-space-sm);
+  gap: 0.375rem;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.875rem;
   border: 1px solid currentColor;
   border-radius: 0.375rem;
 }
 
 .emptySeat {
+  padding: 0.25rem;
+  font-size: 0.8125rem;
   opacity: 0.5;
 }
 
@@ -92,7 +108,7 @@
 
 .badge {
   padding: 0 0.5em;
-  font-size: 0.75rem;
+  font-size: 0.6875rem;
   border: 1px solid currentColor;
   border-radius: 999px;
   opacity: 0.9;
@@ -101,17 +117,20 @@
 .removeSeatButton {
   padding: 0.125rem 0.75em;
   font: inherit;
-  font-size: 0.8125rem;
+  font-size: 0.75rem;
   color: inherit;
   background-color: transparent;
   border: 1px solid currentColor;
   border-radius: 0.375rem;
 }
 
+/* 房规：一行排开（每条一个小胶囊），不再逐行占高度 */
 .rules {
   display: flex;
-  flex-direction: column;
-  gap: var(--uno-space-sm);
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
   width: 100%;
   margin: 0;
   padding: 0;
@@ -121,8 +140,8 @@
 .ruleRow {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: var(--uno-space-sm);
+  gap: 0.5rem;
+  padding: 0.25rem 0.625rem;
   border: 1px solid currentColor;
   border-radius: 0.375rem;
 }

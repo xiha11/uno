@@ -65,9 +65,19 @@ export default function App() {
     }
   }, [route, clearError, setKicked, setRoomExpired, setRoomLost]);
 
+  // 房间页用紧凑框架（标题缩小、留白收窄），大厅与牌桌在桌面一屏放得下；
+  // 首页与加入页保持原排版（issue #19 布局整理）
+  const inRoom = route.page === "room";
+
   return (
-    <main className={styles.app}>
-      <h1 className={styles.title}>{gameName}</h1>
+    <main className={inRoom ? `${styles.app} ${styles.appInRoom}` : styles.app}>
+      <h1
+        className={
+          inRoom ? `${styles.title} ${styles.titleInRoom}` : styles.title
+        }
+      >
+        {gameName}
+      </h1>
       {route.page === "home" && <HomePage />}
       {/* key 让加入页在链接里的房间码变化时重挂载，自动把新码填进输入框 */}
       {route.page === "join" && (
