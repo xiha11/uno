@@ -45,6 +45,8 @@ export interface RoomClient {
   chooseColor(color: Color): void;
   /** 接受被 +4 指到的摸牌；服务器校验阶段，被拒收到错误 */
   acceptDraw(): void;
+  /** 质疑刚才的 +4；只在等待摸牌回应的第一个动作有效，被拒收到错误 */
+  challenge(): void;
   /** 已保存的对局事件，按发生顺序；离开或被移出后清空，新对局开始时只保留新对局的 */
   getMatchEvents(): MatchEvent[];
   /**
@@ -208,6 +210,9 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
     },
     acceptDraw() {
       client.send({ type: "accept_draw" });
+    },
+    challenge() {
+      client.send({ type: "challenge" });
     },
     getMatchEvents: () => [...matchEvents],
     onMatchEvents(listener) {

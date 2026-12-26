@@ -1,4 +1,4 @@
-/* 最近动作提示（issue #19）：牌桌顶部一条，颜色用全局 CSS 变量。 */
+/* 最近动作提示（issue #11 修复）：牌桌顶部一块，最多 4 行，颜色用全局 CSS 变量。 */
 .recentAction {
   margin: 0;
   padding: var(--uno-space-sm) var(--uno-space-md);
@@ -6,4 +6,9 @@
   letter-spacing: 0.02em;
   background-color: var(--uno-color-panel);
   border-radius: 0.375rem;
+}
+
+/* 每条动作一行；行与行之间在 DOM 里有空白分隔，读屏把整批连成一句朗读 */
+.recentActionLine {
+  display: block;
 }

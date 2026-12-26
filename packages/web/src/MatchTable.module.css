@@ -78,6 +78,17 @@
   border-radius: 0.25rem;
 }
 
+/* 只剩一张牌玩家的 UNO 标记（issue #13 展示项）：文字加感叹号（灰度/读屏
+    都不靠颜色），UNO 经典的深琥珀底色与卡面黄色一致，配深色字保证对比 */
+.unoBadge {
+  padding: 0.1em 0.5em;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--uno-color-bg);
+  background-color: var(--uno-card-yellow);
+  border-radius: 0.25rem;
+}
+
 .seatName {
   font-size: 1rem;
   font-weight: 600;
