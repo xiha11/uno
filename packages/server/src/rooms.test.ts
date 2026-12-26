@@ -562,7 +562,7 @@ describe("添加 AI", () => {
     const server = createServer(7);
     const host = server.connect();
     host.send({ type: "create_room", nickname: "房主" });
-    const roomCode = snapshotOf(host.receive()).roomCode;
+    host.receive();
 
     host.send({ type: "add_ai" });
     const firstAiPlayerId = snapshotOf(host.receive()).seats[1]?.playerId;
@@ -649,7 +649,7 @@ describe("添加 AI", () => {
     const server = createServer(7);
     const host = server.connect();
     host.send({ type: "create_room", nickname: "房主" });
-    const roomCode = snapshotOf(host.receive()).roomCode;
+    host.receive();
     host.send({ type: "add_ai" });
     const aiPlayerId = snapshotOf(host.receive()).seats[1]?.playerId;
 
@@ -666,7 +666,7 @@ describe("开始对局", () => {
     const server = createServer(7);
     const host = server.connect();
     host.send({ type: "create_room", nickname: "房主" });
-    const roomCode = snapshotOf(host.receive()).roomCode;
+    host.receive();
     host.send({ type: "add_ai" });
     host.receive();
 
@@ -863,7 +863,7 @@ describe("开始对局", () => {
     const server = createServer(7);
     const host = server.connect();
     host.send({ type: "create_room", nickname: "房主" });
-    const roomCode = snapshotOf(host.receive()).roomCode;
+    host.receive();
     host.send({ type: "add_ai" });
     const aiPlayerId = snapshotOf(host.receive()).seats[1]?.playerId;
     host.send({ type: "start_match" });
