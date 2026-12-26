@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Card, MatchView } from "@uno/client-core";
-import { handCardStates, matchControls } from "./matchControls";
+import {
+  acceptDrawControl,
+  handCardStates,
+  matchControls,
+  shouldChooseColor,
+} from "./matchControls";
 
 // 手牌样本：一张能出的数字牌、一张不能出的、一张万能牌（本任务万能牌不能出）。
 const red5: Card = { id: "red-5-1", kind: "number", color: "red", value: 5 };
@@ -124,5 +129,175 @@ describe("操作区该显示什么", () => {
       result: { winnerId: "p1", rankings: [{ playerId: "p1", handCount: 1 }] },
     });
     expect(matchControls(view, "p1")).toEqual({ kind: "none" });
+  });
+});
+
+// 万能牌/+4 选色与接受摸牌的判断（issue #10）。
+// 合法动作样本按引擎的固定顺序：选色是红黄绿蓝四种；接受摸牌前可能先有质疑。
+const chooseColorActions = (["red", "yellow", "green", "blue"] as const).map(
+  (color) => ({ type: "choose_color", color }),
+);
+const acceptDrawAction = { type: "accept_draw" } as const;
+const challengeAction = { type: "challenge" } as const;
+
+describe("该不该显示颜色选择", () => {
+  it("轮到我、等待选择、合法动作里有 choose_color：显示", () => {
+    const view = matchView({
+      phase: "awaiting_choice",
+      currentColor: null,
+      legalActions: [...chooseColorActions],
+    });
+    expect(shouldChooseColor(view, "p1")).toBe(true);
+  });
+
+  it("等待选择但不轮到我：不显示", () => {
+    const view = matchView({
+      phase: "awaiting_choice",
+      currentColor: null,
+      currentPlayerId: "p2",
+      legalActions: [],
+    });
+    expect(shouldChooseColor(view, "p1")).toBe(false);
+  });
+
+  it("等待选择但合法动作里没有 choose_color：不显示（给之后的选换牌对象留的判断）", () => {
+    const view = matchView({
+      phase: "awaiting_choice",
+      currentColor: null,
+      legalActions: [challengeAction],
+    });
+    expect(shouldChooseColor(view, "p1")).toBe(false);
+  });
+
+  it("其余阶段都不显示：等待出牌", () => {
+    const view = matchView({
+      phase: "awaiting_play",
+      legalActions: [{ type: "draw" }],
+    });
+    expect(shouldChooseColor(view, "p1")).toBe(false);
+  });
+
+  it("其余阶段都不显示：响应窗口", () => {
+    const view = matchView({ phase: "response_window", legalActions: [] });
+    expect(shouldChooseColor(view, "p1")).toBe(false);
+  });
+
+  it("其余阶段都不显示：等待摸牌回应", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      pendingDraw: { count: 4, canChallenge: false },
+      legalActions: [acceptDrawAction],
+    });
+    expect(shouldChooseColor(view, "p1")).toBe(false);
+  });
+
+  it("其余阶段都不显示：等待出摸到的牌", () => {
+    const view = matchView({
+      phase: "awaiting_play_drawn",
+      hand: [greenSkip],
+      legalActions: [
+        { type: "play_drawn", cardId: "green-skip-1" },
+        { type: "keep_drawn" },
+      ],
+      drawnCard: greenSkip,
+    });
+    expect(shouldChooseColor(view, "p1")).toBe(false);
+  });
+
+  it("其余阶段都不显示：对局已结束", () => {
+    const view = matchView({
+      phase: "finished",
+      legalActions: [],
+      result: { winnerId: "p1", rankings: [{ playerId: "p1", handCount: 1 }] },
+    });
+    expect(shouldChooseColor(view, "p1")).toBe(false);
+  });
+});
+
+describe("该不该显示「摸 N 张」按钮", () => {
+  it("轮到我、等待摸牌回应、合法动作里有 accept_draw：显示，N 取待摸张数", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      pendingDraw: { count: 4, canChallenge: true },
+      legalActions: [challengeAction, acceptDrawAction],
+    });
+    expect(acceptDrawControl(view, "p1")).toEqual({
+      kind: "accept_draw",
+      count: 4,
+    });
+  });
+
+  it("张数跟随视图里的待摸张数，不是固定 4", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      pendingDraw: { count: 2, canChallenge: false },
+      legalActions: [acceptDrawAction],
+    });
+    expect(acceptDrawControl(view, "p1")).toEqual({
+      kind: "accept_draw",
+      count: 2,
+    });
+  });
+
+  it("等待摸牌回应但不轮到我：不显示", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      currentPlayerId: "p2",
+      pendingDraw: { count: 4, canChallenge: false },
+      legalActions: [],
+    });
+    expect(acceptDrawControl(view, "p1")).toEqual({ kind: "none" });
+  });
+
+  it("等待摸牌回应但视图里没有待摸信息：不显示", () => {
+    const view = matchView({
+      phase: "awaiting_draw_response",
+      legalActions: [acceptDrawAction],
+    });
+    expect(acceptDrawControl(view, "p1")).toEqual({ kind: "none" });
+  });
+
+  it("其余阶段都不显示：等待出牌", () => {
+    const view = matchView({
+      phase: "awaiting_play",
+      legalActions: [{ type: "draw" }],
+    });
+    expect(acceptDrawControl(view, "p1")).toEqual({ kind: "none" });
+  });
+
+  it("其余阶段都不显示：等待选择", () => {
+    const view = matchView({
+      phase: "awaiting_choice",
+      currentColor: null,
+      legalActions: [...chooseColorActions],
+    });
+    expect(acceptDrawControl(view, "p1")).toEqual({ kind: "none" });
+  });
+
+  it("其余阶段都不显示：响应窗口", () => {
+    const view = matchView({ phase: "response_window", legalActions: [] });
+    expect(acceptDrawControl(view, "p1")).toEqual({ kind: "none" });
+  });
+
+  it("其余阶段都不显示：等待出摸到的牌", () => {
+    const view = matchView({
+      phase: "awaiting_play_drawn",
+      hand: [greenSkip],
+      legalActions: [
+        { type: "play_drawn", cardId: "green-skip-1" },
+        { type: "keep_drawn" },
+      ],
+      drawnCard: greenSkip,
+    });
+    expect(acceptDrawControl(view, "p1")).toEqual({ kind: "none" });
+  });
+
+  it("其余阶段都不显示：对局已结束", () => {
+    const view = matchView({
+      phase: "finished",
+      legalActions: [],
+      result: { winnerId: "p1", rankings: [{ playerId: "p1", handCount: 1 }] },
+    });
+    expect(acceptDrawControl(view, "p1")).toEqual({ kind: "none" });
   });
 });
