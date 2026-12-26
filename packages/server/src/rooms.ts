@@ -16,12 +16,12 @@ import {
   type RoomState,
   type SetHouseRulesMessage,
   createMatch,
-  getLegalActions,
   getOpeningEvents,
   getView,
   pickAutoColor,
   submitAction,
 } from "@uno/shared";
+import { chooseAiAction } from "./ai.js";
 import type { Clock, Session } from "./connection.js";
 import type { RandomSource } from "./random.js";
 
@@ -126,12 +126,22 @@ export interface RoomRegistryOptions {
   autoActionDelayMs?: number;
   /** 回合计时的期限时长；不传用 TURN_TIMEOUT_MS */
   turnTimeoutMs?: number;
+  /**
+   * 自动行动（AI 座位、托管断线真人）的策略动作被规则引擎拒绝时的回调；
+   * 策略只从合法动作里挑，这不应该发生，默认什么都不做，测试注入它来断言。
+   */
+  onAutoActionRejected?: (
+    playerId: string,
+    action: MatchAction,
+    reason: IllegalActionReason,
+  ) => void;
 }
 
 export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   const { random, clock } = options;
   const autoActionDelayMs = options.autoActionDelayMs ?? AUTO_ACTION_DELAY_MS;
   const turnTimeoutMs = options.turnTimeoutMs ?? TURN_TIMEOUT_MS;
+  const onAutoActionRejected = options.onAutoActionRejected ?? (() => {});
   const rooms = new Map<string, Room>();
   let nextPlayerNumber = 0;
 
@@ -631,37 +641,40 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       return;
     }
     room.cancelAutoActionTimer = clock.setTimeout(() => {
-      runAutoAction(room, current);
+      // 自动行动的任何异常都不允许冒出定时器：吞掉，对局留在当前状态，
+      // 等回合超时等其它兜底路径处理
+      try {
+        runAutoAction(room, current);
+      } catch {
+        // 异常已被拦截；这里没有日志设施，不额外处理
+      }
     }, autoActionDelayMs);
   }
 
-  /** 自动行动到点：取合法动作随机挑一个提交，commitAction 里接着重排下一位 */
+  /**
+   * 自动行动到点：按 AI 贪心策略（AI 座位和托管的断线真人同一套）决定动作
+   * 并提交，commitAction 里接着重排下一位。策略返回 null 表示没有需要做的事
+   * （例如响应窗口里不能跳也不能抓），什么都不做；策略给出的动作万一被
+   * 规则引擎拒绝（不应该发生），回退到视图里的第一个合法动作，保证对局不卡死。
+   */
   function runAutoAction(room: Room, member: RoomMember): void {
     const match = room.match;
     if (room.state !== "match" || match === undefined) {
       return;
     }
-    // 等待选择阶段不随机：选色按 AI 的规则（手里最多的颜色）来
-    const viewer = room.members[0];
-    if (
-      viewer !== undefined &&
-      getView(match, viewer.playerId).phase === "awaiting_choice"
-    ) {
-      commitAction(room, member.playerId, {
-        type: "choose_color",
-        color: pickAutoColor(match, member.playerId),
-      });
+    const view = getView(match, member.playerId);
+    const chosen = chooseAiAction(view, random);
+    if (chosen === null) {
       return;
     }
-    const actions = getLegalActions(match, member.playerId);
-    if (actions.length === 0) {
-      return;
+    const result = commitAction(room, member.playerId, chosen);
+    if (!result.ok) {
+      onAutoActionRejected(member.playerId, chosen, result.reason);
+      const fallback = view.legalActions[0];
+      if (fallback !== undefined) {
+        commitAction(room, member.playerId, fallback);
+      }
     }
-    const action = actions[random.nextInt(actions.length)];
-    if (action === undefined) {
-      return;
-    }
-    commitAction(room, member.playerId, action);
   }
 
   /**

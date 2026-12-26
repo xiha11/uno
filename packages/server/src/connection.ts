@@ -3,6 +3,8 @@ import {
   decodeClientMessage,
   encodeServerMessage,
   type ClientMessage,
+  type IllegalActionReason,
+  type MatchAction,
   type ServerMessage,
 } from "@uno/shared";
 import { createRoomRegistry } from "./rooms.js";
@@ -62,6 +64,12 @@ export interface ProtocolServerOptions {
   autoActionDelayMs?: number;
   /** 等待阶段（等待选择、等待摸牌回应）的超时；不传用 rooms.ts 的 TURN_TIMEOUT_MS */
   turnTimeoutMs?: number;
+  /** 自动行动的策略动作被规则引擎拒绝时的回调；不传什么都不做（见 rooms.ts） */
+  onAutoActionRejected?: (
+    playerId: string,
+    action: MatchAction,
+    reason: IllegalActionReason,
+  ) => void;
 }
 
 export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 30_000;
@@ -90,6 +98,7 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
     clock,
     autoActionDelayMs: options.autoActionDelayMs,
     turnTimeoutMs: options.turnTimeoutMs,
+    onAutoActionRejected: options.onAutoActionRejected,
   });
 
   return {
