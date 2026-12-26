@@ -19,7 +19,7 @@ import {
   swapTargetControl,
 } from "./matchControls";
 import { unoBadgeSeats } from "./unoBadge";
-import { turnCountdown } from "./turnCountdown";
+import { turnTimer } from "./turnTimer";
 import { useRoomStore } from "./roomStore";
 import { roomClient } from "./unoClient";
 import appStyles from "./App.module.css";
@@ -202,7 +202,7 @@ export default function MatchTable({
   const unoBadges = unoBadgeSeats(match);
   // 回合计时（issue #9）：client-core 每秒更新的剩余毫秒数；null 表示不计时
   const turnRemainingMs = useRoomStore((state) => state.turnRemainingMs);
-  const countdown = turnCountdown(turnRemainingMs);
+  const turnTimerView = turnTimer(turnRemainingMs);
   // 本地操作提示：点不能出的牌、没轮到等，短暂显示后自动消失
   const [hint, setHint] = useState<string | undefined>(undefined);
   // ===== 动画（issue #19）：都由快照附带的对局事件触发，本身只用 CSS（样式见
@@ -436,15 +436,15 @@ export default function MatchTable({
                 )}
                 {/* 回合计时（issue #9）：轮到玩家的剩余秒数；醒目档文字加
                     「仅剩」并加粗，不只靠颜色（不计时时不渲染） */}
-                {isCurrent && countdown !== undefined && (
+                {isCurrent && turnTimerView !== undefined && (
                   <span
                     className={
-                      countdown.urgent
-                        ? `${styles.turnCountdown} ${styles.turnCountdownUrgent}`
-                        : styles.turnCountdown
+                      turnTimerView.urgent
+                        ? `${styles.turnTimer} ${styles.turnTimerUrgent}`
+                        : styles.turnTimer
                     }
                   >
-                    {countdown.label}
+                    {turnTimerView.label}
                   </span>
                 )}
                 {/* +2/+4 的被迫摸牌：被指到的就是当前玩家，所有人可见（本段只展示，接受按钮是之后的任务） */}
