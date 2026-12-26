@@ -8,24 +8,28 @@ import { dealInDirection, incomingEvents } from "./matchAnimations";
 import type { DealInDirection } from "./matchAnimations";
 import {
   acceptDrawControl,
+  challengeControl,
   handCardStates,
   matchControls,
   shouldChooseColor,
 } from "./matchControls";
+import { unoBadgeSeats } from "./unoBadge";
 import { useConnectionStore } from "./connectionStore";
 import { roomClient } from "./unoClient";
 import appStyles from "./App.module.css";
 import styles from "./MatchTable.module.css";
 
-// 牌桌组件（issue #6 展示 + issue #7/#10 操作 + issue #19 动画）：一份对局视图 + 我的操作。
-// 结构：顶部最近动作提示（可选）、选色弹层（轮到我选颜色时出现，出现期间手牌
-// 不可点）、围桌的座位（其他玩家 + 标「我」的桌边位置）、中央信息区、
-// 我的操作区（摸一张 / 打出摸到的牌 + 保留 / 摸 N 张，按阶段出现）、底部我的手牌。
+// 牌桌组件（issue #6 展示 + issue #7/#10/#11 操作 + issue #13 展示项 + issue #19 动画）：
+// 一份对局视图 + 我的操作。
+// 结构：顶部最近动作提示（可选，显示最近一批事件）、选色弹层（轮到我选颜色时
+// 出现，出现期间手牌不可点）、围桌的座位（其他玩家 + 标「我」的桌边位置 +
+// 只剩一张牌的 UNO 标记）、中央信息区、我的操作区（摸一张 / 打出摸到的牌 +
+// 保留 / 摸 N 张 + 质疑，按阶段出现）、底部我的手牌。
 // 能出的牌高亮、不能出的变暗；点手牌出牌；本地提示（还没轮到你、这张牌不能出）
 // 短暂显示，服务器拒绝（illegal_action）走房间页的错误区块。
 // 动画只用 CSS：对局开始手牌飞入（match_started）、弃牌堆顶新牌滑入（played）、
 // 方向箭头翻转（direction_reversed），都由快照附带的事件触发；动画期间操作照常可用。
-// 未连接时所有对局操作不可用；回合计时留给之后的任务；质疑按钮随质疑任务接入。
+// 未连接时所有对局操作不可用；回合计时留给之后的任务。
 
 interface MatchTableProps {
   /** 我的对局视图，即房间快照里的 room.match */
@@ -159,6 +163,10 @@ export default function MatchTable({
   const choosingColor = shouldChooseColor(match, meId);
   // 轮到我接受摸牌：操作区显示「摸 N 张」（N 取待摸张数）
   const drawControl = acceptDrawControl(match, meId);
+  // 轮到我且这次摸牌可质疑：操作区在「摸 N 张」旁显示「质疑」（issue #11）
+  const challenge = challengeControl(match, meId);
+  // 只剩一张牌的玩家：座位牌上显示 UNO 标记（含我；对局结束后消失，issue #13）
+  const unoBadges = unoBadgeSeats(match);
   // 本地操作提示：点不能出的牌、没轮到等，短暂显示后自动消失
   const [hint, setHint] = useState<string | undefined>(undefined);
   // ===== 动画（issue #19）：都由快照附带的对局事件触发，本身只用 CSS（样式见
@@ -391,6 +399,10 @@ export default function MatchTable({
                 <span className={styles.seatHandCount}>
                   手牌 {handCount} 张
                 </span>
+                {/* 只剩一张牌的玩家（含我）：文字加感叹号，不只靠颜色区分（issue #13） */}
+                {unoBadges.has(seat.playerId) && (
+                  <span className={styles.unoBadge}>UNO!</span>
+                )}
                 {isCurrent && (
                   <span className={styles.turnBadge}>
                     {isMe ? "轮到你出牌" : "出牌中"}
@@ -471,8 +483,10 @@ export default function MatchTable({
         </div>
       </div>
 
-      {/* 我的操作区：按阶段出现（摸一张 / 打出这张牌 + 保留 / 摸 N 张），未连接时禁用 */}
-      {(controls.kind !== "none" || drawControl.kind === "accept_draw") && (
+      {/* 我的操作区：按阶段出现（摸一张 / 打出这张牌 + 保留 / 摸 N 张 + 质疑），未连接时禁用 */}
+      {(controls.kind !== "none" ||
+        drawControl.kind === "accept_draw" ||
+        challenge.kind === "challenge") && (
         <div className={styles.actionRow}>
           {controls.kind === "draw" && (
             <button
@@ -514,7 +528,8 @@ export default function MatchTable({
               </button>
             </>
           )}
-          {/* 被迫摸牌轮到我回应：可以立刻接受，不必等超时；质疑按钮随质疑任务接入 */}
+          {/* 被迫摸牌轮到我回应：可以立刻接受，不必等超时；这次摸牌由 +4 造成时
+              还可以质疑（质疑是我的第一个动作，先按质疑就不用再摸） */}
           {drawControl.kind === "accept_draw" && (
             <button
               type="button"
@@ -526,6 +541,20 @@ export default function MatchTable({
               }}
             >
               摸 {drawControl.count} 张
+            </button>
+          )}
+          {/* 质疑刚才的 +4：成功则出牌者收回 +4 摸 4 张，失败则我摸 6 张并跳过回合 */}
+          {challenge.kind === "challenge" && (
+            <button
+              type="button"
+              className={appStyles.button}
+              disabled={!connected}
+              onClick={() => {
+                clearHint();
+                roomClient.challenge();
+              }}
+            >
+              质疑
             </button>
           )}
         </div>
