@@ -80,7 +80,7 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
 
   // 房间等业务模块只依赖会话接口。通路层负责心跳、限速和解码，
   // 解码成功的消息在 dispatchMessage 里按 type 分发出去。
-  const rooms = createRoomRegistry({ random });
+  const rooms = createRoomRegistry({ random, clock });
 
   return {
     accept(connection: Connection): ConnectionHandler {
@@ -154,7 +154,8 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
         },
         onClose() {
           cancelHeartbeatTimeout();
-          // 连接关闭时的业务处理（座位保留、挤位、房间删除）留给后半
+          // 连接关闭等同主动离开；断线保留座位（大厅 60 秒）等后续任务改这里
+          rooms.handleClose(session);
         },
       };
     },

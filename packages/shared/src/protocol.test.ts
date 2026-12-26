@@ -63,6 +63,22 @@ describe("编码", () => {
     ).toBe('{"type":"join_room","roomCode":"AB2D","nickname":"小明"}');
   });
 
+  it("离开房间消息编码为 JSON 文本", () => {
+    expect(encodeClientMessage({ type: "leave_room" })).toBe(
+      '{"type":"leave_room"}',
+    );
+  });
+
+  it("移除座位消息编码为 JSON 文本", () => {
+    expect(encodeClientMessage({ type: "remove_seat", playerId: "p3" })).toBe(
+      '{"type":"remove_seat","playerId":"p3"}',
+    );
+  });
+
+  it("被移出消息编码为 JSON 文本", () => {
+    expect(encodeServerMessage({ type: "kicked" })).toBe('{"type":"kicked"}');
+  });
+
   it("建房或加入成功消息编码为 JSON 文本", () => {
     expect(
       encodeServerMessage({ type: "room_joined", credential: "c0ffee" }),
@@ -152,6 +168,31 @@ describe("解码客户端消息", () => {
       "加入昵称是布尔",
       '{"type":"join_room","roomCode":"AB2D","nickname":true}',
     ],
+  ])("非法输入（%s）返回失败", (_name, text) => {
+    expect(decodeClientMessage(text)).toEqual({ ok: false });
+  });
+
+  it("离开房间消息解码成功，多余字段忽略", () => {
+    expect(decodeClientMessage('{"type":"leave_room","extra":1}')).toEqual({
+      ok: true,
+      message: { type: "leave_room" },
+    });
+  });
+
+  it("移除座位消息解码成功，多余字段忽略", () => {
+    expect(
+      decodeClientMessage('{"type":"remove_seat","playerId":"p3","extra":1}'),
+    ).toEqual({
+      ok: true,
+      message: { type: "remove_seat", playerId: "p3" },
+    });
+  });
+
+  it.each([
+    ["移除座位缺 playerId", '{"type":"remove_seat"}'],
+    ["移除座位 playerId 是数字", '{"type":"remove_seat","playerId":42}'],
+    ["移除座位 playerId 是 null", '{"type":"remove_seat","playerId":null}'],
+    ["移除座位 playerId 是对象", '{"type":"remove_seat","playerId":{"x":1}}'],
   ])("非法输入（%s）返回失败", (_name, text) => {
     expect(decodeClientMessage(text)).toEqual({ ok: false });
   });
@@ -245,6 +286,13 @@ describe("解码服务器消息", () => {
     ["快照 room 是数组", '{"type":"room_snapshot","room":[]}'],
   ])("非法输入（%s）返回失败", (_name, text) => {
     expect(decodeServerMessage(text)).toEqual({ ok: false });
+  });
+
+  it("被移出消息解码成功，多余字段忽略", () => {
+    expect(decodeServerMessage('{"type":"kicked","extra":1}')).toEqual({
+      ok: true,
+      message: { type: "kicked" },
+    });
   });
 
   it.each([

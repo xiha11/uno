@@ -5,16 +5,19 @@ import {
   type ErrorMessageCode,
   type HouseRules,
   type JoinRoomMessage,
+  type RemoveSeatMessage,
   type RoomSeat,
   type RoomSnapshot,
   type RoomState,
 } from "@uno/shared";
-import type { Session } from "./connection.js";
+import type { Clock, Session } from "./connection.js";
 import type { RandomSource } from "./random.js";
 
-// 房间：建房、加入、大厅快照。房间逻辑独立于通路（connection.ts）。
-// 离开、踢人、房主转移、空闲过期删除留给后半；座位上保留着真人当前
-// 绑定的连接（RoomMember.session），接入点见 notes/handoff.md 的「#5 后端 a」。
+// 房间：建房、加入、离开、移除座位、房主转移、断线、空闲过期删除。
+// 房间逻辑独立于通路（connection.ts）；接入点见 notes/handoff.md。
+
+/** 房间空闲多久删除：自创建或最近一次状态变化起算 */
+export const ROOM_IDLE_EXPIRE_MS = 2 * 60 * 60 * 1000;
 
 export const MAX_SEATS = 8;
 export const NICKNAME_MAX_LENGTH = 16;
@@ -29,6 +32,8 @@ const RANDOM_NICKNAME_PREFIX = "玩家";
 const INVALID_MESSAGE_TEXT = "消息格式不正确，已被拒绝";
 const ROOM_NOT_FOUND_TEXT = "房间码不存在，请检查后重试";
 const ROOM_FULL_TEXT = "房间已满（最多 8 个座位）";
+const NOT_HOST_TEXT = "只有房主可以这样做";
+const ROOM_EXPIRED_TEXT = "房间因长时间空闲已关闭";
 
 interface RoomMember {
   playerId: string;
@@ -47,19 +52,24 @@ interface Room {
   /** 座位按加入顺序排列 */
   members: RoomMember[];
   houseRules: HouseRules;
+  /** 空闲过期定时器的取消函数；每次状态变化重排 */
+  cancelIdleTimer: () => void;
 }
 
 export interface RoomRegistry {
   /** 处理房间里可用的客户端消息；heartbeat 由通路层处理，不进这里 */
   handleMessage(message: ClientMessage, session: Session): void;
+  /** 连接关闭：等同主动离开。断线保留座位（大厅 60 秒）等后续任务改这里 */
+  handleClose(session: Session): void;
 }
 
 export interface RoomRegistryOptions {
   random: RandomSource;
+  clock: Clock;
 }
 
 export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
-  const { random } = options;
+  const { random, clock } = options;
   const rooms = new Map<string, Room>();
   let nextPlayerNumber = 0;
 
@@ -141,6 +151,116 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
   }
 
+  /** 连接与房间的反查：一条连接同一时间至多在一个房间里 */
+  const sessionRooms = new Map<Session, Room>();
+
+  function deleteRoom(room: Room): void {
+    room.cancelIdleTimer();
+    rooms.delete(room.code);
+    for (const member of room.members) {
+      sessionRooms.delete(member.session);
+    }
+  }
+
+  /** 空闲过期：向仍在房间里的每位真人提示并删除房间（绑定随之解除） */
+  function expireRoom(room: Room): void {
+    for (const member of room.members) {
+      member.session.send({
+        type: "error",
+        code: ERROR_CODES.ROOM_EXPIRED,
+        message: ROOM_EXPIRED_TEXT,
+      });
+    }
+    deleteRoom(room);
+  }
+
+  /** 每次状态变化（有人加入、离开、被移出，以及将来的改房规等）都重排空闲定时器 */
+  function touchRoom(room: Room): void {
+    room.cancelIdleTimer();
+    room.cancelIdleTimer = clock.setTimeout(
+      () => expireRoom(room),
+      ROOM_IDLE_EXPIRE_MS,
+    );
+  }
+
+  /**
+   * 把一位成员移出房间：座位释放，其余真人收到新快照；
+   * 房主离开时房主立即转给加入最早的真人（不转回）；没有真人时删除房间。
+   * 移出者与房间的绑定在这里解除，之后其连接可以建房或再加入。
+   */
+  function removeMember(room: Room, member: RoomMember): void {
+    const index = room.members.indexOf(member);
+    if (index === -1) {
+      return;
+    }
+    const wasHost = room.hostPlayerId === member.playerId;
+    room.members.splice(index, 1);
+    sessionRooms.delete(member.session);
+    if (!room.members.some((current) => !current.isAi)) {
+      // 房间里没有真人了：房间删除，无人需要通知
+      deleteRoom(room);
+      return;
+    }
+    if (wasHost) {
+      const earliestHuman = room.members.find((current) => !current.isAi);
+      if (earliestHuman !== undefined) {
+        room.hostPlayerId = earliestHuman.playerId;
+      }
+    }
+    touchRoom(room);
+    broadcastSnapshot(room);
+  }
+
+  function handleLeaveRoom(session: Session): void {
+    const room = sessionRooms.get(session);
+    if (room === undefined) {
+      // 不在任何房间里：忽略
+      return;
+    }
+    const member = room.members.find((current) => current.session === session);
+    if (member === undefined) {
+      return;
+    }
+    removeMember(room, member);
+  }
+
+  function handleRemoveSeat(
+    message: RemoveSeatMessage,
+    session: Session,
+  ): void {
+    const room = sessionRooms.get(session);
+    if (room === undefined) {
+      // 不在房间里就不是房主
+      sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
+      return;
+    }
+    const host = room.members.find(
+      (current) => current.playerId === room.hostPlayerId,
+    );
+    if (host === undefined || host.session !== session) {
+      sendError(session, ERROR_CODES.NOT_HOST, NOT_HOST_TEXT);
+      return;
+    }
+    if (room.state !== "lobby") {
+      // 只有大厅里可以调整座位；对局中这条分支暂时到不了
+      return;
+    }
+    const target = room.members.find(
+      (current) => current.playerId === message.playerId,
+    );
+    if (target === undefined) {
+      // 目标座位不存在：忽略
+      return;
+    }
+    if (target.session === session) {
+      // 房主对自己调用等同主动离开：不发 kicked
+      removeMember(room, target);
+      return;
+    }
+    target.session.send({ type: "kicked" });
+    removeMember(room, target);
+  }
+
   /** 房间码去掉首尾空白、转大写后必须是 4 个合法字符 */
   function isRoomCodeFormat(code: string): boolean {
     if (code.length !== ROOM_CODE_LENGTH) {
@@ -176,8 +296,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       hostPlayerId: member.playerId,
       members: [member],
       houseRules: { stacking: false, sevenZero: false, jumpIn: false },
+      cancelIdleTimer: () => {},
     };
     rooms.set(room.code, room);
+    sessionRooms.set(session, room);
+    touchRoom(room);
     session.send({ type: "room_joined", credential: member.credential });
     broadcastSnapshot(room);
   }
@@ -210,6 +333,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       session,
     };
     room.members.push(member);
+    sessionRooms.set(session, room);
+    touchRoom(room);
     session.send({ type: "room_joined", credential: member.credential });
     broadcastSnapshot(room);
   }
@@ -223,8 +348,17 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         case "join_room":
           handleJoinRoom(message, session);
           return;
-        // 离开、踢人、房主转移、开始对局等由后半接入
+        case "leave_room":
+          handleLeaveRoom(session);
+          return;
+        case "remove_seat":
+          handleRemoveSeat(message, session);
+          return;
+        // 开始对局等由后续任务接入
       }
+    },
+    handleClose(session) {
+      handleLeaveRoom(session);
     },
   };
 }
