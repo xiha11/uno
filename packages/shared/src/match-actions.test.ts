@@ -1596,8 +1596,15 @@ describe("最后一张牌", () => {
     ]);
   });
 
-  it("最后一张 +4 被质疑：质疑失败（出牌者已没有手牌，不可能有同色牌），质疑者摸 6 张后出牌者获胜", () => {
+  // 规格第 53 条：质疑最后一张 +4 成功时对局继续。出牌者打出最后一张 +4 后
+  // 手里必然没有同色牌，所以「最后一张 +4」的质疑不按「手里有没有同色牌」
+  // 判定，必定成功：出牌者收回这张 +4 并摸 4 张，当前颜色恢复，对局继续。
+  it("最后一张 +4 被质疑：质疑必定成功，出牌者收回它并摸 4 张，对局继续", () => {
     const { match, cardId } = driveToLastWildCard(87, "wild_draw_four");
+    // 出 +4 之前的当前颜色和弃牌堆顶（质疑成功后恢复），轨迹依赖种子，从视图读
+    const before = getView(match, "p1");
+    const previousColor = before.currentColor;
+    const previousTop = before.discardTop;
     const played = submitAction(match, "p1", { type: "play", cardId });
     if (!played.ok) {
       throw new Error(`合法动作被拒：${played.reason}`);
@@ -1609,10 +1616,6 @@ describe("最后一张牌", () => {
     if (!chosen.ok) {
       throw new Error(`合法动作被拒：${chosen.reason}`);
     }
-    // 质疑前先读质疑者的手牌数（轨迹依赖种子，不硬编码）
-    const victimCount =
-      getView(chosen.match, "p2").players.find((seat) => seat.playerId === "p2")
-        ?.handCount ?? 0;
     const result = submitAction(chosen.match, "p2", { type: "challenge" });
     if (!result.ok) {
       throw new Error(`合法动作被拒：${result.reason}`);
@@ -1622,30 +1625,28 @@ describe("最后一张牌", () => {
         type: "challenged",
         challengerId: "p2",
         accusedId: "p1",
-        success: false,
+        success: true,
       },
-      { type: "drew", playerId: "p2", count: 6 },
       {
-        type: "finished",
-        winnerId: "p1",
-        rankings: [
-          { playerId: "p1", handCount: 0 },
-          { playerId: "p2", handCount: victimCount + 6 },
-        ],
+        type: "wild_draw_four_returned",
+        playerId: "p1",
+        color: previousColor,
       },
+      { type: "drew", playerId: "p1", count: 4 },
     ]);
     const view = getView(result.match, "p1");
-    expect(view.phase).toBe("finished");
-    expect(view.result).toEqual({
-      winnerId: "p1",
-      rankings: [
-        { playerId: "p1", handCount: 0 },
-        { playerId: "p2", handCount: victimCount + 6 },
-      ],
-    });
-    // +4 留在弃牌堆顶，当前颜色是选出的蓝色
-    expect(view.discardTop).toEqual({ id: cardId, kind: "wild_draw_four" });
-    expect(view.currentColor).toBe("blue");
+    // 对局继续：回到等待出牌，轮到质疑者 p2
+    expect(view.phase).toBe("awaiting_play");
+    expect(view.currentPlayerId).toBe("p2");
+    expect(getLegalActions(result.match, "p2")).not.toEqual([]);
+    expect(getLegalActions(result.match, "p1")).toEqual([]);
+    // 出牌者收回 +4（0 + 1）再摸 4 张 = 5 张；摸牌堆少 4 张
+    expect(view.players.find((seat) => seat.playerId === "p1")?.handCount).toBe(
+      5,
+    );
+    // 当前颜色恢复为出 +4 之前的颜色，弃牌堆顶恢复为之前那张牌
+    expect(view.currentColor).toBe(previousColor);
+    expect(view.discardTop).toEqual(previousTop);
     expect("pendingDraw" in view).toBe(false);
   });
 

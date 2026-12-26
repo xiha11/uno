@@ -767,16 +767,20 @@ function landCard(state: MatchState, card: Card, hands: Card[][]): MatchResult {
     // 万能牌/+4：先等打出者选颜色（牌已在弃牌堆顶、手牌已减一），选完才结算效果。
     // 记住打出之前的当前颜色，以及（+4 时）打出那一刻打出者手里有没有这个颜色的牌
     // ——这是之后质疑成败的判定依据，只存在对局状态里，不进任何视图。
+    // 例外：+4 是打出者的最后一张牌时他手里必然没有同色牌，按同色判定质疑
+    // 必然失败，「质疑最后一张 +4 成功、对局继续」（规格第 53 条）就永远到不了；
+    // 所以最后一张 +4 的质疑必定成功，不按同色判定。
     const previousColor = state.currentColor;
     const challengeable =
       card.kind === "wild_draw_four" &&
       previousColor !== null &&
-      (hands[state.currentPlayerIndex] ?? []).some(
-        (inHand) =>
-          inHand.kind !== "wild" &&
-          inHand.kind !== "wild_draw_four" &&
-          inHand.color === previousColor,
-      );
+      (handIsEmpty ||
+        (hands[state.currentPlayerIndex] ?? []).some(
+          (inHand) =>
+            inHand.kind !== "wild" &&
+            inHand.kind !== "wild_draw_four" &&
+            inHand.color === previousColor,
+        ));
     return {
       ok: true,
       match: nextState(state, {
@@ -925,8 +929,8 @@ export function submitAction(
  * 质疑成功：那张 +4 从弃牌堆顶回到出牌者手牌，出牌者再摸 4 张（重洗规则与摸牌
  * 一致），当前颜色恢复为出 +4 之前的颜色，质疑者照常行动（轮到他不变）。
  * 质疑失败：质疑者摸 6 张并失去回合；+4 留在弃牌堆顶、当前颜色不变。
- * +4 是出牌者的最后一张时：质疑失败或接受摸牌后他手牌仍为 0，对局结束、他是
- * 获胜者；质疑成功则他收回这张牌并摸 4 张，对局继续。
+ * +4 是出牌者的最后一张时质疑必定成功（见 landCard 的判定）：他收回这张牌并
+ * 摸 4 张，对局继续；之后接受摸牌则他手牌仍为 0，对局结束、他是获胜者。
  */
 function challengeDrawFour(state: MatchState): MatchResult {
   const pending = state.pendingDrawFour;
@@ -977,7 +981,9 @@ function challengeDrawFour(state: MatchState): MatchResult {
       ],
     };
   }
-  // 质疑失败：质疑者摸 6 张（重洗规则与摸牌一致），失去回合轮到他的下一位
+  // 质疑失败：质疑者摸 6 张（重洗规则与摸牌一致），失去回合轮到他的下一位。
+  // 能走到这里 challengeable 必为 false：出 +4 的那一刻不是他的最后一张牌
+  // （最后一张必定成功，见 landCard），所以他手里还有牌，对局不会结束。
   const outcome = drawCards(
     6,
     hands,
@@ -990,33 +996,6 @@ function challengeDrawFour(state: MatchState): MatchResult {
     outcome.drawn > 0
       ? { type: "drew", playerId: challengerId, count: outcome.drawn }
       : { type: "no_draw", playerId: challengerId };
-  // +4 是出牌者的最后一张：他手牌仍为 0，对局结束，他是获胜者
-  if ((outcome.hands[pending.actorIndex] ?? []).length === 0) {
-    const finished: MatchOutcome = {
-      winnerId: accusedId,
-      rankings: rankingsOf(state, outcome.hands),
-    };
-    return {
-      ok: true,
-      match: nextState(state, {
-        phase: "finished",
-        hands: outcome.hands,
-        drawPile: outcome.drawPile,
-        discardPile: outcome.discardPile,
-        rng: outcome.rng,
-        result: finished,
-      }),
-      events: [
-        challengedEvent,
-        drawEvent,
-        {
-          type: "finished",
-          winnerId: finished.winnerId,
-          rankings: finished.rankings,
-        },
-      ],
-    };
-  }
   return {
     ok: true,
     match: nextState(state, {
