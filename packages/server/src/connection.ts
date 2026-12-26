@@ -74,6 +74,11 @@ export interface ProtocolServerOptions {
   aiJumpInMaxDelayMs?: number;
   /** 回合计时的期限时长；不传用 rooms.ts 的 TURN_TIMEOUT_MS */
   turnTimeoutMs?: number;
+  /**
+   * 大厅和结算断线座位的保留时长（对局中断线房主的转移时限同用这一个）；
+   * 不传用 rooms.ts 的 LOBBY_DISCONNECT_GRACE_MS
+   */
+  lobbyDisconnectGraceMs?: number;
   /** UNO 窗口（有 UNO 要报）的时长；不传用 rooms.ts 的 UNO_WINDOW_TIMEOUT_MS */
   unoWindowTimeoutMs?: number;
   /** 跳牌窗口（没有 UNO 要报）的时长；不传用 rooms.ts 的 JUMP_IN_WINDOW_TIMEOUT_MS */
@@ -116,6 +121,7 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
     aiJumpInMinDelayMs: options.aiJumpInMinDelayMs,
     aiJumpInMaxDelayMs: options.aiJumpInMaxDelayMs,
     turnTimeoutMs: options.turnTimeoutMs,
+    lobbyDisconnectGraceMs: options.lobbyDisconnectGraceMs,
     unoWindowTimeoutMs: options.unoWindowTimeoutMs,
     jumpInWindowTimeoutMs: options.jumpInWindowTimeoutMs,
     onAutoActionRejected: options.onAutoActionRejected,
@@ -207,7 +213,8 @@ export function createProtocolServer(options: ProtocolServerOptions = {}) {
         },
         onClose() {
           cancelHeartbeatTimeout();
-          // 连接关闭等同主动离开；断线保留座位（大厅 60 秒）等后续任务改这里
+          // 连接关闭分流见 rooms.ts 的 handleClose：对局中断线立即托管；
+          // 大厅和结算里断线座位保留 60 秒，到期才移出
           rooms.handleClose(session);
         },
       };

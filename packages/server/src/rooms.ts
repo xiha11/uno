@@ -58,6 +58,12 @@ export const AI_JUMP_IN_MAX_DELAY_MS = 1_600;
  */
 export const TURN_TIMEOUT_MS = 30_000;
 
+/**
+ * 大厅和结算里断线的座位保留多久：到期等同主动离开（移出座位，房主按
+ * 离开规则转移）。对局中断线房主的转移时限也用这一个值。
+ */
+export const LOBBY_DISCONNECT_GRACE_MS = 60_000;
+
 /** 响应窗口的时长：UNO 窗口（responseWindow.unoPending，有 UNO 要报）3 秒 */
 export const UNO_WINDOW_TIMEOUT_MS = 3_000;
 
@@ -100,11 +106,17 @@ interface RoomMember {
   isAi: boolean;
   /** 匿名重连凭据；只发给本人，绝不出现在其他真人的消息里；AI 没有凭据 */
   credential: string;
-  /** 真人当前绑定的连接；AI 没有连接。对局中断线时置回 undefined（座位保留） */
+  /**
+   * 真人当前绑定的连接；AI 没有连接。对局中断线时置回 undefined（座位
+   * 保留、立即托管）；大厅和结算里断线座位保留 60 秒，到期才移出。
+   */
   session?: Session;
   /** 自上次给这位成员发快照以来积攒的对局事件；断线真人的队列一直累积到重连 */
   pendingEvents: MatchEvent[];
 }
+
+/** 断线相关定时器的用途：大厅/结算的座位保留，对局中断线房主的转移 */
+type DisconnectTimerKind = "lobby_grace" | "host_transfer";
 
 interface Room {
   code: string;
@@ -125,6 +137,17 @@ interface Room {
    * 登记连同座位的归属：重连收回控制权时按座位单独取消。
    */
   autoActionTimers: Array<{ member: RoomMember; cancel: () => void }>;
+  /**
+   * 断线相关定时器的登记列表，记录所属座位和用途：
+   * lobby_grace＝大厅/结算断线座位的保留定时器（到期等同主动离开）；
+   * host_transfer＝对局中断线房主的转移定时器（到期把房主转给加入最早的
+   * 真人座位）。同一座位同一种用途至多一个；重连、移出、开局、删房时取消。
+   */
+  disconnectTimers: Array<{
+    member: RoomMember;
+    kind: DisconnectTimerKind;
+    cancel: () => void;
+  }>;
   /** 回合期限定时器的取消函数；同一时间至多一个，先取消再重排 */
   cancelTurnDeadlineTimer: () => void;
   /** 响应窗口定时器的取消函数；同一时间至多一个，窗口开合时先取消再按需重排 */
@@ -153,7 +176,7 @@ interface Room {
 export interface RoomRegistry {
   /** 处理房间里可用的客户端消息；heartbeat 由通路层处理，不进这里 */
   handleMessage(message: ClientMessage, session: Session): void;
-  /** 连接关闭：等同主动离开。断线保留座位（大厅 60 秒）等后续任务改这里 */
+  /** 连接关闭：对局中断线立即托管；大厅和结算里断线座位保留 60 秒 */
   handleClose(session: Session): void;
 }
 
@@ -172,6 +195,11 @@ export interface RoomRegistryOptions {
   aiJumpInMaxDelayMs?: number;
   /** 回合计时的期限时长；不传用 TURN_TIMEOUT_MS */
   turnTimeoutMs?: number;
+  /**
+   * 大厅和结算断线座位的保留时长（对局中断线房主的转移时限同用这一个）；
+   * 不传用 LOBBY_DISCONNECT_GRACE_MS
+   */
+  lobbyDisconnectGraceMs?: number;
   /** UNO 窗口（有 UNO 要报）的时长；不传用 UNO_WINDOW_TIMEOUT_MS */
   unoWindowTimeoutMs?: number;
   /** 跳牌窗口（没有 UNO 要报）的时长；不传用 JUMP_IN_WINDOW_TIMEOUT_MS */
@@ -197,6 +225,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   const aiJumpInMaxDelayMs =
     options.aiJumpInMaxDelayMs ?? AI_JUMP_IN_MAX_DELAY_MS;
   const turnTimeoutMs = options.turnTimeoutMs ?? TURN_TIMEOUT_MS;
+  const lobbyDisconnectGraceMs =
+    options.lobbyDisconnectGraceMs ?? LOBBY_DISCONNECT_GRACE_MS;
   const unoWindowTimeoutMs =
     options.unoWindowTimeoutMs ?? UNO_WINDOW_TIMEOUT_MS;
   const jumpInWindowTimeoutMs =
@@ -268,8 +298,12 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         nickname: member.nickname,
         isAi: member.isAi,
         connected: member.isAi || member.session !== undefined,
-        // 托管标记由断线处理（第二段）维护；本段没有断线托管，恒为 false
-        takeover: false,
+        // 托管＝对局中断线的真人座位：断线即接管、重连即收回，由在线状态
+        // 推导所以永远不会漏改；大厅/结算里的断线座位按大厅规则保留，不标托管
+        takeover:
+          room.state === "match" &&
+          !member.isAi &&
+          member.session === undefined,
       })),
       houseRules: { ...room.houseRules },
       you: { playerId: viewer.playerId },
@@ -352,9 +386,91 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     room.autoActionTimers = remaining;
   }
 
+  /** 取消这个房间里所有断线相关定时器（开局重排、房间删除时调用） */
+  function cancelDisconnectTimers(room: Room): void {
+    for (const timer of room.disconnectTimers) {
+      timer.cancel();
+    }
+    room.disconnectTimers = [];
+  }
+
+  /**
+   * 取消一个座位名下的断线定时器；kind 省略时取消全部用途。
+   * 重连收回控制权、座位被移出时调用；其他座位的定时器保留。
+   */
+  function cancelDisconnectTimersForSeat(
+    room: Room,
+    member: RoomMember,
+    kind?: DisconnectTimerKind,
+  ): void {
+    const remaining: Array<{
+      member: RoomMember;
+      kind: DisconnectTimerKind;
+      cancel: () => void;
+    }> = [];
+    for (const timer of room.disconnectTimers) {
+      if (
+        timer.member === member &&
+        (kind === undefined || timer.kind === kind)
+      ) {
+        timer.cancel();
+      } else {
+        remaining.push(timer);
+      }
+    }
+    room.disconnectTimers = remaining;
+  }
+
+  /**
+   * 大厅/结算断线：给座位排保留定时器，到期等同主动离开（移出座位，
+   * 他是房主则按现有的离开规则转移房主）。重复排时先取消旧的，
+   * 保留期从最后一次断线重新起算。
+   */
+  function scheduleLobbyGraceTimer(room: Room, member: RoomMember): void {
+    cancelDisconnectTimersForSeat(room, member, "lobby_grace");
+    const cancel = clock.setTimeout(() => {
+      // 会话还在说明定时器本应已被取消（重连/移出路径）：兜底不再移出
+      if (member.session !== undefined) {
+        return;
+      }
+      removeMember(room, member);
+    }, lobbyDisconnectGraceMs);
+    room.disconnectTimers.push({ member, kind: "lobby_grace", cancel });
+  }
+
+  /**
+   * 对局中断线的是房主：排转移定时器，到期把房主转给加入最早的真人座位
+   * （不论那个座位是否在线），不转回。座位本身保留到对局结束，对局不受影响。
+   */
+  function scheduleHostTransferTimer(room: Room, member: RoomMember): void {
+    cancelDisconnectTimersForSeat(room, member, "host_transfer");
+    const cancel = clock.setTimeout(() => {
+      if (
+        room.hostPlayerId !== member.playerId ||
+        member.session !== undefined
+      ) {
+        // 已经不是房主或已重连（定时器本应已被取消）：什么都不做
+        return;
+      }
+      const earliestHuman = room.members.find(
+        (current) => !current.isAi && current !== member,
+      );
+      if (earliestHuman === undefined) {
+        // 没有别的真人（例如房主加 AI 的房间）：房主身份保留，等对局结束
+        // 后按大厅规则处理
+        return;
+      }
+      room.hostPlayerId = earliestHuman.playerId;
+      touchRoom(room);
+      broadcastSnapshot(room);
+    }, lobbyDisconnectGraceMs);
+    room.disconnectTimers.push({ member, kind: "host_transfer", cancel });
+  }
+
   function deleteRoom(room: Room): void {
     room.cancelIdleTimer();
     cancelAutoActionTimers(room);
+    cancelDisconnectTimers(room);
     room.cancelTurnDeadlineTimer();
     room.cancelWindowTimer();
     rooms.delete(room.code);
@@ -401,7 +517,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (member.session !== undefined) {
       unbind(room, member.session);
     }
-    // 成员变动会改变座位的在线状态：作废旧的自动行动、回合期限与响应窗口定时器
+    // 成员变动会改变座位的在线状态：作废旧的和被移出者名下的全部定时器
+    cancelDisconnectTimersForSeat(room, member);
     cancelAutoActionTimers(room);
     room.cancelTurnDeadlineTimer();
     room.cancelWindowTimer();
@@ -440,7 +557,11 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     removeMember(room, member);
   }
 
-  /** 对局中断线：座位保留、解除绑定，其余真人收到新快照；房间不因此删除 */
+  /**
+   * 对局中断线：座位保留到对局结束、立即托管（快照 takeover 为 true，轮到
+   * 他时由自动行动代打）；断线的是房主时另排转移定时器，60 秒后房主转给
+   * 加入最早的真人，座位和对局都不受影响。解除绑定，其余真人收到新快照。
+   */
   function handleDisconnectDuringMatch(session: Session, room: Room): void {
     const member = room.members.find((current) => current.session === session);
     if (member === undefined) {
@@ -448,10 +569,30 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
     member.session = undefined;
     unbind(room, session);
+    if (room.hostPlayerId === member.playerId) {
+      scheduleHostTransferTimer(room, member);
+    }
     touchRoom(room);
     // 先重排定时器再广播：快照要带座位在线状态变化之后的回合截止时间
     scheduleAutoActionIfNeeded(room);
     scheduleTurnDeadlineIfNeeded(room);
+    broadcastSnapshot(room);
+  }
+
+  /**
+   * 大厅或结算里断线：座位保留 lobbyDisconnectGraceMs，到期等同主动离开
+   * （移出座位，他是房主则按现有的离开规则转移房主）；其余真人收到座位
+   * 断线的新快照。绑定解除。
+   */
+  function handleDisconnectOutsideMatch(session: Session, room: Room): void {
+    const member = room.members.find((current) => current.session === session);
+    if (member === undefined) {
+      return;
+    }
+    member.session = undefined;
+    unbind(room, session);
+    touchRoom(room);
+    scheduleLobbyGraceTimer(room, member);
     broadcastSnapshot(room);
   }
 
@@ -615,6 +756,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       nextAiNumber: 0,
       cancelIdleTimer: () => {},
       autoActionTimers: [],
+      disconnectTimers: [],
       cancelTurnDeadlineTimer: () => {},
       cancelWindowTimer: () => {},
     };
@@ -714,9 +856,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     member.session = session;
     sessionRooms.set(session, room);
     touchRoom(room);
-    // 收回控制权：座位回到真人手里，取消他在途的自动行动定时器；
-    // 回合计时的期限保持原样
+    // 收回控制权：座位回到真人手里，取消他名下的自动行动定时器和断线定时器
+    //（大厅保留、房主转移，如有）；回合计时的期限保持原样
     cancelAutoActionTimersForSeat(room, member);
+    cancelDisconnectTimersForSeat(room, member);
     session.send({ type: "room_joined", credential: member.credential });
     // 重连的第一份快照不带事件：断线期间积攒的旧事件随重连清掉，界面以
     // 快照为准（其他人照常在这次广播里拿到各自的积压事件）
@@ -762,6 +905,12 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       getView(result.match, viewer.playerId).phase === "finished"
     ) {
       room.state = "result";
+      // 对局结束时仍断线的真人按大厅处理：排保留定时器，到期移出
+      for (const member of room.members) {
+        if (!member.isAi && member.session === undefined) {
+          scheduleLobbyGraceTimer(room, member);
+        }
+      }
     }
     appendEvents(room, result.events);
     touchRoom(room);
@@ -1190,8 +1339,10 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     });
     room.state = "match";
     room.match = match;
-    // 新对局从零开始：上一局的窗口打开时刻不带走
+    // 新对局从零开始：上一局的窗口打开时刻不带走；大厅里断线座位的保留
+    // 定时器随之作废——对局中断线座位保留到对局结束，到期移出改在结算时重新排
     room.windowOpened = undefined;
+    cancelDisconnectTimers(room);
     // 开局事件（match_started 加首张效果）随开局那次广播下发
     appendEvents(room, getOpeningEvents(match));
     touchRoom(room);
@@ -1248,12 +1399,16 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     },
     handleClose(session) {
       const room = sessionRooms.get(session);
-      if (room !== undefined && room.state === "match") {
-        // 对局中断线：座位保留到对局结束，重连挤位由后续任务接手
+      if (room === undefined) {
+        return;
+      }
+      if (room.state === "match") {
+        // 对局中断线：立即托管，座位保留到对局结束
         handleDisconnectDuringMatch(session, room);
         return;
       }
-      handleLeaveRoom(session);
+      // 大厅和结算里断线：座位保留 60 秒，到期等同主动离开
+      handleDisconnectOutsideMatch(session, room);
     },
   };
 }
