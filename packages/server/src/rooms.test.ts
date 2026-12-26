@@ -377,6 +377,94 @@ describe("建房", () => {
     expect(snapshotOf(client.receive()).roomCode).toMatch(ROOM_CODE_PATTERN);
     server.close();
   });
+
+  it("昵称里的 C0 控制字符被剔除：「中」+U+0001+「明」得到「中明」", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.send({ type: "create_room", nickname: "中\u0001明" });
+    expect(snapshotOf(client.receive()).seats[0]?.nickname).toBe("中明");
+    server.close();
+  });
+
+  it("昵称里的 C1 控制字符（U+007F 到 U+009F）被剔除", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.send({ type: "create_room", nickname: "阿\u007F明\u009F好" });
+    expect(snapshotOf(client.receive()).seats[0]?.nickname).toBe("阿明好");
+    server.close();
+  });
+
+  it("昵称里的双向文本控制字符（U+202A 到 U+202E）被剔除", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.send({ type: "create_room", nickname: "阿\u202A明\u202E好" });
+    expect(snapshotOf(client.receive()).seats[0]?.nickname).toBe("阿明好");
+    server.close();
+  });
+
+  it("昵称里的双向文本隔离符（U+2066 到 U+2069）被剔除", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.send({ type: "create_room", nickname: "阿\u2066明\u2069好" });
+    expect(snapshotOf(client.receive()).seats[0]?.nickname).toBe("阿明好");
+    server.close();
+  });
+
+  it("昵称里的零宽字符（U+200B 到 U+200F）被剔除", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.send({ type: "create_room", nickname: "阿\u200B明\u200D好" });
+    expect(snapshotOf(client.receive()).seats[0]?.nickname).toBe("阿明好");
+    server.close();
+  });
+
+  it("昵称里的零宽不换行空格（U+FEFF）被剔除", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.send({ type: "create_room", nickname: "阿\uFEFF明" });
+    expect(snapshotOf(client.receive()).seats[0]?.nickname).toBe("阿明");
+    server.close();
+  });
+
+  it("昵称里的孤立代理项被剔除，合法的代理对保留", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    // 未配对的 \uD800 是孤立代理项：剔除
+    client.sendRaw('{"type":"create_room","nickname":"阿\\uD800明"}');
+    expect(snapshotOf(client.receive()).seats[0]?.nickname).toBe("阿明");
+
+    // 🎲（U+1F3B2）在 UTF-16 里是合法的代理对：原样保留
+    const pair = server.connect();
+    pair.sendRaw('{"type":"create_room","nickname":"阿\\ud83c\\udfb2明"}');
+    expect(snapshotOf(pair.receive()).seats[0]?.nickname).toBe("阿🎲明");
+    server.close();
+  });
+
+  it("昵称长度按剔除后的算：控制字符不算长度；剔除后仍超长照旧拒绝", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    // 16 个汉字 + 1 个双向控制字符：原始 17 个单元，剔除后 16 个，接受
+    client.send({ type: "create_room", nickname: `\u202E${SIXTEEN_CHARS}` });
+    expect(snapshotOf(client.receive()).seats[0]?.nickname).toBe(SIXTEEN_CHARS);
+
+    // 剔除掉控制字符后仍有 17 个汉字：照旧收到 invalid_message
+    const other = server.connect();
+    other.send({ type: "create_room", nickname: `\u200B${SEVENTEEN_CHARS}` });
+    expect(other.receive()).toEqual([
+      { type: "error", code: "invalid_message", message: expect.any(String) },
+    ]);
+    server.close();
+  });
+
+  it("剔除后只剩控制字符的昵称用随机昵称", () => {
+    const server = createServer(7);
+    const client = server.connect();
+    client.send({ type: "create_room", nickname: "\u0001\u202E\uFEFF" });
+    expect(snapshotOf(client.receive()).seats[0]?.nickname).toMatch(
+      RANDOM_NICKNAME_PATTERN,
+    );
+    server.close();
+  });
 });
 
 describe("加入", () => {
@@ -431,6 +519,20 @@ describe("加入", () => {
         message: "房间码不存在，请检查后重试",
       },
     ]);
+    server.close();
+  });
+
+  it("加入时昵称同样剔除控制字符", () => {
+    const server = createServer(7);
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小\u0007明" });
+    const room = snapshotOf(guest.receive());
+    expect(room.seats).toHaveLength(2);
+    expect(room.seats[1]?.nickname).toBe("小明");
     server.close();
   });
 
