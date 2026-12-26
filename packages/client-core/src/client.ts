@@ -4,6 +4,7 @@ import {
   type ClientMessage,
   type ServerMessage,
 } from "@uno/shared";
+import type { LeaveRoomMessage } from "./room.js";
 import type { Transport, TransportHandler } from "./transport.js";
 
 // 无界面核心的连接管理：状态机、自动重连（指数退避）、心跳与消息收发，
@@ -62,8 +63,11 @@ export interface UnoClient {
   getStatus(): ConnectionStatus;
   /** 订阅连接状态变化，返回取消订阅函数 */
   onStatusChange(listener: (status: ConnectionStatus) => void): () => void;
-  /** 发送一条客户端消息；未连接时丢弃 */
-  send(message: ClientMessage): void;
+  /**
+   * 发送一条客户端消息；未连接时丢弃。
+   * leave_room 在「#5 后端 b」把它补进 shared 之前先由 room.ts 声明。
+   */
+  send(message: ClientMessage | LeaveRoomMessage): void;
   /** 订阅服务器消息（未按 type 注册处理器的消息都送到这里），返回取消订阅函数 */
   onMessage(listener: (message: ServerMessage) => void): () => void;
   /** 按 type 注册处理器（扩展点），注册后该类型消息不再进 onMessage */
@@ -199,6 +203,12 @@ export function createUnoClient(options: UnoClientOptions): UnoClient {
     },
     send(message) {
       if (status !== "connected") {
+        return;
+      }
+      if (message.type === "leave_room") {
+        // 过渡期：shared 还没有 leave_room 类型（#5 后端 b 落地后并入 ClientMessage），
+        // 线上形状就是这条纯数据消息本身，直接序列化。
+        transport.send(JSON.stringify(message));
         return;
       }
       transport.send(encodeClientMessage(message));
