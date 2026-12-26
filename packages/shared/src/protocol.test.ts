@@ -132,6 +132,24 @@ describe("编码", () => {
     );
   });
 
+  it("报 UNO 消息编码为 JSON 文本", () => {
+    expect(encodeClientMessage({ type: "call_uno" })).toBe(
+      '{"type":"call_uno"}',
+    );
+  });
+
+  it("抓 UNO 消息编码为 JSON 文本", () => {
+    expect(
+      encodeClientMessage({ type: "catch_uno", targetPlayerId: "p2" }),
+    ).toBe('{"type":"catch_uno","targetPlayerId":"p2"}');
+  });
+
+  it("选换牌对象消息编码为 JSON 文本", () => {
+    expect(
+      encodeClientMessage({ type: "choose_swap_target", targetPlayerId: "p3" }),
+    ).toBe('{"type":"choose_swap_target","targetPlayerId":"p3"}');
+  });
+
   it("带对局事件的快照编码为 JSON 文本", () => {
     const room: RoomSnapshot = {
       roomCode: "AB2D",
@@ -382,6 +400,48 @@ describe("解码客户端消息", () => {
     ["质疑 type 是数字", '{"type":42}'],
     ["质疑不是对象", '"challenge"'],
   ])("质疑非法输入（%s）返回失败", (_name, text) => {
+    expect(decodeClientMessage(text)).toEqual({ ok: false });
+  });
+
+  it("报 UNO 消息解码成功，多余字段忽略", () => {
+    expect(decodeClientMessage('{"type":"call_uno","extra":1}')).toEqual({
+      ok: true,
+      message: { type: "call_uno" },
+    });
+  });
+
+  it("抓 UNO 消息解码成功，多余字段忽略", () => {
+    expect(
+      decodeClientMessage('{"type":"catch_uno","targetPlayerId":"p2","extra":1}'),
+    ).toEqual({ ok: true, message: { type: "catch_uno", targetPlayerId: "p2" } });
+  });
+
+  it.each([
+    ["抓 UNO 缺 targetPlayerId", '{"type":"catch_uno"}'],
+    ["抓 UNO targetPlayerId 是数字", '{"type":"catch_uno","targetPlayerId":42}'],
+    ["抓 UNO targetPlayerId 是 null", '{"type":"catch_uno","targetPlayerId":null}'],
+  ])("非法输入（%s）返回失败", (_name, text) => {
+    expect(decodeClientMessage(text)).toEqual({ ok: false });
+  });
+
+  it("选换牌对象消息解码成功，多余字段忽略", () => {
+    expect(
+      decodeClientMessage(
+        '{"type":"choose_swap_target","targetPlayerId":"p3","extra":1}',
+      ),
+    ).toEqual({
+      ok: true,
+      message: { type: "choose_swap_target", targetPlayerId: "p3" },
+    });
+  });
+
+  it.each([
+    ["选换牌对象缺 targetPlayerId", '{"type":"choose_swap_target"}'],
+    [
+      "选换牌对象 targetPlayerId 是数字",
+      '{"type":"choose_swap_target","targetPlayerId":42}',
+    ],
+  ])("非法输入（%s）返回失败", (_name, text) => {
     expect(decodeClientMessage(text)).toEqual({ ok: false });
   });
 
