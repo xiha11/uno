@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Color, MatchEvent, MatchView } from "@uno/client-core";
 import CardFace from "./CardFace";
 import { computeSeatPositions } from "./tableSeats";
@@ -79,11 +79,22 @@ function CurrentColorShape({ color }: { color: Color }) {
 
 // 出牌方向箭头：forward 的弧沿屏幕绕行方向画（sweep=1），backward 相反（sweep=0），
 // 两条弧绕行方向相反、箭头落点分别在左、右侧，配合文字可辨。
-function DirectionArrow({ forward }: { forward: boolean }) {
+// emphasized：方向刚反转时的短暂强调（只用 CSS 过渡，正式动画是之后的任务）。
+function DirectionArrow({
+  forward,
+  emphasized,
+}: {
+  forward: boolean;
+  emphasized?: boolean;
+}) {
   return (
     <svg
       viewBox="0 0 100 100"
-      className={styles.directionArrow}
+      className={
+        emphasized
+          ? `${styles.directionArrow} ${styles.directionArrowEmphasized}`
+          : styles.directionArrow
+      }
       aria-hidden="true"
       focusable="false"
     >
@@ -126,6 +137,9 @@ export default function MatchTable({
   const controls = matchControls(match, meId);
   // 本地操作提示：点不能出的牌、没轮到等，短暂显示后自动消失
   const [hint, setHint] = useState<string | undefined>(undefined);
+  // 方向反转的短暂强调：direction 变化时亮起 1.5 秒后回落（CSS 过渡，见样式注释）
+  const [directionEmphasized, setDirectionEmphasized] = useState(false);
+  const previousDirection = useRef(match.direction);
 
   useEffect(() => {
     if (hint === undefined) {
@@ -134,6 +148,16 @@ export default function MatchTable({
     const timer = window.setTimeout(() => setHint(undefined), 2500);
     return () => window.clearTimeout(timer);
   }, [hint]);
+
+  useEffect(() => {
+    if (previousDirection.current === match.direction) {
+      return;
+    }
+    previousDirection.current = match.direction;
+    setDirectionEmphasized(true);
+    const timer = window.setTimeout(() => setDirectionEmphasized(false), 1500);
+    return () => window.clearTimeout(timer);
+  }, [match.direction]);
 
   function showHint(text: string): void {
     setHint(text);
@@ -220,6 +244,12 @@ export default function MatchTable({
                     {isMe ? "轮到你出牌" : "出牌中"}
                   </span>
                 )}
+                {/* +2/+4 的被迫摸牌：被指到的就是当前玩家，所有人可见（本段只展示，接受按钮是之后的任务） */}
+                {isCurrent && match.pendingDraw !== undefined && (
+                  <span className={styles.drawPendingBadge}>
+                    待摸 {match.pendingDraw.count} 张
+                  </span>
+                )}
               </div>
             );
           })}
@@ -258,11 +288,20 @@ export default function MatchTable({
                 </p>
               </>
             )}
-            <DirectionArrow forward={match.direction === "forward"} />
+            <DirectionArrow
+              forward={match.direction === "forward"}
+              emphasized={directionEmphasized}
+            />
             <p className={styles.infoText}>
               出牌方向：
               {match.direction === "forward" ? "正向" : "反向"}
             </p>
+            {/* 被迫摸牌（+2/+4 结算中），所有人可见；与座位牌上的徽章一致 */}
+            {match.pendingDraw !== undefined && (
+              <p className={styles.pendingDrawText}>
+                待摸 <strong>{match.pendingDraw.count}</strong> 张
+              </p>
+            )}
           </div>
         </div>
       </div>
