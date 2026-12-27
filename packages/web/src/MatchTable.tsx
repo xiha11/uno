@@ -1,12 +1,8 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import type {
-  Card,
-  Color,
-  ErrorMessage,
-  MatchEvent,
-  MatchView,
-} from "@uno/client-core";
+import type { Card, Color, MatchEvent, MatchView } from "@uno/client-core";
 import CardFace, { ColorShape } from "./CardFace";
+import DirectionArrow from "./DirectionArrow";
+import MatchErrorHint from "./MatchErrorHintView";
 import { computeSeatPositions } from "./tableSeats";
 import RecentActions from "./RecentActions";
 import { nicknameOf, type NicknameEntry } from "./describeEvent";
@@ -30,11 +26,6 @@ import {
 import { hostBadge } from "./seatBadges";
 import { unoBadgeSeats } from "./unoBadge";
 import { turnTimer } from "./turnTimer";
-import {
-  MATCH_ERROR_VISIBLE_MS,
-  matchErrorHintUpdate,
-  type MatchErrorHintState,
-} from "./matchErrorHint";
 import { useRoomStore } from "./roomStore";
 import { roomClient } from "./unoClient";
 import appStyles from "./App.module.css";
@@ -88,83 +79,6 @@ const CHOICE_COLORS: ReadonlyArray<Color> = ["red", "yellow", "green", "blue"];
 const DEAL_ANIMATION_MS = 1200;
 // 我出的那张牌在手牌区保留退出占位的时长（动画 0.35s，稍长留出余量）
 const LEAVING_CARD_MS = 400;
-
-// 出牌方向箭头：forward 的弧沿屏幕绕行方向画（sweep=1），backward 相反（sweep=0），
-// 两条弧绕行方向相反、箭头落点分别在左、右侧，配合文字可辨。
-// flip：方向刚反转时绕竖轴翻转一次（direction_reversed 事件触发；调用处以
-// key 控制重播，动画只播一次、结束停在原位，见样式 directionArrowFlip）。
-function DirectionArrow({
-  forward,
-  flip,
-}: {
-  forward: boolean;
-  flip?: boolean;
-}) {
-  return (
-    <svg
-      viewBox="0 0 100 100"
-      className={
-        flip
-          ? `${styles.directionArrow} ${styles.directionArrowFlip}`
-          : styles.directionArrow
-      }
-      aria-hidden="true"
-      focusable="false"
-    >
-      {forward ? (
-        <>
-          {/* 顶 → 右 → 底 → 左，缺右上 90°，箭头指向行进切线（向上） */}
-          <path
-            d="M 50 10 A 40 40 0 1 1 10 50"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="10"
-          />
-          <path d="M 4 62 L 10 36 L 22 56 Z" fill="currentColor" />
-        </>
-      ) : (
-        <>
-          {/* 顶 → 左 → 底 → 右，缺右上 90°，箭头落点在右侧 */}
-          <path
-            d="M 50 10 A 40 40 0 1 0 90 50"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="10"
-          />
-          <path d="M 78 56 L 90 36 L 96 62 Z" fill="currentColor" />
-        </>
-      )}
-    </svg>
-  );
-}
-
-// 服务器拒绝的提示（前端修复五）：挂载即显示文案、几秒后自动消失（到点
-// 返回 null，操作区高度由 .actionArea 的最小高度兜住、不把手牌顶得跳动）；
-// 显示与到期的状态推进在 matchErrorHint（纯函数，有单测）。
-// 父级用文案做 key：新的拒绝（换了文案）重挂载、重新计时。
-function MatchErrorHint({ error }: { error: ErrorMessage }) {
-  const [state, setState] = useState<MatchErrorHintState>(() =>
-    matchErrorHintUpdate({ kind: "server_error", error }),
-  );
-  useEffect(() => {
-    if (state.text === undefined) {
-      return;
-    }
-    const timer = window.setTimeout(
-      () => setState(matchErrorHintUpdate({ kind: "dismiss" })),
-      MATCH_ERROR_VISIBLE_MS,
-    );
-    return () => window.clearTimeout(timer);
-  }, [state]);
-  if (state.text === undefined) {
-    return null;
-  }
-  return (
-    <p className={styles.actionHint} aria-live="polite">
-      {state.text}
-    </p>
-  );
-}
 
 export default function MatchTable({
   match,
