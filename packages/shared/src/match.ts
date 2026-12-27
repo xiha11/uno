@@ -458,16 +458,10 @@ export function createMatch(options: {
     discardPile = outcome.discardPile;
     currentPlayerIndex = stepFrom(direction, players.length, startDraw.value);
     openingEvents.push(
-      outcome.drawn > 0
-        ? {
-            type: "drew",
-            playerId: players[startDraw.value]?.playerId ?? "",
-            count: outcome.drawn,
-          }
-        : {
-            type: "no_draw",
-            playerId: players[startDraw.value]?.playerId ?? "",
-          },
+      drawOutcomeEvent(
+        players[startDraw.value]?.playerId ?? "",
+        outcome.drawn,
+      ),
     );
   }
 
@@ -871,6 +865,33 @@ function advanceTurn(state: MatchState): number {
 }
 
 /**
+ * 摸牌堆空时把弃牌堆除顶牌外重洗成新的摸牌堆（顶牌保留在弃牌堆）；
+ * 弃牌堆只剩顶牌（无牌可重洗，两堆都空）时返回 null。
+ */
+function reshuffleDiscardIntoDraw(
+  discardPile: Card[],
+  rng: RngState,
+): { drawPile: Card[]; discardPile: Card[]; rng: RngState } | null {
+  if (discardPile.length <= 1) {
+    return null;
+  }
+  const top = topOf(discardPile);
+  const reshuffled = shuffle(discardPile.slice(0, -1), rng);
+  return {
+    drawPile: reshuffled.cards,
+    discardPile: [top],
+    rng: reshuffled.rng,
+  };
+}
+
+/** 摸牌的结果事件：摸到几张发 drew，一张没摸到（两堆都空）发 no_draw */
+function drawOutcomeEvent(playerId: string, drawn: number): MatchEvent {
+  return drawn > 0
+    ? { type: "drew", playerId, count: drawn }
+    : { type: "no_draw", playerId };
+}
+
+/**
  * 给某个座位摸 count 张：摸牌堆空时先把弃牌堆除顶牌外重洗成新的摸牌堆；
  * 两堆都空时剩下的摸不到。传入的手牌、摸牌堆、弃牌堆数组归这里所有，
  * 返回值连同摸到的张数一起给出（摸牌事件由调用方按张数组装）。
@@ -896,14 +917,13 @@ function drawCards(
   for (let i = 0; i < count; i += 1) {
     if (pile.length === 0) {
       // 弃牌堆只剩顶牌时无牌可重洗，两堆都空
-      if (discard.length <= 1) {
+      const reshuffled = reshuffleDiscardIntoDraw(discard, state);
+      if (reshuffled === null) {
         break;
       }
-      const top = topOf(discard);
-      const reshuffled = shuffle(discard.slice(0, -1), state);
       state = reshuffled.rng;
-      pile = reshuffled.cards;
-      discard = [top];
+      pile = reshuffled.drawPile;
+      discard = reshuffled.discardPile;
     }
     const card = pile.pop();
     if (card === undefined) {
@@ -1007,10 +1027,10 @@ function resolveActionCard(
   // +2：下一位摸两张并失去回合
   const victim = stepFrom(direction, count, actorIndex);
   const outcome = drawCards(2, hands, victim, drawPile, discardPile, rng);
-  const drawEvent: MatchEvent =
-    outcome.drawn > 0
-      ? { type: "drew", playerId: playerIdOf(victim), count: outcome.drawn }
-      : { type: "no_draw", playerId: playerIdOf(victim) };
+  const drawEvent: MatchEvent = drawOutcomeEvent(
+    playerIdOf(victim),
+    outcome.drawn,
+  );
   return {
     hands: outcome.hands,
     drawPile: outcome.drawPile,
@@ -1778,10 +1798,7 @@ function catchUno(
     [...state.discardPile],
     state.rng,
   );
-  const drawEvent: MatchEvent =
-    outcome.drawn > 0
-      ? { type: "drew", playerId: actorId, count: outcome.drawn }
-      : { type: "no_draw", playerId: actorId };
+  const drawEvent: MatchEvent = drawOutcomeEvent(actorId, outcome.drawn);
   const caughtEvents: MatchEvent[] = [
     { type: "uno_caught", playerId: actorId, byPlayerId },
     drawEvent,
@@ -1846,10 +1863,7 @@ function challengeDrawFour(state: MatchState): MatchResult {
       discardPile,
       state.rng,
     );
-    const drawEvent: MatchEvent =
-      outcome.drawn > 0
-        ? { type: "drew", playerId: accusedId, count: outcome.drawn }
-        : { type: "no_draw", playerId: accusedId };
+    const drawEvent: MatchEvent = drawOutcomeEvent(accusedId, outcome.drawn);
     return {
       ok: true,
       match: nextState(state, {
@@ -1883,10 +1897,7 @@ function challengeDrawFour(state: MatchState): MatchResult {
     [...state.discardPile],
     state.rng,
   );
-  const drawEvent: MatchEvent =
-    outcome.drawn > 0
-      ? { type: "drew", playerId: challengerId, count: outcome.drawn }
-      : { type: "no_draw", playerId: challengerId };
+  const drawEvent: MatchEvent = drawOutcomeEvent(challengerId, outcome.drawn);
   if ((outcome.hands[pending.actorIndex] ?? []).length === 0) {
     const actorId = state.players[pending.actorIndex]?.playerId ?? "";
     const finished: MatchOutcome = {
@@ -2129,10 +2140,7 @@ function acceptDraw(state: MatchState): MatchResult {
     [...state.discardPile],
     state.rng,
   );
-  const drawEvent: MatchEvent =
-    outcome.drawn > 0
-      ? { type: "drew", playerId, count: outcome.drawn }
-      : { type: "no_draw", playerId };
+  const drawEvent: MatchEvent = drawOutcomeEvent(playerId, outcome.drawn);
   // +4 是出牌者的最后一张：接受摸牌后对局结束，他是获胜者
   if (
     pending !== null &&
@@ -2184,11 +2192,13 @@ function drawFromPile(state: MatchState, index: number): MatchResult {
   let drawPile = [...state.drawPile];
   let discardPile = [...state.discardPile];
   if (drawPile.length === 0) {
-    const top = topOf(discardPile);
-    const reshuffled = shuffle(discardPile.slice(0, -1), rng);
-    rng = reshuffled.rng;
-    drawPile = reshuffled.cards;
-    discardPile = [top];
+    const reshuffled = reshuffleDiscardIntoDraw(discardPile, rng);
+    if (reshuffled !== null) {
+      rng = reshuffled.rng;
+      drawPile = reshuffled.drawPile;
+      discardPile = reshuffled.discardPile;
+    }
+    // 重洗不了（两堆都空）：摸牌堆保持为空，下面 pop 不到牌、发 no_draw
   }
   const card = drawPile.pop();
   const playerId = state.players[index]?.playerId ?? "";
