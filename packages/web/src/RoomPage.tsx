@@ -131,6 +131,7 @@ export default function RoomPage() {
           <MatchTable
             match={room.match}
             meId={room.you.playerId}
+            hostPlayerId={room.hostPlayerId}
             nicknames={room.seats}
             events={matchEvents}
           />
@@ -163,6 +164,7 @@ export default function RoomPage() {
           result={room.match.result}
           nicknames={room.seats}
           meId={room.you.playerId}
+          hostPlayerId={room.hostPlayerId}
           isHost={room.you.playerId === room.hostPlayerId}
           rematchDisabled={!linkConnected || pendingSubmit}
           onRematch={handleRematch}

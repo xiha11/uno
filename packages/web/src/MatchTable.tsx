@@ -27,6 +27,7 @@ import {
   swapTargetControl,
   turnBadge,
 } from "./matchControls";
+import { hostBadge } from "./seatBadges";
 import { unoBadgeSeats } from "./unoBadge";
 import { turnTimer } from "./turnTimer";
 import {
@@ -71,6 +72,8 @@ interface MatchTableProps {
   match: MatchView;
   /** 我自己的 playerId */
   meId: string;
+  /** 房主的 playerId（房间快照的 hostPlayerId）：座位牌上标记房主 */
+  hostPlayerId: string;
   /** 来自房间快照的 seats */
   nicknames: ReadonlyArray<NicknameEntry>;
   /** 对局事件（快照附带，按发生顺序）；不传就不显示最近动作提示 */
@@ -166,6 +169,7 @@ function MatchErrorHint({ error }: { error: ErrorMessage }) {
 export default function MatchTable({
   match,
   meId,
+  hostPlayerId,
   nicknames,
   events,
 }: MatchTableProps) {
@@ -400,6 +404,9 @@ export default function MatchTable({
             }
             const isMe = seat.playerId === meId;
             const isCurrent = seat.playerId === match.currentPlayerId;
+            // 房主标记（本次任务）：和大厅座位列表一致的「房主」徽章；
+            // 房主转移后跟最新快照走，判定见 seatBadges.hostBadge
+            const host = hostBadge(seat.playerId, hostPlayerId);
             // 当前玩家的回合标记：轮到我是「轮到你出牌」，别人是「出牌中」；
             // 未连接时不显示（快照可能已过期，判定见 matchControls.turnBadge）
             const seatBadge = turnBadge(match, seat.playerId, {
@@ -429,6 +436,10 @@ export default function MatchTable({
                 <span className={styles.seatHandCount}>
                   手牌 {handCount} 张
                 </span>
+                {/* 房主（本次任务）：与大厅一致的胶囊徽章，排在状态标记之前 */}
+                {host !== undefined && (
+                  <span className={styles.hostBadge}>{host.text}</span>
+                )}
                 {/* 只剩一张牌的玩家（含我）：文字加感叹号，不只靠颜色区分（issue #13） */}
                 {unoBadges.has(seat.playerId) && (
                   <span className={styles.unoBadge}>UNO!</span>

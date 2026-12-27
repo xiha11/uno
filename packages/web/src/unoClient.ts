@@ -7,6 +7,7 @@ import {
   createSessionRoomStorage,
 } from "./credentialStorage";
 import { startsNewMatchSince } from "./matchAnimations";
+import { nicknameToRemember, storeNickname } from "./nicknameStorage";
 import { settlesPendingSubmit } from "./pendingSubmit";
 import { roomPageView } from "./roomPageView";
 import { useRoomStore } from "./roomStore";
@@ -59,6 +60,14 @@ roomClient.onRoomChange((room) => {
   }
   if (room === undefined) {
     return;
+  }
+  // 记住昵称（本次任务）：快照到达即建房/加入成功，记住「我」的座位上的
+  // 昵称（服务器解析后实际使用的那个）——玩家当场改掉并以新昵称进入时
+  // 记住新的。浏览器级持久存储在这里接（client-core 不接触浏览器全局）；
+  // 存储不可用时静默退回，不影响进入房间（见 nicknameStorage）
+  const rememberedNickname = nicknameToRemember(room);
+  if (rememberedNickname !== undefined) {
+    storeNickname(localStorage, rememberedNickname);
   }
   // 「单机」（规格第 19 行）：快照驱动下一步——建房成功加 1 个 AI、
   // AI 加上后开始对局，玩家直接进对局。每一步等上一步的快照再发下一条；
