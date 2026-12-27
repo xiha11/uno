@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- 站点图标：一张牌面（白色圆角矩形）加一个色块，颜色与界面的红一致（App.module.css 的 --uno-card-red） -->
+  <rect x="5" y="2" width="22" height="28" rx="4" fill="#ffffff" stroke="#1f2937" stroke-width="2"/>
+  <rect x="11" y="9" width="10" height="10" rx="2.5" fill="#d32f2f"/>
+</svg>

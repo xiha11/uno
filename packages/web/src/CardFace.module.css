@@ -1,0 +1,209 @@
+/* 卡面样式（issue #18）。颜色与三档尺寸的变量在 App.module.css 的 :root；
+   牌内尺寸一律用 em（基准 font-size 随牌宽缩放），文字随尺寸自然缩放。 */
+
+.card {
+  --uno-card-width: var(--uno-card-width-hand);
+  --uno-card-face: var(--uno-card-red);
+  --uno-card-ring: 0 0 0 0 transparent;
+  --uno-card-ring-color: var(--uno-color-text);
+
+  position: relative;
+  box-sizing: border-box;
+  width: var(--uno-card-width);
+  aspect-ratio: 2 / 3;
+  font-size: calc(var(--uno-card-width) * 0.18);
+  color: #fff;
+  background-color: var(--uno-card-face);
+  border: 0.12em solid rgb(255 255 255 / 40%);
+  border-radius: 0.7em;
+  box-shadow:
+    var(--uno-card-ring),
+    0 0.3em 0.6em rgb(0 0 0 / 45%);
+  transition:
+    transform 0.15s ease,
+    box-shadow 0.15s ease,
+    filter 0.15s ease;
+}
+
+/* 三档尺寸 */
+.hand {
+  --uno-card-width: var(--uno-card-width-hand);
+}
+
+.discard {
+  --uno-card-width: var(--uno-card-width-discard);
+}
+
+.mini {
+  --uno-card-width: var(--uno-card-width-mini);
+}
+
+/* 牌底颜色 */
+.red {
+  --uno-card-face: var(--uno-card-red);
+}
+
+.yellow {
+  --uno-card-face: var(--uno-card-yellow);
+}
+
+.green {
+  --uno-card-face: var(--uno-card-green);
+}
+
+.blue {
+  --uno-card-face: var(--uno-card-blue);
+}
+
+.wild {
+  --uno-card-face: var(--uno-card-wild-bg);
+}
+
+/* 可出：抬起并加亮色光圈；变暗：压低亮度但牌面仍可辨 */
+.playable {
+  --uno-card-ring: 0 0 0 0.22em var(--uno-card-ring-color);
+  transform: translateY(-0.4em);
+}
+
+.dimmed {
+  filter: brightness(0.45);
+}
+
+/* 万能牌/+4 带当前颜色时的外圈描边颜色 */
+.chosenRed {
+  --uno-card-ring-color: var(--uno-card-red);
+}
+
+.chosenYellow {
+  --uno-card-ring-color: var(--uno-card-yellow);
+}
+
+.chosenGreen {
+  --uno-card-ring-color: var(--uno-card-green);
+}
+
+.chosenBlue {
+  --uno-card-ring-color: var(--uno-card-blue);
+}
+
+.face {
+  /* height: 100% 指卡框内容区的高度，上下 padding 要算进这 100% 之内
+     （border-box）——否则牌面比卡框高出约 35px（手牌档），把 aspect-ratio
+     的卡框撑高，牌桌页整体高度失真（第二轮浏览器测试修复） */
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 1.7em 0.4em 0.5em;
+}
+
+/* 左上角角标（issue #19 布局整理）：形状 + 数字/符号小图（万能牌是四色标记、
+   +4 是文字）。手牌重叠后每张只露出左边一截，角标必须落在那一截里 */
+.cornerMark {
+  position: absolute;
+  top: 0.3em;
+  left: 0.4em;
+  display: flex;
+  align-items: center;
+  gap: 0.15em;
+}
+
+.cornerShape {
+  width: 0.95em;
+  height: 0.95em;
+  color: rgb(255 255 255 / 85%);
+}
+
+.cornerGlyph {
+  width: 0.95em;
+  height: 0.95em;
+  color: rgb(255 255 255 / 85%);
+}
+
+.cornerWildMark {
+  width: 1.1em;
+  height: 1.1em;
+}
+
+.cornerText {
+  font-size: 0.8em;
+  font-weight: 700;
+  line-height: 1;
+  color: rgb(255 255 255 / 85%);
+}
+
+.center {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25em;
+}
+
+/* 中央内容旁的第二枚形状标记 */
+.centerShape {
+  width: 0.9em;
+  height: 0.9em;
+  color: rgb(255 255 255 / 85%);
+}
+
+.bigText {
+  font-size: 2.2em;
+  font-weight: 700;
+  line-height: 1;
+  text-shadow: 0 0.05em 0.12em rgb(0 0 0 / 30%);
+}
+
+.glyph {
+  width: 2.4em;
+  height: 2.4em;
+}
+
+.actionText {
+  font-size: 0.7em;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+
+/* 万能牌四色标记与 +4 文字：2em/1.4em——加「当前颜色」标记后牌面总高收在卡框内，
+   不再向下溢出压住下方的「弃牌堆」标签（issue #19 布局整理，原 2.4em/1.6em 会溢出） */
+.wildMark {
+  width: 2em;
+  height: 2em;
+}
+
+.wildText {
+  font-size: 1.4em;
+  font-weight: 700;
+  line-height: 1;
+  text-shadow: 0 0.05em 0.12em rgb(0 0 0 / 30%);
+}
+
+/* 「当前颜色」标记：缩小到牌面之内（原尺寸在万能牌/+4 上会撑出卡框） */
+.chosenMark {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.1em;
+  font-size: 0.55em;
+  font-weight: 600;
+}
+
+.chosenBadge {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5em;
+  height: 1.5em;
+  color: var(--uno-card-ring-color);
+  background-color: rgb(255 255 255 / 92%);
+  border-radius: 50%;
+}
+
+.chosenShape {
+  width: 1.2em;
+  height: 1.2em;
+}

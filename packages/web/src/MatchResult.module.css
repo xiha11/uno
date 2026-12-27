@@ -1,0 +1,64 @@
+/* 结算页样式：颜色与间距用 App.module.css :root 的全局 CSS 变量。 */
+.resultPanel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--uno-space-md);
+  width: min(24rem, 100%);
+  padding: var(--uno-space-md);
+  border-radius: 0.75rem;
+  background-color: var(--uno-color-panel);
+}
+
+.winnerText {
+  margin: 0;
+  font-size: 1.75rem;
+  letter-spacing: 0.05em;
+}
+
+.rankList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--uno-space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rankRow {
+  display: flex;
+  align-items: center;
+  gap: var(--uno-space-sm);
+}
+
+.rankPosition {
+  min-width: 4.5em;
+  font-weight: 600;
+  text-align: right;
+}
+
+.rankName {
+  font-size: 1.125rem;
+}
+
+.rankHandCount {
+  opacity: 0.8;
+}
+
+/* 房主标记（本次任务）：与大厅座位列表和牌桌座位牌一致的胶囊徽章
+   （判定见 seatBadges.hostBadge），房主转移后跟最新快照走 */
+.hostBadge {
+  padding: 0 0.5em;
+  font-size: 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  opacity: 0.9;
+}
+
+/* ===== 手机竖屏适配（issue #20）。断点与桌面豁免见 App.module.css 末尾 ===== */
+@media (max-width: 480px) {
+  /* 结算面板宽度含内边距（第二轮浏览器测试第 2 条，同 App.module.css 的 .panel） */
+  .resultPanel {
+    box-sizing: border-box;
+  }
+}

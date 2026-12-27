@@ -1,0 +1,701 @@
+/* 牌桌样式（issue #6；布局整理在 issue #19：满屏高度、内部不滚动，见 .matchTable）。
+   颜色一律用 App.module.css :root 里 #18 定义的 CSS 变量；
+   桌面宽度优先，手机竖屏的适配见文件末尾。 */
+
+/* 整体（issue #19 布局整理）：自上而下依次是最近动作一行（高度正好容纳 4 行）、
+   桌区（座位围绕中央、弹性占剩余高度）、操作区（固定最小高占位）、手牌一行。
+   牌桌撑满容器（Room.module.css 的 matchView，flex: 1 占满视口减标题框架的
+   剩余高度），目标是 1280×720 的桌面窗口从上到下不用滚动全部可见；
+   更矮的窗口整页滚动（matchView 的 min-height: 0 + 各段最小高度兜底） */
+.matchTable {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--uno-space-sm);
+  flex: 1 1 auto;
+  width: 100%;
+}
+
+/* 桌区：座位沿椭圆均布（百分比由 tableSeats.ts 计算），中央信息居中；
+   高度弹性（剩余全给桌区），min-height 保底——更矮的窗口交给整页滚动。
+   16.5rem：1280×720 下各段最小高度之和要收在一屏里（第二轮浏览器测试
+   布局修复，原 17rem 会把「离开」按钮顶出视口） */
+.table {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 16.5rem;
+}
+
+.seatLayer {
+  position: absolute;
+  inset: 0;
+}
+
+/* 座位牌紧凑化（issue #19 布局整理）：桌区高度比原来矮，牌子收窄留出桌沿空间，
+   2 到 8 个座位沿椭圆互不重叠（椭圆半径不变，见 tableSeats.ts）。
+   标记折行（前端修复六）：座位牌的标记（UNO!、轮到你出牌、回合计时、待摸 N 张、
+   托管中）原来纵向一行一个，带满时牌子长到 6 行，顶沿盖住摸牌堆的牌背和标签、
+   名字被埋在牌后。改为横向排、放不下折行：名字与手牌数各占一行（flex-basis
+   100%），标记两枚并排、更多再折——带满 4 枚标记时牌子最多 4 行，高度收在
+   上限之内，中心锚点不动、顶沿不再够到摸牌堆。
+   宽度上限 10rem（前端修复八）：max-width 按内容盒算，加上内边距与边框实宽
+   10rem+18px；正下方「我」的座位牌以桌区中线为锚，12rem 时实宽 210px、右缘
+   伸到距中线 105px，盖住中央信息列「出牌方向／当前颜色」的首字（左缘距中线
+   约 100px）。收窄到 10rem 后右缘距中线 89px，中央文字与牌子之间留出约 12px；
+   满标记（房主+UNO!+30 秒+轮到你出牌+待摸 N 张）按实测徽章宽仍是两行标记、
+   4 行牌子，上下缘不动，顶沿与摸牌堆标签的 2px 余量保住 */
+.seat {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  column-gap: 0.375rem;
+  row-gap: 0.125rem;
+  min-width: 7rem;
+  max-width: 10rem;
+  padding: 0.25rem 0.5rem;
+  background-color: var(--uno-color-panel);
+  border: 1px dashed rgb(255 255 255 / 35%);
+  border-radius: 0.375rem;
+  /* 对局开始（牌桌随快照挂载）时所有座位牌同时淡入；只播一次，无延迟 */
+  animation: seat-in 0.35s ease-out backwards;
+}
+
+/* 名字与手牌数各占一整行（标记在它们下方横向排） */
+.seatName,
+.seatHandCount {
+  flex-basis: 100%;
+}
+
+@keyframes seat-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* 轮到的玩家：实线亮色描边 + 标记，不用加宽边框以免位移 */
+.currentSeat {
+  border-style: solid;
+  border-color: var(--uno-color-text);
+  box-shadow: 0 0 0 2px var(--uno-color-text);
+}
+
+.mySeat {
+  border: 1px dashed var(--uno-color-text);
+}
+
+.turnBadge {
+  padding: 0.1em 0.5em;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--uno-color-bg);
+  background-color: var(--uno-color-text);
+  border-radius: 0.25rem;
+}
+
+/* 回合计时（issue #9）：轮到玩家的座位牌上的剩余秒数；醒目档加粗换警示色，
+    且文案本身带「仅剩」二字（见 turnTimer.ts），不只靠颜色区分 */
+.turnTimer {
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.turnTimerUrgent {
+  color: var(--uno-color-error);
+  font-weight: 700;
+}
+
+/* 房主标记（本次任务）：和大厅座位列表一致的胶囊徽章（描边式，不用状态
+   标记的底色），对局中房主转移后跟最新快照走（判定见 seatBadges.hostBadge） */
+.hostBadge {
+  padding: 0 0.5em;
+  font-size: 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  opacity: 0.9;
+}
+
+/* 被迫摸牌徽章（+2/+4 结算中，显示在被指到的玩家座位牌上）：醒目的警示色 */
+.drawPendingBadge {
+  padding: 0.1em 0.5em;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--uno-color-bg);
+  background-color: var(--uno-color-error);
+  border-radius: 0.25rem;
+}
+
+/* 只剩一张牌玩家的 UNO 标记（issue #13 展示项）：文字加感叹号（灰度/读屏
+    都不靠颜色），UNO 经典的深琥珀底色与卡面黄色一致，配深色字保证对比 */
+.unoBadge {
+  padding: 0.1em 0.5em;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--uno-color-bg);
+  background-color: var(--uno-card-yellow);
+  border-radius: 0.25rem;
+}
+
+.seatName {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.seatHandCount {
+  font-size: 0.75rem;
+  opacity: 0.85;
+}
+
+.center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--uno-space-lg);
+}
+
+.pile {
+  display: flex;
+  /* 标签在牌上方（前端修复五）：桌面纵向半径内的空间是「我的座位牌向下顶到
+     操作区、向上顶到摸牌堆标签」——座位牌带 UNO!/轮到你出牌/待摸 N 张时
+     向上长高，中心锚点不动、顶沿上移，正好盖住下方「摸牌堆 N 张」标签的
+     下半截。标签移到牌上方后，座位牌顶沿（约桌区中部往下）与标签错开，
+     带满标记也不再重叠；上方座位带标记时向下长高，离牌面更远 */
+  flex-direction: column-reverse;
+  align-items: center;
+  gap: var(--uno-space-sm);
+}
+
+.pileLabel {
+  margin: 0;
+  font-size: 0.875rem;
+  opacity: 0.9;
+}
+
+/* 摸牌堆：一张背面牌的样子，画法与卡面同源（宽用 mini 档变量，深色底 + 内框） */
+.drawPileBack {
+  --uno-card-width: var(--uno-card-width-mini);
+
+  position: relative;
+  box-sizing: border-box;
+  width: var(--uno-card-width);
+  aspect-ratio: 2 / 3;
+  font-size: calc(var(--uno-card-width) * 0.18);
+  background-color: var(--uno-card-wild-bg);
+  border: 0.12em solid rgb(255 255 255 / 40%);
+  border-radius: 0.7em;
+}
+
+.drawPileBack::before {
+  content: "";
+  position: absolute;
+  inset: 0.5em;
+  border: 0.15em dashed rgb(255 255 255 / 45%);
+  border-radius: 0.4em;
+}
+
+.centerInfo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--uno-space-sm);
+}
+
+/* 当前颜色色块：底色分四色 class，形状标记用白色（与卡面符号同白） */
+.currentColor {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.5rem;
+  aspect-ratio: 1;
+  color: #fff;
+  border-radius: 50%;
+}
+
+.currentColor svg {
+  width: 60%;
+  aspect-ratio: 1;
+}
+
+.currentColor_red {
+  background-color: var(--uno-card-red);
+}
+
+.currentColor_yellow {
+  background-color: var(--uno-card-yellow);
+}
+
+.currentColor_green {
+  background-color: var(--uno-card-green);
+}
+
+.currentColor_blue {
+  background-color: var(--uno-card-blue);
+}
+
+/* 方向箭头：direction_reversed 事件时加 flip 类翻转一次（组件用 key 重挂载重播）；
+   绕竖轴翻过去（180°）再翻回来，结束停在原位，与静止状态一致，无需清除动画类 */
+.directionArrow {
+  width: 3.5rem;
+  aspect-ratio: 1;
+  color: var(--uno-color-text);
+}
+
+.directionArrowFlip {
+  animation: direction-flip 0.7s ease-in-out;
+}
+
+@keyframes direction-flip {
+  0% {
+    transform: rotateY(0deg);
+  }
+
+  50% {
+    transform: rotateY(180deg);
+  }
+
+  100% {
+    transform: rotateY(360deg);
+  }
+}
+
+/* 被迫摸牌的中央提示（+2/+4 结算中），与座位徽章同色 */
+.pendingDrawText {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--uno-color-error);
+}
+
+.infoText {
+  margin: 0;
+  font-size: 1rem;
+}
+
+/* 选色弹层（issue #10）：万能牌/+4 落地后轮到我选当前颜色。布局整理（issue #19）
+   后它出现在中央牌桌与手牌之间的操作区里（.actionArea），不再放在牌桌顶部——
+   出牌后视线在手牌附近，顶部的那份在 720 高的窗口里根本看不到；
+   标题与按钮收成一行，操作区固定高度内放得下。出现期间手牌禁用（见 MatchTable.tsx） */
+.colorChoice {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--uno-space-sm);
+  padding: 0.25rem var(--uno-space-md);
+  background-color: var(--uno-color-panel);
+  border: 2px solid var(--uno-color-text);
+  border-radius: 0.5rem;
+}
+
+.colorChoiceTitle {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.colorChoiceRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--uno-space-sm);
+}
+
+/* 颜色按钮：底色分四色 class，形状与文字用白色（与当前颜色色块同一画法） */
+.colorChoiceButton {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.75rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: #fff;
+  border: none;
+  border-radius: 0.375rem;
+  cursor: pointer;
+}
+
+.colorChoiceButton:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.colorChoiceButton_red {
+  background-color: var(--uno-card-red);
+}
+
+.colorChoiceButton_yellow {
+  background-color: var(--uno-card-yellow);
+}
+
+.colorChoiceButton_green {
+  background-color: var(--uno-card-green);
+}
+
+.colorChoiceButton_blue {
+  background-color: var(--uno-card-blue);
+}
+
+.colorChoiceShape {
+  width: 1.25rem;
+  aspect-ratio: 1;
+}
+
+/* 换牌对象按钮（issue #15 7/0 换牌）：与选色按钮共用基类（.colorChoiceButton
+   的字号、圆角、内边距），只是没有四色底——底色用面板色、文字用正文色，
+   边框与本地输入框一致，与选色弹层同一套外框并排不突兀 */
+.swapChoiceButton {
+  color: var(--uno-color-text);
+  background-color: var(--uno-color-panel);
+  border: 1px solid currentColor;
+}
+
+/* 操作区容器（issue #19 布局整理）：位于中央牌桌与手牌之间，收拢选色弹层、
+   阶段按钮和本地提示。固定最小高度、没有内容时保留占位——按钮按阶段出现/消失、
+   选色弹层来去都不会把手牌和桌区顶得跳动 */
+.actionArea {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+  width: 100%;
+  min-height: 4.5rem;
+}
+
+/* 操作行：摸牌 / 打出摸到的牌 / 保留 / 摸 N 张 / 质疑，按阶段出现在操作区内 */
+.actionRow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--uno-space-sm);
+}
+
+.actionLabel {
+  font-size: 0.9375rem;
+  opacity: 0.9;
+}
+
+/* 本地操作提示（还没轮到你、这张牌不能出等）：固定高度占位，短暂显示后清空 */
+.actionHint {
+  margin: 0;
+  min-height: 1.5rem;
+  font-size: 0.875rem;
+  color: var(--uno-color-error);
+}
+
+/* 响应窗口的等待提示（issue #16 跳牌）：只在可跳的窗口期间出现，加粗强调；
+   配色用正文色而非本地提示的警示红——它是状态说明，不是错误 */
+.windowHint {
+  margin: 0;
+  min-height: 1.5rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--uno-color-text);
+}
+
+/* 窗口提示出现时，后面那个空的本地提示占位不再占一行（前端修复六）：窗口
+   期间操作区叠了按钮、窗口提示、空占位三行（约 94px），超过 .actionArea 的
+   4.5rem 最小高度，把「离开」顶出 720 的视口。空占位与窗口提示同高
+   （min-height 1.5rem），隐藏它不改变操作区常驻的高度；占位真的有内容
+   （本地提示、服务器拒绝）时照常显示。叠加接不上的说明（.windowHint）同理 */
+.windowHint ~ .actionHint:empty {
+  display: none;
+}
+
+/* 我的手牌（issue #19 布局整理）：一行排开、居中，不出横向滚动条。
+   牌多时自动重叠：每张手牌按钮是可收缩的弹性项（flex-basis = 卡宽、
+   min-width = 露出的那一截），空间不够时除最后一张外均匀收缩，
+   卡面向右溢出盖住相邻按钮的右部——点击区就是露出来的那一截，
+   层叠顺序按 DOM 顺序从左到右递增（后面的牌画在上面、点在上面）。
+   手牌宽度用本行局部变量收紧（5.5rem），给桌区让出高度 */
+.handRow {
+  --uno-card-width-hand: 5.5rem;
+  /* 缝隙 0.125rem（前端修复六，原 0.25rem）：手牌很多（40 张）时缝隙也是
+     开销，减半给每张多让出约 2px 的可见宽度 */
+  --uno-hand-gap: 0.125rem;
+
+  display: flex;
+  gap: var(--uno-hand-gap);
+  justify-content: center;
+  flex-shrink: 0;
+  width: 100%;
+}
+
+/* 手牌是可点的按钮：去掉按钮默认样式，只留卡面本身（高亮/变暗在卡面上）；
+   不设收缩下限（前端修复六，原 2.25rem）——40 张手牌时 39 × 2.25rem 加上
+   完整的最后一张与缝隙超出 1280 的视口宽，出横向滚动条、靠右的牌点不到。
+   弹性收缩自动把每张压到「剩余宽度 ÷ 张数」，40 张时约露 24px，左上角的
+   角标（形状起、数字/符号接在后面，见 CardFace）落在露出的那一截里，
+   最后一张照旧 flex-shrink: 0 保持完整；张数越多露得越窄，
+   但整行永远收在视口内，每张露出的部分都可点 */
+.handCardButton {
+  flex: 0 1 var(--uno-card-width-hand);
+  min-width: 0;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+/* 选色弹层出现期间或未连接时整行禁用：不再显示手型光标 */
+.handCardButton:disabled {
+  cursor: default;
+}
+
+.handRow > button:last-child {
+  flex-shrink: 0;
+}
+
+/* ===== 动画（issue #19）。只用 CSS 的 animation/keyframes，由组件在事件到达时
+   挂类或换 key 触发；prefers-reduced-motion: reduce 时全部关闭（见文件末尾）。
+   动画不阻塞点击：动画期间手牌和按钮照常可点，做动画的元素不挡可点区域。 */
+
+/* 发牌：对局开始（match_started）时我的手牌从摸牌堆（桌中央）方向依次飞入。
+   handRowDealing 类由组件播完（1.2 秒）后摘掉，之后摸进手牌的牌不重播；
+   backwards 让延迟期间牌保持不可见。开局挂载时行内没有退出占位，nth-child 对位安全。 */
+.handRowDealing > * {
+  animation: deal-in 0.45s ease-out backwards;
+}
+
+/* 每张错开 70ms；开局手牌最多 9 张（首张是 +2 时起始玩家 9 张），第 10 张起统一再晚一张。
+   总时长 8 × 70ms + 450ms ≈ 1.0s < 1.5s（issue #19 上限） */
+.handRowDealing > :nth-child(1) {
+  animation-delay: 0s;
+}
+
+.handRowDealing > :nth-child(2) {
+  animation-delay: 70ms;
+}
+
+.handRowDealing > :nth-child(3) {
+  animation-delay: 140ms;
+}
+
+.handRowDealing > :nth-child(4) {
+  animation-delay: 210ms;
+}
+
+.handRowDealing > :nth-child(5) {
+  animation-delay: 280ms;
+}
+
+.handRowDealing > :nth-child(6) {
+  animation-delay: 350ms;
+}
+
+.handRowDealing > :nth-child(7) {
+  animation-delay: 420ms;
+}
+
+.handRowDealing > :nth-child(8) {
+  animation-delay: 490ms;
+}
+
+.handRowDealing > :nth-child(9) {
+  animation-delay: 560ms;
+}
+
+.handRowDealing > :nth-child(n + 10) {
+  animation-delay: 630ms;
+}
+
+@keyframes deal-in {
+  from {
+    opacity: 0;
+    transform: translateY(-9rem) scale(0.9);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 出牌到位：弃牌堆顶的新牌从出牌者的方位滑入落定（0.4s < 0.6s 上限）。
+   playedCard 是常驻包装层，方向类由组件按 playedEpoch 挂上并换 key 重播 */
+.playedCard {
+  pointer-events: none;
+}
+
+.playedCardFrom_left {
+  animation: played-in-left 0.4s ease-out backwards;
+}
+
+.playedCardFrom_right {
+  animation: played-in-right 0.4s ease-out backwards;
+}
+
+.playedCardFrom_top {
+  animation: played-in-top 0.4s ease-out backwards;
+}
+
+.playedCardFrom_bottom {
+  animation: played-in-bottom 0.4s ease-out backwards;
+}
+
+@keyframes played-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-4rem) scale(0.85);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes played-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(4rem) scale(0.85);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes played-in-top {
+  from {
+    opacity: 0;
+    transform: translateY(-4rem) scale(0.85);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes played-in-bottom {
+  from {
+    opacity: 0;
+    transform: translateY(4rem) scale(0.85);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 我出的那张牌在手牌区的退出占位：牌淡出并向桌心方向收走，占位宽度同步收缩
+   （负 margin 抵消两侧的 gap，gap 见 .handRow 的 --uno-hand-gap），
+   收拢平滑、移除占位时其余牌不跳动 */
+.leavingCard {
+  flex-shrink: 0;
+  pointer-events: none;
+  overflow: hidden;
+  animation: leaving-slot 0.35s ease-in forwards;
+}
+
+.leavingCard > * {
+  animation: leaving-face 0.35s ease-in forwards;
+}
+
+@keyframes leaving-slot {
+  from {
+    width: var(--uno-card-width-hand);
+    margin: 0;
+  }
+
+  to {
+    width: 0;
+    margin: 0 calc(-1 * var(--uno-hand-gap));
+  }
+}
+
+@keyframes leaving-face {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(-1.5rem) scale(0.85);
+  }
+}
+
+/* 减少动态效果：关闭牌桌全部动画，元素直接以最终状态出现 */
+@media (prefers-reduced-motion: reduce) {
+  .seat,
+  .directionArrowFlip,
+  .handRowDealing > *,
+  .playedCardFrom_left,
+  .playedCardFrom_right,
+  .playedCardFrom_top,
+  .playedCardFrom_bottom,
+  .leavingCard,
+  .leavingCard > * {
+    animation: none;
+  }
+}
+
+/* ===== 手机竖屏适配（issue #20）。断点取 max-width 480px（375–430 宽的竖屏
+   手机），1280×720 桌面与横屏手机不命中，桌面像素不动。竖屏优先保证手牌和
+   操作按钮完整可见、可点：桌区高度按视口高度收（clamp），放不下时允许整页
+   纵向滚动，任何情况都不许横向滚动 */
+@media (max-width: 480px) {
+  /* 桌区最小高度随视口收（任务书：地板按视口高度缩小）：667 高时约 15.4rem，
+     932 高时到达上限 16.5rem；更矮的窗口落到 12rem 下限，再矮交整页滚动 */
+  .table {
+    min-height: clamp(12rem, calc(100vh - 25rem), 16.5rem);
+  }
+
+  /* 中央三列间距收窄（桌面 3rem）：配合 :root 里弃牌堆收到 5.5rem（App.module.css
+     末尾），375px 宽下「弃牌堆 + 摸牌堆 + 当前颜色」一排放得下、不互相挤折 */
+  .center {
+    gap: 1rem;
+  }
+
+  /* 当前颜色色块与方向箭头略小：中央信息列在「我」的座位牌（正下方）正上方，
+     桌区变矮后太高会压到座位牌上缘 */
+  .currentColor,
+  .directionArrow {
+    width: 2.75rem;
+  }
+
+  /* 中央信息不折行（第二轮浏览器测试第 4 条）：三列收窄后整行宽度在 375px 内
+     （弃牌堆 88px + 摸牌堆 48px + 信息约 128px + 间距 32px），nowrap 不外溢 */
+  .infoText {
+    white-space: nowrap;
+  }
+
+  /* 座位牌收窄（7rem→5.5rem）：375px 宽下沿椭圆摆开的座位牌互不压住 */
+  .seat {
+    min-width: 5.5rem;
+  }
+
+  /* 手牌（第二轮浏览器测试第 1 条：8 张起左右溢出）：牌面略小（5.5rem→4.5rem）。
+     桌面同样不设收缩下限（前端修复六），竖屏不再单独覆盖 min-width */
+  .handRow {
+    --uno-card-width-hand: 4.5rem;
+  }
+
+  /* 操作行允许折成两行（第二轮浏览器测试第 5 条）；按钮 44px 可点高度由
+     App.module.css 末尾的 .button/.primaryButton 规则给 */
+  .actionRow {
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
+  }
+
+  /* 选色按钮不在 .button 类里，同样保证 44px 可点高度 */
+  .colorChoiceButton {
+    min-height: 2.75rem;
+  }
+}

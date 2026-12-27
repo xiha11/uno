@@ -1,7 +1,9 @@
+import { createServer } from "node:http";
 import path from "node:path";
 import process from "node:process";
-import { serve } from "@hono/node-server";
+import { getRequestListener } from "@hono/node-server";
 import { createApp } from "./app.js";
+import { WEBSOCKET_PATH, attachWebSocketServer } from "./ws.js";
 
 const DEFAULT_PORT = 1357;
 
@@ -31,10 +33,16 @@ try {
 
 const app = createApp({ staticDir });
 
-// 不传 hostname，让 Node 监听所有网卡（:: 双栈），局域网访问和 Docker 端口映射都可用
-const server = serve({ fetch: app.fetch, port }, (info) => {
-  console.log(`UNO 服务已启动：http://0.0.0.0:${info.port}`);
+// 不传 hostname，让 Node 监听所有网卡（:: 双栈），局域网访问和 Docker 端口映射都可用。
+// 用 createServer 而不是 serve()：返回类型精确是 http.Server，ws 的升级事件才能挂上。
+const server = createServer(getRequestListener(app.fetch));
+server.listen(port, () => {
+  console.log(`UNO 服务已启动：http://0.0.0.0:${port}`);
 });
+
+// WebSocket 与页面同进程同端口，客户端只开一条连接
+attachWebSocketServer(server);
+console.log(`WebSocket 端点：${WEBSOCKET_PATH}`);
 
 server.on("error", (error) => {
   console.error(`UNO 服务启动失败：${error.message}`);
