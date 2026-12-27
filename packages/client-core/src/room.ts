@@ -91,7 +91,7 @@ export interface RoomClient {
   getRoom(): RoomSnapshot | undefined;
   /**
    * 最近一份快照的回合截止时间戳（服务器时间，毫秒）；
-   * 不计时（大厅、单人加 AI、轮到 AI、响应窗口）或不在房间里时是 null
+   * 不计时（大厅、单机、轮到 AI、响应窗口）或不在房间里时是 null
    */
   getTurnDeadline(): number | null;
   /**
