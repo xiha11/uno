@@ -458,10 +458,7 @@ export function createMatch(options: {
     discardPile = outcome.discardPile;
     currentPlayerIndex = stepFrom(direction, players.length, startDraw.value);
     openingEvents.push(
-      drawOutcomeEvent(
-        players[startDraw.value]?.playerId ?? "",
-        outcome.drawn,
-      ),
+      drawOutcomeEvent(players[startDraw.value]?.playerId ?? "", outcome.drawn),
     );
   }
 
@@ -635,9 +632,7 @@ function isActionCard(
   card: Card,
 ): card is Card & { kind: "skip" | "reverse" | "draw_two" } {
   return (
-    card.kind === "skip" ||
-    card.kind === "reverse" ||
-    card.kind === "draw_two"
+    card.kind === "skip" || card.kind === "reverse" || card.kind === "draw_two"
   );
 }
 
@@ -1096,9 +1091,7 @@ function hasColorCardBeforePlay(
   if (currentColor === null) {
     return false;
   }
-  return hand.some(
-    (card) => !isWildCard(card) && card.color === currentColor,
-  );
+  return hand.some((card) => !isWildCard(card) && card.color === currentColor);
 }
 
 /**
