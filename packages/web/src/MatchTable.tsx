@@ -357,11 +357,11 @@ export default function MatchTable({
     if (cardStates.get(cardId) === "playable") {
       clearHint();
       if (match.phase === "awaiting_play_drawn") {
-        roomClient.playDrawn(cardId);
+        roomClient.submit({ type: "play_drawn", cardId });
       } else if (match.phase === "awaiting_draw_response") {
-        roomClient.stack(cardId);
+        roomClient.submit({ type: "stack", cardId });
       } else {
-        roomClient.play(cardId);
+        roomClient.submit({ type: "play", cardId });
       }
       return;
     }
@@ -566,7 +566,7 @@ export default function MatchTable({
                   disabled={!connected}
                   onClick={() => {
                     clearHint();
-                    roomClient.chooseColor(color);
+                    roomClient.submit({ type: "choose_color", color });
                   }}
                 >
                   <ColorShape
@@ -601,7 +601,10 @@ export default function MatchTable({
                   disabled={!connected}
                   onClick={() => {
                     clearHint();
-                    roomClient.chooseSwapTarget(choice.playerId);
+                    roomClient.submit({
+                      type: "choose_swap_target",
+                      targetPlayerId: choice.playerId,
+                    });
                   }}
                 >
                   {nicknameOf(choice.playerId, nicknames)}（{choice.handCount}{" "}
@@ -623,7 +626,7 @@ export default function MatchTable({
                 disabled={!connected}
                 onClick={() => {
                   clearHint();
-                  roomClient.draw();
+                  roomClient.submit({ type: "draw" });
                 }}
               >
                 摸一张
@@ -638,7 +641,10 @@ export default function MatchTable({
                   disabled={!connected}
                   onClick={() => {
                     clearHint();
-                    roomClient.playDrawn(controls.drawnCard.id);
+                    roomClient.submit({
+                      type: "play_drawn",
+                      cardId: controls.drawnCard.id,
+                    });
                   }}
                 >
                   打出这张牌
@@ -649,7 +655,7 @@ export default function MatchTable({
                   disabled={!connected}
                   onClick={() => {
                     clearHint();
-                    roomClient.keepDrawn();
+                    roomClient.submit({ type: "keep_drawn" });
                   }}
                 >
                   保留
@@ -665,7 +671,7 @@ export default function MatchTable({
                 disabled={!connected}
                 onClick={() => {
                   clearHint();
-                  roomClient.acceptDraw();
+                  roomClient.submit({ type: "accept_draw" });
                 }}
               >
                 摸 {drawControl.count} 张
@@ -681,7 +687,7 @@ export default function MatchTable({
                   disabled={!connected}
                   onClick={() => {
                     clearHint();
-                    roomClient.challenge();
+                    roomClient.submit({ type: "challenge" });
                   }}
                 >
                   质疑
@@ -703,7 +709,7 @@ export default function MatchTable({
               disabled={!connected}
               onClick={() => {
                 clearHint();
-                roomClient.callUno();
+                roomClient.submit({ type: "call_uno" });
               }}
             >
               UNO!
@@ -720,7 +726,10 @@ export default function MatchTable({
               disabled={!connected}
               onClick={() => {
                 clearHint();
-                roomClient.catchUno(catchUno.targetPlayerId);
+                roomClient.submit({
+                  type: "catch_uno",
+                  targetPlayerId: catchUno.targetPlayerId,
+                });
               }}
             >
               抓 {nicknameOf(catchUno.targetPlayerId, nicknames)} 没报 UNO

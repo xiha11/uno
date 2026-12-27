@@ -162,12 +162,12 @@ describe("房间动作", () => {
 });
 
 describe("对局动作", () => {
-  it("出牌、摸牌、打出摸到的牌、保留分别发出对应的四个消息", () => {
+  it("submit 原样发出出牌、摸牌、打出摸到的牌、保留的四个消息", () => {
     const { transport, rooms } = setup();
-    rooms.play("red-5-1");
-    rooms.draw();
-    rooms.playDrawn("blue-7-2");
-    rooms.keepDrawn();
+    rooms.submit({ type: "play", cardId: "red-5-1" });
+    rooms.submit({ type: "draw" });
+    rooms.submit({ type: "play_drawn", cardId: "blue-7-2" });
+    rooms.submit({ type: "keep_drawn" });
     expect(transport.sent).toEqual([
       '{"type":"play","cardId":"red-5-1"}',
       '{"type":"draw"}',
@@ -176,35 +176,35 @@ describe("对局动作", () => {
     ]);
   });
 
-  it("质疑发出 challenge", () => {
+  it("submit 原样发出质疑", () => {
     const { transport, rooms } = setup();
-    rooms.challenge();
+    rooms.submit({ type: "challenge" });
     expect(transport.sent).toEqual(['{"type":"challenge"}']);
   });
 
-  it("叠加发出 stack，带上 cardId", () => {
+  it("submit 原样发出叠加，带上 cardId", () => {
     const { transport, rooms } = setup();
-    rooms.stack("green-draw_two-2");
+    rooms.submit({ type: "stack", cardId: "green-draw_two-2" });
     expect(transport.sent).toEqual([
       '{"type":"stack","cardId":"green-draw_two-2"}',
     ]);
   });
 
-  it("选颜色发出 choose_color，接受摸牌发出 accept_draw", () => {
+  it("submit 原样发出选颜色和接受摸牌", () => {
     const { transport, rooms } = setup();
-    rooms.chooseColor("green");
-    rooms.acceptDraw();
+    rooms.submit({ type: "choose_color", color: "green" });
+    rooms.submit({ type: "accept_draw" });
     expect(transport.sent).toEqual([
       '{"type":"choose_color","color":"green"}',
       '{"type":"accept_draw"}',
     ]);
   });
 
-  it("报 UNO、抓 UNO、选换牌对象分别发出对应的三个消息", () => {
+  it("submit 原样发出报 UNO、抓 UNO、选换牌对象的三个消息", () => {
     const { transport, rooms } = setup();
-    rooms.callUno();
-    rooms.catchUno("p2");
-    rooms.chooseSwapTarget("p3");
+    rooms.submit({ type: "call_uno" });
+    rooms.submit({ type: "catch_uno", targetPlayerId: "p2" });
+    rooms.submit({ type: "choose_swap_target", targetPlayerId: "p3" });
     expect(transport.sent).toEqual([
       '{"type":"call_uno"}',
       '{"type":"catch_uno","targetPlayerId":"p2"}',
@@ -226,14 +226,14 @@ describe("对局动作", () => {
     });
     client.start();
 
-    rooms.play("red-5-1");
-    rooms.draw();
-    rooms.playDrawn("blue-7-2");
-    rooms.keepDrawn();
-    rooms.stack("green-draw_two-2");
-    rooms.callUno();
-    rooms.catchUno("p2");
-    rooms.chooseSwapTarget("p3");
+    rooms.submit({ type: "play", cardId: "red-5-1" });
+    rooms.submit({ type: "draw" });
+    rooms.submit({ type: "play_drawn", cardId: "blue-7-2" });
+    rooms.submit({ type: "keep_drawn" });
+    rooms.submit({ type: "stack", cardId: "green-draw_two-2" });
+    rooms.submit({ type: "call_uno" });
+    rooms.submit({ type: "catch_uno", targetPlayerId: "p2" });
+    rooms.submit({ type: "choose_swap_target", targetPlayerId: "p3" });
     expect(transport.sent).toEqual([]);
   });
 });
