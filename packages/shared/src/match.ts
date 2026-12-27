@@ -1102,6 +1102,43 @@ function hasColorCardBeforePlay(
 }
 
 /**
+ * 进入等待摸牌回应：轮到 actorIndex 的下一位，他带着累计 drawCount 张
+ * （+4 造成时带质疑判定依据 drawFour，+2 造成时是 null）。开启叠加的 +2 落地、
+ * +4 选完颜色、响应窗口关闭后结算 +4/+2 共用这一个构造。currentColor 是回应
+ * 阶段的当前颜色（+2 是这张牌的颜色；+4 是打出者选的颜色，窗口结算时状态里
+ * 已经是它，原样传入）。
+ */
+function enterDrawResponse(
+  state: MatchState,
+  hands: Card[][],
+  discardPile: Card[],
+  actorIndex: number,
+  drawCount: number,
+  drawFour: PendingDrawFour | null,
+  currentColor: Color | null,
+  events: MatchEvent[],
+): MatchResult {
+  return {
+    ok: true,
+    match: nextState(state, {
+      phase: "awaiting_draw_response",
+      hands,
+      drawPile: [...state.drawPile],
+      discardPile,
+      currentPlayerIndex: stepFrom(
+        state.direction,
+        state.players.length,
+        actorIndex,
+      ),
+      currentColor,
+      pendingDrawCount: drawCount,
+      pendingDrawFour: drawFour,
+    }),
+    events,
+  };
+}
+
+/**
  * 一张牌落地（hands 里已经移除了这张牌）：产生 played 事件、换当前颜色；
  * 手牌出完则对局结束（功能牌不结算效果），否则结算效果并轮到下一位。
  * 唯一例外是最后一张为 +4：不直接结束，仍进入等待选择，选完颜色后下一位
@@ -1335,20 +1372,16 @@ function landCard(
     // stackDrawCount + 2 张进入等待摸牌回应（+2 不能被质疑）。普通打出的 +2
     // 的 stackDrawCount 是 0（累计 2），叠加的 +2 带着之前的累计。首张翻出的
     // +2 不走这里：没有出牌者，直接结算，见 createMatch。
-    const victim = stepFrom(state.direction, state.players.length, actorIndex);
-    return {
-      ok: true,
-      match: nextState(state, {
-        phase: "awaiting_draw_response",
-        hands,
-        drawPile: [...state.drawPile],
-        discardPile,
-        currentPlayerIndex: victim,
-        currentColor: card.color,
-        pendingDrawCount: stackDrawCount + 2,
-      }),
+    return enterDrawResponse(
+      state,
+      hands,
+      discardPile,
+      actorIndex,
+      stackDrawCount + 2,
+      null,
+      card.color,
       events,
-    };
+    );
   }
   const resolved = resolveActionCard(
     card,
@@ -1726,45 +1759,32 @@ function settleWindowEffect(
     if (window.drawFour === null) {
       throw new Error("对局状态不完整");
     }
-    return {
-      ok: true,
-      match: nextState(state, {
-        phase: "awaiting_draw_response",
-        hands,
-        drawPile: [...state.drawPile],
-        discardPile: [...state.discardPile],
-        currentPlayerIndex: stepFrom(
-          state.direction,
-          state.players.length,
-          window.actorIndex,
-        ),
-        pendingDrawCount: window.stackDrawCount + 4,
-        pendingDrawFour: {
-          actorIndex: window.actorIndex,
-          previousColor: window.drawFour.previousColor,
-          challengeable: window.drawFour.challengeable,
-        },
-      }),
-      events: priorEvents,
-    };
+    return enterDrawResponse(
+      state,
+      hands,
+      [...state.discardPile],
+      window.actorIndex,
+      window.stackDrawCount + 4,
+      {
+        actorIndex: window.actorIndex,
+        previousColor: window.drawFour.previousColor,
+        challengeable: window.drawFour.challengeable,
+      },
+      state.currentColor,
+      priorEvents,
+    );
   }
   if (card.kind === "draw_two" && state.houseRules.stacking) {
-    return {
-      ok: true,
-      match: nextState(state, {
-        phase: "awaiting_draw_response",
-        hands,
-        drawPile: [...state.drawPile],
-        discardPile: [...state.discardPile],
-        currentPlayerIndex: stepFrom(
-          state.direction,
-          state.players.length,
-          window.actorIndex,
-        ),
-        pendingDrawCount: window.stackDrawCount + 2,
-      }),
-      events: priorEvents,
-    };
+    return enterDrawResponse(
+      state,
+      hands,
+      [...state.discardPile],
+      window.actorIndex,
+      window.stackDrawCount + 2,
+      null,
+      state.currentColor,
+      priorEvents,
+    );
   }
   if (!isActionCard(card)) {
     throw new Error("对局状态不完整");
@@ -2045,29 +2065,20 @@ function chooseColor(state: MatchState, color: Color): MatchResult {
     if (pending.previousColor === null) {
       throw new Error("对局状态不完整");
     }
-    const victim = stepFrom(
-      state.direction,
-      state.players.length,
+    return enterDrawResponse(
+      state,
+      state.hands.map((hand) => [...hand]),
+      [...state.discardPile],
       pending.actorIndex,
-    );
-    return {
-      ok: true,
-      match: nextState(state, {
-        phase: "awaiting_draw_response",
-        hands: state.hands.map((hand) => [...hand]),
-        drawPile: [...state.drawPile],
-        discardPile: [...state.discardPile],
-        currentColor: color,
-        currentPlayerIndex: victim,
-        pendingDrawCount: pending.stackDrawCount + 4,
-        pendingDrawFour: {
-          actorIndex: pending.actorIndex,
-          previousColor: pending.previousColor,
-          challengeable: pending.challengeable,
-        },
-      }),
+      pending.stackDrawCount + 4,
+      {
+        actorIndex: pending.actorIndex,
+        previousColor: pending.previousColor,
+        challengeable: pending.challengeable,
+      },
+      color,
       events,
-    };
+    );
   }
   return {
     ok: true,
