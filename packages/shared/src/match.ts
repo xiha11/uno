@@ -562,9 +562,7 @@ export function getView(match: Match, playerId: string): MatchView {
     view.responseWindow = {
       playerId: state.players[state.responseWindow.actorIndex]?.playerId ?? "",
       unoCalled: state.responseWindow.unoCalled,
-      jumpIn:
-        state.houseRules.jumpIn &&
-        isNumberOrActionCard(state.responseWindow.card),
+      jumpIn: windowOpenToJumpIn(state, state.responseWindow),
       unoPending: state.responseWindow.unoPending,
     };
   }
@@ -619,7 +617,7 @@ function canPlayCard(
   currentColor: Color | null,
   discardTop: Card,
 ): boolean {
-  if (card.kind === "wild" || card.kind === "wild_draw_four") {
+  if (isWildCard(card)) {
     return true;
   }
   if (card.color === currentColor) {
@@ -631,14 +629,28 @@ function canPlayCard(
   return discardTop.kind === card.kind;
 }
 
-/** 数字牌或功能牌（跳牌房规只为这两种牌开窗口，万能牌和 +4 落地后不开） */
-function isNumberOrActionCard(card: Card): boolean {
+/** 万能牌或 +4：无色牌，落地后先等打出者选颜色 */
+function isWildCard(card: Card): boolean {
+  return card.kind === "wild" || card.kind === "wild_draw_four";
+}
+
+/** 功能牌（跳过、反转、+2）：带颜色，落地即结算效果 */
+function isActionCard(card: Card): boolean {
   return (
-    card.kind === "number" ||
     card.kind === "skip" ||
     card.kind === "reverse" ||
     card.kind === "draw_two"
   );
+}
+
+/** 数字牌或功能牌（跳牌房规只为这两种牌开窗口，万能牌和 +4 落地后不开） */
+function isNumberOrActionCard(card: Card): boolean {
+  return card.kind === "number" || isActionCard(card);
+}
+
+/** 跳牌房规开启且窗口对应的牌是数字牌/功能牌：窗口里能跳牌（其余只有报/抓 UNO 和到期） */
+function windowOpenToJumpIn(state: MatchState, window: PendingWindow): boolean {
+  return state.houseRules.jumpIn && isNumberOrActionCard(window.card);
 }
 
 /**
@@ -646,7 +658,7 @@ function isNumberOrActionCard(card: Card): boolean {
  * 功能牌同色同种类；万能牌和 +4 不能用来跳。
  */
 function matchesTopForJump(card: Card, top: Card): boolean {
-  if (card.kind === "wild" || card.kind === "wild_draw_four") {
+  if (isWildCard(card)) {
     return false;
   }
   if (card.kind === "number") {
@@ -670,7 +682,7 @@ export function pickAutoColor(match: Match, playerId: string): Color {
   const index = seatIndexOf(state, playerId);
   const counts = new Map<Color, number>(COLORS.map((color) => [color, 0]));
   for (const card of state.hands[index] ?? []) {
-    if (card.kind !== "wild" && card.kind !== "wild_draw_four") {
+    if (!isWildCard(card)) {
       counts.set(card.color, (counts.get(card.color) ?? 0) + 1);
     }
   }
@@ -735,7 +747,7 @@ export function getLegalActions(match: Match, playerId: string): MatchAction[] {
         : [{ type: "call_uno" }];
     }
     const actions: MatchAction[] = [];
-    if (state.houseRules.jumpIn && isNumberOrActionCard(window.card)) {
+    if (windowOpenToJumpIn(state, window)) {
       const discardTop = topOf(state.discardPile);
       for (const card of sortHand(state.hands[index] ?? [])) {
         if (matchesTopForJump(card, discardTop)) {
@@ -1061,10 +1073,7 @@ function hasColorCardBeforePlay(
     return false;
   }
   return hand.some(
-    (card) =>
-      card.kind !== "wild" &&
-      card.kind !== "wild_draw_four" &&
-      card.color === currentColor,
+    (card) => !isWildCard(card) && card.color === currentColor,
   );
 }
 
@@ -1251,7 +1260,7 @@ function landCard(
       events,
     };
   }
-  if (card.kind === "wild" || card.kind === "wild_draw_four") {
+  if (isWildCard(card)) {
     // 万能牌/+4：先等打出者选颜色（牌已在弃牌堆顶、手牌已减一），选完才结算效果。
     // 记住打出之前的当前颜色；+4 的质疑成败由调用方在手牌减一之前算好的判定
     // 依据（出牌前手里有没有这个颜色的牌，见 hasColorCardBeforePlay）决定，
@@ -1283,11 +1292,7 @@ function landCard(
       events,
     };
   }
-  if (
-    card.kind !== "skip" &&
-    card.kind !== "reverse" &&
-    card.kind !== "draw_two"
-  ) {
+  if (!isActionCard(card)) {
     // 能走到这里的只有功能牌、万能牌和 +4
     throw new Error("对局状态不完整");
   }
@@ -1444,11 +1449,7 @@ function jumpInPlay(
   cardId: string,
 ): MatchResult {
   const window = state.responseWindow;
-  if (
-    window === null ||
-    !state.houseRules.jumpIn ||
-    !isNumberOrActionCard(window.card)
-  ) {
+  if (window === null || !windowOpenToJumpIn(state, window)) {
     return { ok: false, reason: "wrong_phase" };
   }
   if (index === window.actorIndex) {
@@ -1614,7 +1615,7 @@ function callUno(state: MatchState, index: number): MatchResult {
     playerId: state.players[window.actorIndex]?.playerId ?? "",
   };
   const called = { ...state, responseWindow: { ...window, unoCalled: true } };
-  if (state.houseRules.jumpIn && isNumberOrActionCard(window.card)) {
+  if (windowOpenToJumpIn(state, window)) {
     return {
       ok: true,
       match: { [stateKey]: called },
@@ -1703,11 +1704,7 @@ function settleWindowEffect(
       events: priorEvents,
     };
   }
-  if (
-    card.kind !== "skip" &&
-    card.kind !== "reverse" &&
-    card.kind !== "draw_two"
-  ) {
+  if (!isActionCard(card)) {
     throw new Error("对局状态不完整");
   }
   const resolved = resolveActionCard(
@@ -1796,7 +1793,7 @@ function catchUno(
     discardPile: outcome.discardPile,
     rng: outcome.rng,
   };
-  if (state.houseRules.jumpIn && isNumberOrActionCard(window.card)) {
+  if (windowOpenToJumpIn(state, window)) {
     return {
       ok: true,
       match: {
