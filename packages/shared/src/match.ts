@@ -623,13 +623,17 @@ function canPlayCard(
   return discardTop.kind === card.kind;
 }
 
-/** 万能牌或 +4：无色牌，落地后先等打出者选颜色 */
-function isWildCard(card: Card): boolean {
+/** 万能牌或 +4：无色牌，落地后先等打出者选颜色（类型谓词：收窄后的牌带 color 字段可判别） */
+function isWildCard(
+  card: Card,
+): card is Card & { kind: "wild" | "wild_draw_four" } {
   return card.kind === "wild" || card.kind === "wild_draw_four";
 }
 
 /** 功能牌（跳过、反转、+2）：带颜色，落地即结算效果 */
-function isActionCard(card: Card): boolean {
+function isActionCard(
+  card: Card,
+): card is Card & { kind: "skip" | "reverse" | "draw_two" } {
   return (
     card.kind === "skip" ||
     card.kind === "reverse" ||
