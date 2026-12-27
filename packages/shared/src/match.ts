@@ -458,16 +458,7 @@ export function createMatch(options: {
     discardPile = outcome.discardPile;
     currentPlayerIndex = stepFrom(direction, players.length, startDraw.value);
     openingEvents.push(
-      outcome.drawn > 0
-        ? {
-            type: "drew",
-            playerId: players[startDraw.value]?.playerId ?? "",
-            count: outcome.drawn,
-          }
-        : {
-            type: "no_draw",
-            playerId: players[startDraw.value]?.playerId ?? "",
-          },
+      drawOutcomeEvent(players[startDraw.value]?.playerId ?? "", outcome.drawn),
     );
   }
 
@@ -562,9 +553,7 @@ export function getView(match: Match, playerId: string): MatchView {
     view.responseWindow = {
       playerId: state.players[state.responseWindow.actorIndex]?.playerId ?? "",
       unoCalled: state.responseWindow.unoCalled,
-      jumpIn:
-        state.houseRules.jumpIn &&
-        isNumberOrActionCard(state.responseWindow.card),
+      jumpIn: windowOpenToJumpIn(state, state.responseWindow),
       unoPending: state.responseWindow.unoPending,
     };
   }
@@ -619,7 +608,7 @@ function canPlayCard(
   currentColor: Color | null,
   discardTop: Card,
 ): boolean {
-  if (card.kind === "wild" || card.kind === "wild_draw_four") {
+  if (isWildCard(card)) {
     return true;
   }
   if (card.color === currentColor) {
@@ -631,14 +620,30 @@ function canPlayCard(
   return discardTop.kind === card.kind;
 }
 
+/** 万能牌或 +4：无色牌，落地后先等打出者选颜色（类型谓词：收窄后的牌带 color 字段可判别） */
+function isWildCard(
+  card: Card,
+): card is Card & { kind: "wild" | "wild_draw_four" } {
+  return card.kind === "wild" || card.kind === "wild_draw_four";
+}
+
+/** 功能牌（跳过、反转、+2）：带颜色，落地即结算效果 */
+function isActionCard(
+  card: Card,
+): card is Card & { kind: "skip" | "reverse" | "draw_two" } {
+  return (
+    card.kind === "skip" || card.kind === "reverse" || card.kind === "draw_two"
+  );
+}
+
 /** 数字牌或功能牌（跳牌房规只为这两种牌开窗口，万能牌和 +4 落地后不开） */
 function isNumberOrActionCard(card: Card): boolean {
-  return (
-    card.kind === "number" ||
-    card.kind === "skip" ||
-    card.kind === "reverse" ||
-    card.kind === "draw_two"
-  );
+  return card.kind === "number" || isActionCard(card);
+}
+
+/** 跳牌房规开启且窗口对应的牌是数字牌/功能牌：窗口里能跳牌（其余只有报/抓 UNO 和到期） */
+function windowOpenToJumpIn(state: MatchState, window: PendingWindow): boolean {
+  return state.houseRules.jumpIn && isNumberOrActionCard(window.card);
 }
 
 /**
@@ -646,7 +651,7 @@ function isNumberOrActionCard(card: Card): boolean {
  * 功能牌同色同种类；万能牌和 +4 不能用来跳。
  */
 function matchesTopForJump(card: Card, top: Card): boolean {
-  if (card.kind === "wild" || card.kind === "wild_draw_four") {
+  if (isWildCard(card)) {
     return false;
   }
   if (card.kind === "number") {
@@ -670,7 +675,7 @@ export function pickAutoColor(match: Match, playerId: string): Color {
   const index = seatIndexOf(state, playerId);
   const counts = new Map<Color, number>(COLORS.map((color) => [color, 0]));
   for (const card of state.hands[index] ?? []) {
-    if (card.kind !== "wild" && card.kind !== "wild_draw_four") {
+    if (!isWildCard(card)) {
       counts.set(card.color, (counts.get(card.color) ?? 0) + 1);
     }
   }
@@ -735,7 +740,7 @@ export function getLegalActions(match: Match, playerId: string): MatchAction[] {
         : [{ type: "call_uno" }];
     }
     const actions: MatchAction[] = [];
-    if (state.houseRules.jumpIn && isNumberOrActionCard(window.card)) {
+    if (windowOpenToJumpIn(state, window)) {
       const discardTop = topOf(state.discardPile);
       for (const card of sortHand(state.hands[index] ?? [])) {
         if (matchesTopForJump(card, discardTop)) {
@@ -859,6 +864,33 @@ function advanceTurn(state: MatchState): number {
 }
 
 /**
+ * 摸牌堆空时把弃牌堆除顶牌外重洗成新的摸牌堆（顶牌保留在弃牌堆）；
+ * 弃牌堆只剩顶牌（无牌可重洗，两堆都空）时返回 null。
+ */
+function reshuffleDiscardIntoDraw(
+  discardPile: Card[],
+  rng: RngState,
+): { drawPile: Card[]; discardPile: Card[]; rng: RngState } | null {
+  if (discardPile.length <= 1) {
+    return null;
+  }
+  const top = topOf(discardPile);
+  const reshuffled = shuffle(discardPile.slice(0, -1), rng);
+  return {
+    drawPile: reshuffled.cards,
+    discardPile: [top],
+    rng: reshuffled.rng,
+  };
+}
+
+/** 摸牌的结果事件：摸到几张发 drew，一张没摸到（两堆都空）发 no_draw */
+function drawOutcomeEvent(playerId: string, drawn: number): MatchEvent {
+  return drawn > 0
+    ? { type: "drew", playerId, count: drawn }
+    : { type: "no_draw", playerId };
+}
+
+/**
  * 给某个座位摸 count 张：摸牌堆空时先把弃牌堆除顶牌外重洗成新的摸牌堆；
  * 两堆都空时剩下的摸不到。传入的手牌、摸牌堆、弃牌堆数组归这里所有，
  * 返回值连同摸到的张数一起给出（摸牌事件由调用方按张数组装）。
@@ -884,14 +916,13 @@ function drawCards(
   for (let i = 0; i < count; i += 1) {
     if (pile.length === 0) {
       // 弃牌堆只剩顶牌时无牌可重洗，两堆都空
-      if (discard.length <= 1) {
+      const reshuffled = reshuffleDiscardIntoDraw(discard, state);
+      if (reshuffled === null) {
         break;
       }
-      const top = topOf(discard);
-      const reshuffled = shuffle(discard.slice(0, -1), state);
       state = reshuffled.rng;
-      pile = reshuffled.cards;
-      discard = [top];
+      pile = reshuffled.drawPile;
+      discard = reshuffled.discardPile;
     }
     const card = pile.pop();
     if (card === undefined) {
@@ -995,10 +1026,10 @@ function resolveActionCard(
   // +2：下一位摸两张并失去回合
   const victim = stepFrom(direction, count, actorIndex);
   const outcome = drawCards(2, hands, victim, drawPile, discardPile, rng);
-  const drawEvent: MatchEvent =
-    outcome.drawn > 0
-      ? { type: "drew", playerId: playerIdOf(victim), count: outcome.drawn }
-      : { type: "no_draw", playerId: playerIdOf(victim) };
+  const drawEvent: MatchEvent = drawOutcomeEvent(
+    playerIdOf(victim),
+    outcome.drawn,
+  );
   return {
     hands: outcome.hands,
     drawPile: outcome.drawPile,
@@ -1060,12 +1091,44 @@ function hasColorCardBeforePlay(
   if (currentColor === null) {
     return false;
   }
-  return hand.some(
-    (card) =>
-      card.kind !== "wild" &&
-      card.kind !== "wild_draw_four" &&
-      card.color === currentColor,
-  );
+  return hand.some((card) => !isWildCard(card) && card.color === currentColor);
+}
+
+/**
+ * 进入等待摸牌回应：轮到 actorIndex 的下一位，他带着累计 drawCount 张
+ * （+4 造成时带质疑判定依据 drawFour，+2 造成时是 null）。开启叠加的 +2 落地、
+ * +4 选完颜色、响应窗口关闭后结算 +4/+2 共用这一个构造。currentColor 是回应
+ * 阶段的当前颜色（+2 是这张牌的颜色；+4 是打出者选的颜色，窗口结算时状态里
+ * 已经是它，原样传入）。
+ */
+function enterDrawResponse(
+  state: MatchState,
+  hands: Card[][],
+  discardPile: Card[],
+  actorIndex: number,
+  drawCount: number,
+  drawFour: PendingDrawFour | null,
+  currentColor: Color | null,
+  events: MatchEvent[],
+): MatchResult {
+  return {
+    ok: true,
+    match: nextState(state, {
+      phase: "awaiting_draw_response",
+      hands,
+      drawPile: [...state.drawPile],
+      discardPile,
+      currentPlayerIndex: stepFrom(
+        state.direction,
+        state.players.length,
+        actorIndex,
+      ),
+      currentColor,
+      pendingDrawCount: drawCount,
+      pendingDrawFour: drawFour,
+    }),
+    events,
+  };
 }
 
 /**
@@ -1251,7 +1314,7 @@ function landCard(
       events,
     };
   }
-  if (card.kind === "wild" || card.kind === "wild_draw_four") {
+  if (isWildCard(card)) {
     // 万能牌/+4：先等打出者选颜色（牌已在弃牌堆顶、手牌已减一），选完才结算效果。
     // 记住打出之前的当前颜色；+4 的质疑成败由调用方在手牌减一之前算好的判定
     // 依据（出牌前手里有没有这个颜色的牌，见 hasColorCardBeforePlay）决定，
@@ -1283,11 +1346,7 @@ function landCard(
       events,
     };
   }
-  if (
-    card.kind !== "skip" &&
-    card.kind !== "reverse" &&
-    card.kind !== "draw_two"
-  ) {
+  if (!isActionCard(card)) {
     // 能走到这里的只有功能牌、万能牌和 +4
     throw new Error("对局状态不完整");
   }
@@ -1306,20 +1365,16 @@ function landCard(
     // stackDrawCount + 2 张进入等待摸牌回应（+2 不能被质疑）。普通打出的 +2
     // 的 stackDrawCount 是 0（累计 2），叠加的 +2 带着之前的累计。首张翻出的
     // +2 不走这里：没有出牌者，直接结算，见 createMatch。
-    const victim = stepFrom(state.direction, state.players.length, actorIndex);
-    return {
-      ok: true,
-      match: nextState(state, {
-        phase: "awaiting_draw_response",
-        hands,
-        drawPile: [...state.drawPile],
-        discardPile,
-        currentPlayerIndex: victim,
-        currentColor: card.color,
-        pendingDrawCount: stackDrawCount + 2,
-      }),
+    return enterDrawResponse(
+      state,
+      hands,
+      discardPile,
+      actorIndex,
+      stackDrawCount + 2,
+      null,
+      card.color,
       events,
-    };
+    );
   }
   const resolved = resolveActionCard(
     card,
@@ -1347,22 +1402,40 @@ function landCard(
   };
 }
 
-/** 出一张手里的牌：核对合法性后落地并结算 */
-function playFromHand(
+/**
+ * 复制全部手牌，然后在指定座位的手牌里按 id 找牌；找不到时返回 null。
+ * 返回的 hands 是可以就地修改的副本，hand 是其中该座位的那份手牌。
+ */
+function copyHandsAndFindCard(
   state: MatchState,
   index: number,
   cardId: string,
-): MatchResult {
+): { hands: Card[][]; hand: Card[]; position: number; card: Card } | null {
   const hands = state.hands.map((hand) => [...hand]);
   const hand = hands[index] ?? [];
   const position = hand.findIndex((card) => card.id === cardId);
   if (position < 0) {
-    return { ok: false, reason: "unknown_card" };
+    return null;
   }
-  const card = hand[position]!;
-  if (!canPlayCard(card, state.currentColor, topOf(state.discardPile))) {
-    return { ok: false, reason: "illegal_card" };
-  }
+  return { hands, hand, position, card: hand[position]! };
+}
+
+/**
+ * 「从手里移除那张牌、让它落地」的公共收尾：+4 的质疑判定依据（出牌前手里
+ * 有没有当前颜色的牌，见 hasColorCardBeforePlay）在手牌减一之前算好并传给
+ * landCard。普通出牌、叠加、出摸到的牌和跳牌四条出牌路径共用它，「最后一张
+ * +4 的质疑」的判定只在这里算一次，不会分叉；跳牌出不了 +4（见
+ * matchesTopForJump），算出来的判定依据用不到，结果与默认 false 一致。
+ */
+function removeAndLandCard(
+  state: MatchState,
+  hands: Card[][],
+  hand: Card[],
+  position: number,
+  card: Card,
+  stackDrawCount: number,
+  actorIndex: number,
+): MatchResult {
   // +4 的质疑判定依据（出牌前手里有没有当前颜色的牌）在手牌减一之前算好
   const hadColorCardBeforePlay = hasColorCardBeforePlay(
     hand,
@@ -1373,9 +1446,33 @@ function playFromHand(
     state,
     card,
     hands,
+    stackDrawCount,
+    actorIndex,
+    hadColorCardBeforePlay,
+  );
+}
+
+/** 出一张手里的牌：核对合法性后落地并结算 */
+function playFromHand(
+  state: MatchState,
+  index: number,
+  cardId: string,
+): MatchResult {
+  const found = copyHandsAndFindCard(state, index, cardId);
+  if (found === null) {
+    return { ok: false, reason: "unknown_card" };
+  }
+  if (!canPlayCard(found.card, state.currentColor, topOf(state.discardPile))) {
+    return { ok: false, reason: "illegal_card" };
+  }
+  return removeAndLandCard(
+    state,
+    found.hands,
+    found.hand,
+    found.position,
+    found.card,
     0,
     state.currentPlayerIndex,
-    hadColorCardBeforePlay,
   );
 }
 
@@ -1397,33 +1494,25 @@ function stackCard(
   if (!state.houseRules.stacking) {
     return { ok: false, reason: "wrong_phase" };
   }
-  const hands = state.hands.map((hand) => [...hand]);
-  const hand = hands[index] ?? [];
-  const position = hand.findIndex((card) => card.id === cardId);
-  if (position < 0) {
+  const found = copyHandsAndFindCard(state, index, cardId);
+  if (found === null) {
     return { ok: false, reason: "unknown_card" };
   }
-  const card = hand[position]!;
-  if (!canStackCard(card, state)) {
+  if (!canStackCard(found.card, state)) {
     return { ok: false, reason: "illegal_card" };
   }
   // 上一张 +4 是出牌者的最后一张时不能叠加：他只能被质疑或接受摸牌
   if (stackBlockedByLastPlusFour(state)) {
     return { ok: false, reason: "illegal_card" };
   }
-  // +4 的质疑判定依据（出牌前手里有没有当前颜色的牌）在手牌减一之前算好
-  const hadColorCardBeforePlay = hasColorCardBeforePlay(
-    hand,
-    state.currentColor,
-  );
-  hand.splice(position, 1);
-  return landCard(
+  return removeAndLandCard(
     state,
-    card,
-    hands,
+    found.hands,
+    found.hand,
+    found.position,
+    found.card,
     state.pendingDrawCount,
     index,
-    hadColorCardBeforePlay,
   );
 }
 
@@ -1444,27 +1533,19 @@ function jumpInPlay(
   cardId: string,
 ): MatchResult {
   const window = state.responseWindow;
-  if (
-    window === null ||
-    !state.houseRules.jumpIn ||
-    !isNumberOrActionCard(window.card)
-  ) {
+  if (window === null || !windowOpenToJumpIn(state, window)) {
     return { ok: false, reason: "wrong_phase" };
   }
   if (index === window.actorIndex) {
     return { ok: false, reason: "not_your_turn" };
   }
-  const hands = state.hands.map((hand) => [...hand]);
-  const hand = hands[index] ?? [];
-  const position = hand.findIndex((card) => card.id === cardId);
-  if (position < 0) {
+  const found = copyHandsAndFindCard(state, index, cardId);
+  if (found === null) {
     return { ok: false, reason: "unknown_card" };
   }
-  const card = hand[position]!;
-  if (!matchesTopForJump(card, topOf(state.discardPile))) {
+  if (!matchesTopForJump(found.card, topOf(state.discardPile))) {
     return { ok: false, reason: "illegal_card" };
   }
-  hand.splice(position, 1);
   // 跳入的牌落地时带上窗口里的累计张数（叠加房规）：窗口顶是 +2 时它的 2 张
   // 还没结算（记录在窗口的 stackDrawCount 里，结算时再加 2），跳入取代了这次
   // 结算，不能把累计丢掉——跳入的 +2 落地后累计 = 窗口累计 + 2（窗口那张）+ 2（跳入这张）。
@@ -1472,7 +1553,15 @@ function jumpInPlay(
   const stackDrawCount =
     window.stackDrawCount +
     (window.card.kind === "draw_two" && state.houseRules.stacking ? 2 : 0);
-  return landCard(state, card, hands, stackDrawCount, index);
+  return removeAndLandCard(
+    state,
+    found.hands,
+    found.hand,
+    found.position,
+    found.card,
+    stackDrawCount,
+    index,
+  );
 }
 
 /**
@@ -1614,7 +1703,7 @@ function callUno(state: MatchState, index: number): MatchResult {
     playerId: state.players[window.actorIndex]?.playerId ?? "",
   };
   const called = { ...state, responseWindow: { ...window, unoCalled: true } };
-  if (state.houseRules.jumpIn && isNumberOrActionCard(window.card)) {
+  if (windowOpenToJumpIn(state, window)) {
     return {
       ok: true,
       match: { [stateKey]: called },
@@ -1663,51 +1752,34 @@ function settleWindowEffect(
     if (window.drawFour === null) {
       throw new Error("对局状态不完整");
     }
-    return {
-      ok: true,
-      match: nextState(state, {
-        phase: "awaiting_draw_response",
-        hands,
-        drawPile: [...state.drawPile],
-        discardPile: [...state.discardPile],
-        currentPlayerIndex: stepFrom(
-          state.direction,
-          state.players.length,
-          window.actorIndex,
-        ),
-        pendingDrawCount: window.stackDrawCount + 4,
-        pendingDrawFour: {
-          actorIndex: window.actorIndex,
-          previousColor: window.drawFour.previousColor,
-          challengeable: window.drawFour.challengeable,
-        },
-      }),
-      events: priorEvents,
-    };
+    return enterDrawResponse(
+      state,
+      hands,
+      [...state.discardPile],
+      window.actorIndex,
+      window.stackDrawCount + 4,
+      {
+        actorIndex: window.actorIndex,
+        previousColor: window.drawFour.previousColor,
+        challengeable: window.drawFour.challengeable,
+      },
+      state.currentColor,
+      priorEvents,
+    );
   }
   if (card.kind === "draw_two" && state.houseRules.stacking) {
-    return {
-      ok: true,
-      match: nextState(state, {
-        phase: "awaiting_draw_response",
-        hands,
-        drawPile: [...state.drawPile],
-        discardPile: [...state.discardPile],
-        currentPlayerIndex: stepFrom(
-          state.direction,
-          state.players.length,
-          window.actorIndex,
-        ),
-        pendingDrawCount: window.stackDrawCount + 2,
-      }),
-      events: priorEvents,
-    };
+    return enterDrawResponse(
+      state,
+      hands,
+      [...state.discardPile],
+      window.actorIndex,
+      window.stackDrawCount + 2,
+      null,
+      state.currentColor,
+      priorEvents,
+    );
   }
-  if (
-    card.kind !== "skip" &&
-    card.kind !== "reverse" &&
-    card.kind !== "draw_two"
-  ) {
+  if (!isActionCard(card)) {
     throw new Error("对局状态不完整");
   }
   const resolved = resolveActionCard(
@@ -1781,10 +1853,7 @@ function catchUno(
     [...state.discardPile],
     state.rng,
   );
-  const drawEvent: MatchEvent =
-    outcome.drawn > 0
-      ? { type: "drew", playerId: actorId, count: outcome.drawn }
-      : { type: "no_draw", playerId: actorId };
+  const drawEvent: MatchEvent = drawOutcomeEvent(actorId, outcome.drawn);
   const caughtEvents: MatchEvent[] = [
     { type: "uno_caught", playerId: actorId, byPlayerId },
     drawEvent,
@@ -1796,7 +1865,7 @@ function catchUno(
     discardPile: outcome.discardPile,
     rng: outcome.rng,
   };
-  if (state.houseRules.jumpIn && isNumberOrActionCard(window.card)) {
+  if (windowOpenToJumpIn(state, window)) {
     return {
       ok: true,
       match: {
@@ -1849,10 +1918,7 @@ function challengeDrawFour(state: MatchState): MatchResult {
       discardPile,
       state.rng,
     );
-    const drawEvent: MatchEvent =
-      outcome.drawn > 0
-        ? { type: "drew", playerId: accusedId, count: outcome.drawn }
-        : { type: "no_draw", playerId: accusedId };
+    const drawEvent: MatchEvent = drawOutcomeEvent(accusedId, outcome.drawn);
     return {
       ok: true,
       match: nextState(state, {
@@ -1886,10 +1952,7 @@ function challengeDrawFour(state: MatchState): MatchResult {
     [...state.discardPile],
     state.rng,
   );
-  const drawEvent: MatchEvent =
-    outcome.drawn > 0
-      ? { type: "drew", playerId: challengerId, count: outcome.drawn }
-      : { type: "no_draw", playerId: challengerId };
+  const drawEvent: MatchEvent = drawOutcomeEvent(challengerId, outcome.drawn);
   if ((outcome.hands[pending.actorIndex] ?? []).length === 0) {
     const actorId = state.players[pending.actorIndex]?.playerId ?? "";
     const finished: MatchOutcome = {
@@ -1995,29 +2058,20 @@ function chooseColor(state: MatchState, color: Color): MatchResult {
     if (pending.previousColor === null) {
       throw new Error("对局状态不完整");
     }
-    const victim = stepFrom(
-      state.direction,
-      state.players.length,
+    return enterDrawResponse(
+      state,
+      state.hands.map((hand) => [...hand]),
+      [...state.discardPile],
       pending.actorIndex,
-    );
-    return {
-      ok: true,
-      match: nextState(state, {
-        phase: "awaiting_draw_response",
-        hands: state.hands.map((hand) => [...hand]),
-        drawPile: [...state.drawPile],
-        discardPile: [...state.discardPile],
-        currentColor: color,
-        currentPlayerIndex: victim,
-        pendingDrawCount: pending.stackDrawCount + 4,
-        pendingDrawFour: {
-          actorIndex: pending.actorIndex,
-          previousColor: pending.previousColor,
-          challengeable: pending.challengeable,
-        },
-      }),
+      pending.stackDrawCount + 4,
+      {
+        actorIndex: pending.actorIndex,
+        previousColor: pending.previousColor,
+        challengeable: pending.challengeable,
+      },
+      color,
       events,
-    };
+    );
   }
   return {
     ok: true,
@@ -2132,10 +2186,7 @@ function acceptDraw(state: MatchState): MatchResult {
     [...state.discardPile],
     state.rng,
   );
-  const drawEvent: MatchEvent =
-    outcome.drawn > 0
-      ? { type: "drew", playerId, count: outcome.drawn }
-      : { type: "no_draw", playerId };
+  const drawEvent: MatchEvent = drawOutcomeEvent(playerId, outcome.drawn);
   // +4 是出牌者的最后一张：接受摸牌后对局结束，他是获胜者
   if (
     pending !== null &&
@@ -2187,11 +2238,13 @@ function drawFromPile(state: MatchState, index: number): MatchResult {
   let drawPile = [...state.drawPile];
   let discardPile = [...state.discardPile];
   if (drawPile.length === 0) {
-    const top = topOf(discardPile);
-    const reshuffled = shuffle(discardPile.slice(0, -1), rng);
-    rng = reshuffled.rng;
-    drawPile = reshuffled.cards;
-    discardPile = [top];
+    const reshuffled = reshuffleDiscardIntoDraw(discardPile, rng);
+    if (reshuffled !== null) {
+      rng = reshuffled.rng;
+      drawPile = reshuffled.drawPile;
+      discardPile = reshuffled.discardPile;
+    }
+    // 重洗不了（两堆都空）：摸牌堆保持为空，下面 pop 不到牌、发 no_draw
   }
   const card = drawPile.pop();
   const playerId = state.players[index]?.playerId ?? "";
@@ -2260,17 +2313,17 @@ function playDrawnCard(
     // 能进入这个阶段的摸到的牌一定当时就能出
     throw new Error("对局状态不完整");
   }
-  const hands = state.hands.map((hand) => [...hand]);
-  const hand = hands[index] ?? [];
-  const position = hand.findIndex((card) => card.id === drawn.id);
-  if (position < 0) {
+  const found = copyHandsAndFindCard(state, index, drawn.id);
+  if (found === null) {
     throw new Error("对局状态不完整");
   }
-  // +4 的质疑判定依据（出牌前手里有没有当前颜色的牌）在手牌减一之前算好
-  const hadColorCardBeforePlay = hasColorCardBeforePlay(
-    hand,
-    state.currentColor,
+  return removeAndLandCard(
+    state,
+    found.hands,
+    found.hand,
+    found.position,
+    drawn,
+    0,
+    index,
   );
-  hand.splice(position, 1);
-  return landCard(state, drawn, hands, 0, index, hadColorCardBeforePlay);
 }
