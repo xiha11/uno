@@ -1,6 +1,8 @@
 // 响应窗口的到期与关闭：报 UNO、抓 UNO、窗口到期，以及窗口关闭后结算窗口里
 // 那张牌的效果（与牌落地不开窗口时的结算一致）。窗口的计时由调用方（服务器）
-// 负责，到期时调用 expireResponseWindow；跳牌与列动作见 cardRules、legalActions。
+// 负责，到期时调用 expireResponseWindow；窗口开着时可否跳牌的判定见
+// cardRules（windowOpenToJumpIn），跳牌动作实现在 playActions（jumpInPlay），
+// 合法动作的列举见 legalActions。
 
 import { isActionCard, windowOpenToJumpIn } from "./cardRules.js";
 import { resolveActionCard } from "./effects.js";

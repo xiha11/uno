@@ -1,6 +1,6 @@
 // 创建对局：洗整副 108 张、每人发 7 张、定起始玩家和出牌方向、翻首张。
-// 首张功能牌的效果立即作用在起始玩家身上；随机数都从传入的发生器状态取，
-// 返回值连同新状态一起给出，不引用任何模块级可变量。
+// 首张功能牌的效果立即作用在起始玩家身上；收随机种子、返回 Match（随机
+// 发生器状态存在 Match 里），不引用任何模块级可变量。
 
 import { createDeck, type Card, type Color } from "../cards.js";
 import type { HouseRules } from "../protocol.js";
