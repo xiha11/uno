@@ -9,34 +9,23 @@ import {
   type CreateRoomMessage,
   type IllegalActionReason,
   type JoinRoomMessage,
-  type Match,
   type MatchAction,
-  type MatchView,
   type ReconnectMessage,
   type RemoveSeatMessage,
   type SetHouseRulesMessage,
   createMatch,
-  expireResponseWindow,
   getOpeningEvents,
-  getView,
-  pickAutoColor,
-  pickAutoSwapTarget,
 } from "@uno/shared";
-import { chooseAiAction } from "./ai.js";
 import type { Clock, Session } from "./connection.js";
 import type { RandomSource } from "./random.js";
+import { scheduleAutoActionIfNeeded } from "./rooms/autoAction.js";
 import { resolveNickname } from "./rooms/nickname.js";
-import { applyMatchResult, commitAction } from "./rooms/roomMatch.js";
-import type {
-  Room,
-  RoomContext,
-  RoomPlayer,
-  TurnDeadlinePolicy,
-} from "./rooms/roomTypes.js";
+import { scheduleWindowTimerIfNeeded } from "./rooms/responseWindow.js";
+import { commitAction } from "./rooms/roomMatch.js";
+import type { Room, RoomContext, RoomPlayer } from "./rooms/roomTypes.js";
 import {
   appendEvents,
   broadcastSnapshot,
-  firstPlayerView,
   sendError,
 } from "./rooms/snapshot.js";
 import {
@@ -46,6 +35,7 @@ import {
   cancelDisconnectTimersForSeat,
   guardTimerCallback,
 } from "./rooms/timerOps.js";
+import { scheduleTurnDeadline } from "./rooms/turnDeadline.js";
 
 // 房间：建房、加入、离开、移除座位、房主转移、断线、空闲过期删除。
 // 房间逻辑独立于通路（connection.ts）：createProtocolServer 调用
@@ -458,8 +448,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       scheduleHostTransferTimer(room, player);
     }
     // 断线是服务器侧的状态变化，不是真人操作：不重排空闲定时器
-    scheduleAutoActionIfNeeded(room);
-    scheduleTurnDeadline(room, "keep");
+    scheduleAutoActionIfNeeded(ctx, room);
+    scheduleTurnDeadline(ctx, room, "keep");
     broadcastSnapshot(ctx, room);
   }
 
@@ -709,7 +699,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     // 起给他这个回合排一个新的 30 秒期限（轮到别人时期限保持原样）
     cancelAutoActionTimersForSeat(room, player);
     cancelDisconnectTimersForSeat(room, player);
-    scheduleTurnDeadline(room, "restart", player);
+    scheduleTurnDeadline(ctx, room, "restart", player);
     session.send({ type: "room_joined", credential: player.credential });
     // 重连的第一份快照不带事件：断线期间积攒的旧事件随重连清掉，界面以
     // 快照为准（其他人照常在这次广播里拿到各自的积压事件）
@@ -723,455 +713,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    * 重排序列和这里不一样（先清窗口和断线定时器），不共用。
    */
   function afterMatchChange(room: Room): void {
-    scheduleWindowTimerIfNeeded(room);
-    scheduleAutoActionIfNeeded(room);
-    scheduleTurnDeadline(room, "new_turn");
-  }
-
-  /**
-   * 响应窗口计时：窗口打开时排一个定时器，到点调规则引擎的
-   * expireResponseWindow 并走 commitAction 的同一路径广播。
-   * 时长在开窗那一刻按窗口是否为有 UNO 要报的响应窗口（responseWindow
-   * .unoPending）定死，记进 room.responseWindow.timeoutMs；窗口因报 UNO
-   * （跳牌房规关闭时）或抓 UNO 成功提前关闭后，下一次状态变化会在这里
-   * 取消已无窗口的定时器。同一房间至多一个窗口定时器。
-   * 这里同时维护窗口记录（room.responseWindow）：只有窗口新开（出牌者变了，
-   * 或从没有窗口进入窗口）才重建记录；窗口里发生报 UNO、抓错、断线等
-   * 状态变化时只按「开窗时刻 + 当时定下的时长」重排定时器——窗口时长
-   * 固定，不会因为窗口内的动作续期（规格：只有跳牌才为新打出的牌重新开窗）。
-   */
-  function scheduleWindowTimerIfNeeded(room: Room): void {
-    room.cancelWindowTimer();
-    const match = room.match;
-    if (room.state !== "match" || match === undefined) {
-      room.responseWindow = undefined;
-      return;
-    }
-    const view = firstPlayerView(room);
-    const window = view?.responseWindow;
-    if (
-      view === undefined ||
-      view.phase !== "response_window" ||
-      window === undefined
-    ) {
-      room.responseWindow = undefined;
-      return;
-    }
-    if (
-      room.responseWindow === undefined ||
-      room.responseWindow.playerId !== window.playerId
-    ) {
-      // 窗口新开：时长在开窗那一刻定死，之后窗口内的动作不改变它
-      room.responseWindow = {
-        playerId: window.playerId,
-        at: clock.now(),
-        timeoutMs: window.unoPending
-          ? unoPendingWindowTimeoutMs
-          : jumpInWindowTimeoutMs,
-      };
-    }
-    const opened = room.responseWindow;
-    const delayMs = Math.max(0, opened.at + opened.timeoutMs - clock.now());
-    room.cancelWindowTimer = clock.setTimeout(() => {
-      // 窗口到期结算的任何异常都不允许冒出定时器：吞掉并记录，
-      // 对局留在当前状态，由回合期限到点等其它兜底路径处理
-      guardTimerCallback(room, "响应窗口定时器回调", () =>
-        expireResponseWindowAndBroadcast(room),
-      );
-    }, delayMs);
-  }
-
-  /** 响应窗口到点：调规则引擎的到期结算并走 commitAction 的同一路径广播 */
-  function expireResponseWindowAndBroadcast(room: Room): void {
-    const match = room.match;
-    if (room.state !== "match" || match === undefined) {
-      return;
-    }
-    const view = firstPlayerView(room);
-    if (view === undefined || view.phase !== "response_window") {
-      // 窗口已被报 UNO 或抓 UNO 关闭：什么都不做
-      return;
-    }
-    const result = expireResponseWindow(match);
-    if (result.ok) {
-      applyMatchResult(ctx, room, result);
-    }
-  }
-
-  /**
-   * 每次对局状态变化（或玩家在线状态变化）后给需要自动行动的座位排定时器，
-   * 到点走和真人完全相同的提交路径。非窗口阶段轮到 AI 或断线真人时排一个；
-   * 响应窗口里出牌者和其余玩家都可能有动作（报 UNO、跳牌、抓 UNO），
-   * 给策略此刻有动作要做的每个 AI/断线真人各排一个。
-   * 在线真人、对局已结束或房间不在对局中时不排。
-   */
-  function scheduleAutoActionIfNeeded(room: Room): void {
-    cancelAutoActionTimers(room);
-    const match = room.match;
-    if (room.state !== "match" || match === undefined) {
-      return;
-    }
-    const view = firstPlayerView(room);
-    if (view === undefined || view.phase === "finished") {
-      return;
-    }
-    if (view.phase === "response_window") {
-      for (const player of room.players) {
-        if (!player.isAi && player.session !== undefined) {
-          // 在线真人自己行动
-          continue;
-        }
-        const delayMs = windowAutoActionDelayMs(room, player, match);
-        if (delayMs === undefined) {
-          // 策略没有要做的动作（例如已报过 UNO 的出牌者）：不排
-          continue;
-        }
-        scheduleAutoAction(room, player, delayMs);
-      }
-      return;
-    }
-    const current = room.players.find(
-      (player) => player.playerId === view.currentPlayerId,
-    );
-    if (current === undefined) {
-      return;
-    }
-    if (!current.isAi && current.session !== undefined) {
-      return;
-    }
-    scheduleAutoAction(room, current, autoActionDelayMs);
-  }
-
-  /**
-   * 给一个座位排一个自动行动定时器；到点的异常防护和失败重试见 runAutoAction。
-   * 失败后的那次重试也登记在这里（isRetry 为 true），状态变化时一并取消。
-   */
-  function scheduleAutoAction(
-    room: Room,
-    player: RoomPlayer,
-    delayMs: number,
-    isRetry = false,
-  ): void {
-    room.autoActionTimers.push({
-      player,
-      isRetry: isRetry || undefined,
-      cancel: clock.setTimeout(() => {
-        runAutoAction(room, player, isRetry);
-      }, delayMs),
-    });
-  }
-
-  /**
-   * 响应窗口里一个自动行动座位的延迟，按策略此刻会给出的动作区分：
-   * 报 UNO 立刻（aiCallUnoDelayMs）；跳牌的目标时刻以开窗那一刻
-   * （room.responseWindow.at）加 aiJumpInMinDelayMs 到 aiJumpInMaxDelayMs
-   * 之间注入随机源的值起算，重排时只把延迟收缩为 max(0, 目标时刻 − now)，
-   * 不从重排时刻重新起算；抓 UNO 排到窗口打开后的第 aiCatchUnoAtMs 毫秒
-   * （窗口已开了一阵时用 max(0, …) 补抓）。
-   * 策略没事可做（例如已报过 UNO 的出牌者、换牌窗口）返回 undefined。
-   * 窗口阶段的策略不消耗随机数，这里提前问一遍策略不影响后续的随机序列；
-   * 到点后 runAutoAction 还会重新问一遍，状态没变时答案一致。
-   */
-  function windowAutoActionDelayMs(
-    room: Room,
-    player: RoomPlayer,
-    match: Match,
-  ): number | undefined {
-    const view = getView(match, player.playerId);
-    const chosen = chooseAiAction(view, random);
-    if (chosen === null) {
-      return undefined;
-    }
-    const openedAt = room.responseWindow?.at ?? clock.now();
-    if (chosen.type === "call_uno") {
-      return aiCallUnoDelayMs;
-    }
-    if (chosen.type === "play") {
-      const jumpDelayMs =
-        aiJumpInMinDelayMs +
-        random.nextInt(aiJumpInMaxDelayMs - aiJumpInMinDelayMs);
-      return Math.max(0, openedAt + jumpDelayMs - clock.now());
-    }
-    if (chosen.type === "catch_uno") {
-      return Math.max(0, aiCatchUnoAtMs - (clock.now() - openedAt));
-    }
-    return autoActionDelayMs;
-  }
-
-  /**
-   * 自动行动失败（回调抛异常，或轮到该座位行动而策略返回 null）后的处理：
-   * 第一次失败排一次 1 秒后的重试；重试仍失败就按阶段回退，保证对局不卡死。
-   * 异常本身已在 runAutoAction 里记过日志，这里不再重复记。
-   */
-  function handleAutoActionFailure(
-    room: Room,
-    player: RoomPlayer,
-    isRetry: boolean,
-  ): void {
-    if (isRetry) {
-      runAutoActionFallback(room, player);
-      return;
-    }
-    scheduleAutoAction(room, player, AUTO_ACTION_RETRY_DELAY_MS, true);
-  }
-
-  /**
-   * 按阶段给出默认动作（自动行动回退和回合期限代作共用）：等待出牌摸一张，
-   * 等待出摸到的牌保留；等待选择时选颜色按 AI 的规则（手里最多的颜色，
-   * 平局按固定顺序）、7/0 换牌按规则引擎的自动选择（手牌最少的其他玩家，
-   * 并列取座位靠前）；等待摸牌回应接受摸牌。
-   * 响应窗口和已结束没有默认动作，返回 null。
-   */
-  function defaultActionForPhase(
-    match: Match,
-    playerId: string,
-    view: MatchView,
-  ): MatchAction | null {
-    if (view.phase === "awaiting_play") {
-      return { type: "draw" };
-    }
-    if (view.phase === "awaiting_play_drawn") {
-      return { type: "keep_drawn" };
-    }
-    if (view.phase === "awaiting_choice") {
-      if (view.pendingChoice?.kind === "swap_target") {
-        return {
-          type: "choose_swap_target",
-          targetPlayerId: pickAutoSwapTarget(match, playerId),
-        };
-      }
-      return { type: "choose_color", color: pickAutoColor(match, playerId) };
-    }
-    if (view.phase === "awaiting_draw_response") {
-      return { type: "accept_draw" };
-    }
-    return null;
-  }
-
-  /**
-   * 自动行动的回退：按当前阶段提交最保守的动作（规格里期限到点的默认动作和
-   * 规则引擎的自动选择）。策略动作被规则引擎拒绝、或失败重试仍不成功时走
-   * 这里。响应窗口不回退——窗口里的可选动作不发生即视为放弃，由窗口计时
-   * 兜底；其余阶段提交失败（例如回退动作同样被拒）就保持当前状态。
-   */
-  function runAutoActionFallback(room: Room, player: RoomPlayer): void {
-    const match = room.match;
-    if (room.state !== "match" || match === undefined) {
-      return;
-    }
-    const view = getView(match, player.playerId);
-    const action = defaultActionForPhase(match, player.playerId, view);
-    if (action === null) {
-      // 响应窗口和已结束：不回退
-      return;
-    }
-    commitAction(ctx, room, player.playerId, action);
-  }
-
-  /**
-   * 自动行动到点：按 AI 贪心策略（AI 座位和托管的断线真人同一套）决定动作
-   * 并提交，commitAction 里接着重排下一位。整段包了异常防护：定时器回调的
-   * 任何异常都不冒出定时器，记 console.error（带房间码）后按失败处理。
-   * 策略返回 null：响应窗口里没有需要做的事是正常情况，什么都不做；其余
-   * 阶段轮到他行动却没有动作属于异常，按失败走重试/回退。
-   * 策略给出的动作被规则引擎拒绝（不应该发生）时：先按阶段回退提交最保守
-   * 的动作，之后才调用 onAutoActionRejected（单独包 try/catch，回调抛异常
-   * 不影响已经落地的回退）。
-   */
-  function runAutoAction(
-    room: Room,
-    player: RoomPlayer,
-    isRetry: boolean,
-  ): void {
-    const match = room.match;
-    if (room.state !== "match" || match === undefined) {
-      return;
-    }
-    guardTimerCallback(
-      room,
-      "自动行动定时器回调",
-      () => {
-        const view = getView(match, player.playerId);
-        if (view.phase === "finished") {
-          return;
-        }
-        const chosen = chooseAiAction(view, random);
-        if (chosen === null) {
-          if (view.phase === "response_window") {
-            // 窗口里不能跳也不能抓（例如已报过 UNO）：没有要做的动作
-            return;
-          }
-          console.error(
-            `[uno-server] 房间 ${room.code} 的自动行动没有给出动作（策略返回 null）`,
-          );
-          handleAutoActionFailure(room, player, isRetry);
-          return;
-        }
-        const result = commitAction(ctx, room, player.playerId, chosen);
-        if (!result.ok) {
-          runAutoActionFallback(room, player);
-          try {
-            onAutoActionRejected(player.playerId, chosen, result.reason);
-          } catch (error) {
-            console.error(
-              `[uno-server] 房间 ${room.code} 的 onAutoActionRejected 回调抛出异常`,
-              error,
-            );
-          }
-        }
-      },
-      // 防护记完日志后按失败处理：走重试/回退
-      () => handleAutoActionFailure(room, player, isRetry),
-    );
-  }
-
-  /** 轮到的座位是否由期限计时：必须是轮到的在线真人，且房间里有至少 2 名真人 */
-  function turnDeadlineEligible(
-    room: Room,
-    current: RoomPlayer | undefined,
-  ): current is RoomPlayer {
-    return (
-      current !== undefined &&
-      !current.isAi &&
-      current.session !== undefined &&
-      room.players.filter((player) => !player.isAi).length >= 2
-    );
-  }
-
-  /**
-   * 按当前的期限记录排定时器；记录缺失或已因期限到点代作过（中间快照不再
-   * 计时）就不排。同一房间同一时间至多一个期限定时器。
-   */
-  function armTurnDeadlineTimer(room: Room, current: RoomPlayer): void {
-    if (room.turnDeadline === undefined || room.turnDeadline.actedOnTimeout) {
-      return;
-    }
-    const deadlineAt = room.turnDeadline.at;
-    room.cancelTurnDeadlineTimer = clock.setTimeout(() => {
-      // 定时器回调的异常防护：期限代作失败不允许带崩整个服务器进程
-      guardTimerCallback(room, "回合期限定时器回调", () =>
-        runTurnDeadline(room, current, deadlineAt),
-      );
-    }, deadlineAt - clock.now());
-  }
-
-  /** 开一个新期限：从当前时刻起算 turnTimerMs */
-  function startTurnDeadline(room: Room, current: RoomPlayer): void {
-    room.turnDeadline = {
-      playerId: current.playerId,
-      at: clock.now() + turnTimerMs,
-      actedOnTimeout: false,
-    };
-  }
-
-  /**
-   * 回合计时：一个回合一个期限，从该玩家可以行动时开始（规格 217 行）。
-   * 轮到在线真人、且房间里的真人（含断线但座位保留的）达到 2 名时才计时。
-   * policy 决定什么时候开新期限：
-   * - "new_turn"（状态变化后）：「新回合」是「进入等待出牌阶段」这个事件
-   *   ——动作、开局、响应窗口到期结算、选色（含期限到点后按 AI 规则的自动
-   *   选色）之后进入等待出牌，都从这个时刻起算一个新的 30 秒期限（规格：
-   *   同一玩家连着行动两个回合时，期限不沿用上一回合的）；进入其余限时阶段
-   *   （等待出摸到的牌、等待选择、等待摸牌回应）是同一回合的延续，期限保持
-   *   不变。到点已代为行动过的回合不再重新计时（期限到点代摸后的放弃出牌
-   *   紧跟着发生，不另给 30 秒）。
-   * - "keep"（断线后重评）：断线不是新回合，轮到的仍是在线真人就保留他原有
-   *   的期限（缺记录或记录属于别人时从现在起算一个，不应发生）；轮到的是
-   *   断线座位就清掉期限，由自动行动接管。
-   * - "restart"（重连后，规格 223 到 227 行：四个限时阶段都受 30 秒期限
-   *   约束）：轮到重连的这位真人就从重连时刻起给他排一个新的 30 秒期限
-   *   ——断线期间他的期限已被清掉交给托管，收回了控制权就要重新计时；
-   *   轮到别人时连定时器都不动，期限原样保留。
-   * 单人加 AI 不计时；AI 和断线真人由自动行动接管，不排期限。
-   * 每次先取消旧的定时器再判断，同一房间同一时间至多一个期限定时器。
-   */
-  function scheduleTurnDeadline(
-    room: Room,
-    policy: TurnDeadlinePolicy,
-    player?: RoomPlayer,
-  ): void {
-    const current = currentTurnPlayer(room);
-    if (policy === "restart" && current !== player) {
-      // 轮到的不是重连的这位：期限和定时器都原样保留
-      return;
-    }
-    room.cancelTurnDeadlineTimer();
-    if (!turnDeadlineEligible(room, current)) {
-      // 不计时：清掉上一回合可能残留的期限记录
-      room.turnDeadline = undefined;
-      return;
-    }
-    const newTurn =
-      policy === "new_turn" && firstPlayerView(room)?.phase === "awaiting_play";
-    if (
-      newTurn ||
-      policy === "restart" ||
-      room.turnDeadline === undefined ||
-      room.turnDeadline.playerId !== current.playerId
-    ) {
-      startTurnDeadline(room, current);
-    }
-    armTurnDeadlineTimer(room, current);
-  }
-
-  /** 轮到谁：对局不在进行中、已结束或座位不存在时是 undefined */
-  function currentTurnPlayer(room: Room): RoomPlayer | undefined {
-    const match = room.match;
-    if (room.state !== "match" || match === undefined) {
-      return undefined;
-    }
-    const view = firstPlayerView(room);
-    // 响应窗口不计时：期限在窗口结束、下一位玩家可以行动之后才开始
-    if (
-      view === undefined ||
-      view.phase === "finished" ||
-      view.phase === "response_window"
-    ) {
-      return undefined;
-    }
-    return room.players.find(
-      (player) => player.playerId === view.currentPlayerId,
-    );
-  }
-
-  /** 回合期限到点：按当前阶段代为提交，走和真人完全相同的提交路径 */
-  function runTurnDeadline(
-    room: Room,
-    player: RoomPlayer,
-    deadlineAt: number,
-  ): void {
-    const match = room.match;
-    if (
-      room.state !== "match" ||
-      match === undefined ||
-      room.turnDeadline?.at !== deadlineAt
-    ) {
-      // 对局已结束或期限已被别的状态变化取代：什么都不做
-      return;
-    }
-    // 这个回合的期限已经用掉：即使代作后仍轮到他，也不再重新计时
-    room.turnDeadline.actedOnTimeout = true;
-    const view = getView(match, player.playerId);
-    if (view.phase === "awaiting_play") {
-      // 等待出牌期限到点：代为摸一张；摸到能出的牌也不出，紧接着放弃出牌
-      const result = commitAction(ctx, room, player.playerId, {
-        type: "draw",
-      });
-      const after =
-        result.ok && room.match !== undefined
-          ? getView(room.match, player.playerId)
-          : undefined;
-      if (after?.phase === "awaiting_play_drawn") {
-        commitAction(ctx, room, player.playerId, { type: "keep_drawn" });
-      }
-      return;
-    }
-    const action = defaultActionForPhase(match, player.playerId, view);
-    if (action !== null) {
-      commitAction(ctx, room, player.playerId, action);
-      return;
-    }
-    // 其余阶段（响应窗口等）没有默认动作：什么都不做，期限视为已耗尽
+    scheduleWindowTimerIfNeeded(ctx, room);
+    scheduleAutoActionIfNeeded(ctx, room);
+    scheduleTurnDeadline(ctx, room, "new_turn");
   }
 
   /** 真人的对局动作：从连接反查房间，成功广播新快照，失败只回发给发信人 */
@@ -1270,8 +814,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     appendEvents(room, getOpeningEvents(match));
     touchRoom(room);
     // 先重排定时器再广播：开局快照就要带起始玩家的回合截止时间
-    scheduleAutoActionIfNeeded(room);
-    scheduleTurnDeadline(room, "new_turn");
+    scheduleAutoActionIfNeeded(ctx, room);
+    scheduleTurnDeadline(ctx, room, "new_turn");
     broadcastSnapshot(ctx, room);
   }
 
