@@ -12,7 +12,6 @@ import {
   stackBlockedHint,
   swapTargetControl,
 } from "./matchControls";
-import { unoBadgeSeats } from "./unoBadge";
 
 // 操作区与手牌的控制量（MatchTable 拆分第一段）：把「调用一批纯函数算手牌
 // 状态和各类按钮」打包成一个 hook，返回一个对象；无状态，每次渲染重算。
@@ -51,8 +50,6 @@ export function useMatchControls(
   // 响应窗口（issue #16 跳牌）：窗口期间的等待提示；只有可跳的窗口才有，
   // 未连接时不显示（催促让位给连接状态提示）
   const windowHint = responseWindowHint(match, meId, connected);
-  // 只剩一张牌的玩家：座位牌上显示 UNO 标记（含我；对局结束后消失，issue #13）
-  const unoBadges = unoBadgeSeats(match);
   return {
     cardStates,
     controls,
@@ -66,6 +63,5 @@ export function useMatchControls(
     callUno,
     catchUno,
     windowHint,
-    unoBadges,
   };
 }

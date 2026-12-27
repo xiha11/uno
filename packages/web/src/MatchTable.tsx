@@ -1,15 +1,12 @@
 import { Fragment, useEffect, useState } from "react";
 import type { Color, MatchEvent, MatchView } from "@uno/client-core";
 import CardFace, { ColorShape } from "./CardFace";
-import DirectionArrow from "./DirectionArrow";
+import CenterTable from "./CenterTable";
 import MatchErrorHint from "./MatchErrorHintView";
-import { computeSeatPositions } from "./tableSeats";
 import RecentActions from "./RecentActions";
+import SeatLayer from "./SeatLayer";
 import { nicknameOf, type NicknameEntry } from "./describeEvent";
 import { COLOR_NAMES } from "./cardFaceLabel";
-import { turnBadge } from "./matchControls";
-import { hostBadge } from "./seatBadges";
-import { turnTimer } from "./turnTimer";
 import { useMatchAnimations } from "./useMatchAnimations";
 import { useMatchControls } from "./useMatchControls";
 import { useRoomStore } from "./roomStore";
@@ -87,11 +84,7 @@ export default function MatchTable({
     callUno,
     catchUno,
     windowHint,
-    unoBadges,
   } = useMatchControls(match, meId, { stacking, connected });
-  // 回合计时（issue #9）：client-core 每秒更新的剩余毫秒数；null 表示不计时
-  const turnRemainingMs = useRoomStore((state) => state.turnRemainingMs);
-  const turnTimerView = turnTimer(turnRemainingMs);
   // 本地操作提示：点不能出的牌、没轮到等，短暂显示后自动消失
   const [hint, setHint] = useState<string | undefined>(undefined);
   // 服务器拒绝（前端修复五）：由 MatchErrorHint 显示在操作区（手牌和按钮
@@ -99,8 +92,6 @@ export default function MatchTable({
   // 错误（unoClient.ts 桥接），提示随之不再渲染。key 用文案：新错误（哪怕
   // 文案相同之后又来一条不同的）重挂载、重新计时
   const serverError = useRoomStore((state) => state.error);
-  // 我的座位下标不在座位列表时（正常不会发生）按 0 处理，保证布局函数拿到合法输入
-  const myIndex = match.players.findIndex((seat) => seat.playerId === meId);
 
   useEffect(() => {
     if (hint === undefined) {
@@ -151,173 +142,27 @@ export default function MatchTable({
     showHint("这张牌现在不能出");
   }
 
-  const nicknameById = new Map(
-    nicknames.map((entry) => [entry.playerId, entry.nickname]),
-  );
-  // 托管中的玩家（issue #17）：座位牌上显示「托管中」（真人断线由 AI 代替决策，
-  // 重连后消失；快照的 seats 带标记，AI 座位恒为 false）
-  const takeoverIds = new Set(
-    nicknames
-      .filter((entry) => entry.takeover === true)
-      .map((entry) => entry.playerId),
-  );
-  // 当前颜色是 null 表示有人在选颜色（万能牌/+4 已打出、颜色未定），界面显示「待选择」
-  const currentColor = match.currentColor;
-  const positions = computeSeatPositions(
-    match.players.length,
-    myIndex < 0 ? 0 : myIndex,
-    match.direction,
-  );
-
   return (
     <section className={styles.matchTable} aria-label="牌桌">
       {events !== undefined && (
         <RecentActions events={events} nicknames={nicknames} meId={meId} />
       )}
       <div className={styles.table}>
-        <div className={styles.seatLayer}>
-          {match.players.map((seat, index) => {
-            const position = positions[index];
-            if (position === undefined) {
-              return null;
-            }
-            const isMe = seat.playerId === meId;
-            const isCurrent = seat.playerId === match.currentPlayerId;
-            // 房主标记（本次任务）：和大厅座位列表一致的「房主」徽章；
-            // 房主转移后跟最新快照走，判定见 seatBadges.hostBadge
-            const host = hostBadge(seat.playerId, hostPlayerId);
-            // 当前玩家的回合标记：轮到我是「轮到你出牌」，别人是「出牌中」；
-            // 未连接时不显示（快照可能已过期，判定见 matchControls.turnBadge）
-            const seatBadge = turnBadge(match, seat.playerId, {
-              meId,
-              connected,
-            });
-            const handCount = isMe ? match.hand.length : seat.handCount;
-            const name = isMe
-              ? "我"
-              : (nicknameById.get(seat.playerId) ?? "未知玩家");
-            return (
-              <div
-                key={seat.playerId}
-                className={[
-                  styles.seat,
-                  isMe ? styles.mySeat : "",
-                  isCurrent ? styles.currentSeat : "",
-                ]
-                  .filter(Boolean)
-                  .join(" ")}
-                style={{
-                  left: `${position.xPercent}%`,
-                  top: `${position.yPercent}%`,
-                }}
-              >
-                <span className={styles.seatName}>{name}</span>
-                <span className={styles.seatHandCount}>
-                  手牌 {handCount} 张
-                </span>
-                {/* 房主（本次任务）：与大厅一致的胶囊徽章，排在状态标记之前 */}
-                {host !== undefined && (
-                  <span className={styles.hostBadge}>{host.text}</span>
-                )}
-                {/* 只剩一张牌的玩家（含我）：文字加感叹号，不只靠颜色区分（issue #13） */}
-                {unoBadges.has(seat.playerId) && (
-                  <span className={styles.unoBadge}>UNO!</span>
-                )}
-                {/* 托管中（issue #17）：真人断线由 AI 代替决策；徽章样式沿用
-                    待摸徽章的警示配色（.drawPendingBadge） */}
-                {takeoverIds.has(seat.playerId) && (
-                  <span className={styles.drawPendingBadge}>托管中</span>
-                )}
-                {isCurrent && seatBadge !== undefined && (
-                  <span className={styles.turnBadge}>{seatBadge}</span>
-                )}
-                {/* 回合计时（issue #9）：轮到玩家的剩余秒数；醒目档文字加
-                    「仅剩」并加粗，不只靠颜色（不计时或未连接时不渲染——
-                    断线期间没有新快照，继续倒数会误导） */}
-                {isCurrent && connected && turnTimerView !== undefined && (
-                  <span
-                    className={
-                      turnTimerView.urgent
-                        ? `${styles.turnTimer} ${styles.turnTimerUrgent}`
-                        : styles.turnTimer
-                    }
-                  >
-                    {turnTimerView.label}
-                  </span>
-                )}
-                {/* +2/+4 的被迫摸牌：被指到的就是当前玩家，所有人可见（接受按钮在下方操作区，见 drawControl） */}
-                {isCurrent && match.pendingDraw !== undefined && (
-                  <span className={styles.drawPendingBadge}>
-                    待摸 {match.pendingDraw.count} 张
-                  </span>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        <div className={styles.center}>
-          <div className={styles.pile}>
-            {/* 出牌到位动画的包装层：played 事件每来一次换一次 key 重挂载重播，
-                从出牌者的方向滑入（方向 class 只有四种，见样式 playedCardFrom_*） */}
-            <div
-              key={playedEpoch}
-              className={[
-                styles.playedCard,
-                playedEpoch > 0 ? styles[`playedCardFrom_${playedFrom}`] : "",
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            >
-              <CardFace
-                card={match.discardTop}
-                size="discard"
-                chosenColor={currentColor ?? undefined}
-              />
-            </div>
-            <p className={styles.pileLabel}>弃牌堆</p>
-          </div>
-          <div className={styles.pile}>
-            <div className={styles.drawPileBack} aria-hidden="true" />
-            <p className={styles.pileLabel}>
-              摸牌堆 <strong>{match.drawPileCount}</strong> 张
-            </p>
-          </div>
-          <div className={styles.centerInfo}>
-            {currentColor === null ? (
-              <p className={styles.infoText}>当前颜色：待选择</p>
-            ) : (
-              <>
-                <div
-                  className={[
-                    styles.currentColor,
-                    styles[`currentColor_${currentColor}`],
-                  ].join(" ")}
-                >
-                  <ColorShape color={currentColor} />
-                </div>
-                <p className={styles.infoText}>
-                  当前颜色：{COLOR_NAMES[currentColor]}
-                </p>
-              </>
-            )}
-            <DirectionArrow
-              key={flipEpoch}
-              forward={match.direction === "forward"}
-              flip={flipEpoch > 0}
-            />
-            <p className={styles.infoText}>
-              出牌方向：
-              {match.direction === "forward" ? "正向" : "反向"}
-            </p>
-            {/* 被迫摸牌（+2/+4 结算中），所有人可见；与座位牌上的徽章一致 */}
-            {match.pendingDraw !== undefined && (
-              <p className={styles.pendingDrawText}>
-                待摸 <strong>{match.pendingDraw.count}</strong> 张
-              </p>
-            )}
-          </div>
-        </div>
+        {/* 座位层（拆分第二段）：位置、徽章与回合计时都自算，回合剩余时间
+            自己订阅 store；中央区（拆分第二段）：只收对局和三个动画状态 */}
+        <SeatLayer
+          match={match}
+          meId={meId}
+          hostPlayerId={hostPlayerId}
+          nicknames={nicknames}
+          connected={connected}
+        />
+        <CenterTable
+          match={match}
+          playedEpoch={playedEpoch}
+          playedFrom={playedFrom}
+          flipEpoch={flipEpoch}
+        />
       </div>
 
       {/* 操作区（issue #19 布局整理）：中央牌桌与手牌之间，固定最小高度占位
