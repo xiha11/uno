@@ -4,12 +4,13 @@ import {
   type MatchAction,
   type MatchResult,
 } from "@uno/shared";
+import { scheduleLobbyGraceTimer } from "./presence.js";
+import type { Room, RoomContext } from "./roomTypes.js";
 import {
   appendEvents,
   broadcastSnapshot,
   firstPlayerView,
 } from "./snapshot.js";
-import type { Room, RoomContext } from "./roomTypes.js";
 
 // 对局动作的提交与落账：真人动作和服务器推进（AI、托管、超时代作、
 // 响应窗口到期结算）共用的提交路径。空闲定时器的重排不在这一层：
@@ -55,7 +56,7 @@ export function applyMatchResult(
     // 对局结束时仍断线的真人按大厅处理：排保留定时器，到期移出
     for (const player of room.players) {
       if (!player.isAi && player.session === undefined) {
-        ctx.scheduleLobbyGraceTimer(room, player);
+        scheduleLobbyGraceTimer(ctx, room, player);
       }
     }
   }
