@@ -100,8 +100,12 @@ export interface Room {
 /** 什么时候开新期限：三种排期限的调用点只在这一处不同 */
 export type TurnDeadlinePolicy = "new_turn" | "keep" | "restart";
 
-// 协议错误文案。其余文案仍在 rooms.ts，第三段随 membership 搬走后归拢到这里。
+// 协议错误文案。跨模块使用的归拢到这里（INVALID_MESSAGE_TEXT 由 rooms.ts
+// 再导出给通路层）；只对局入口用的文案是 membership.ts / matchEntry.ts
+// 的私有常量，不归拢。
 
+/** 非法消息的固定文案；通路层（connection.ts、ws.ts）的解码兜底也用它 */
+export const INVALID_MESSAGE_TEXT = "消息格式不正确，已被拒绝";
 export const ROOM_NOT_FOUND_TEXT = "房间码不存在，请检查后重试";
 export const ROOM_EXPIRED_TEXT = "房间因长时间空闲已关闭";
 export const ALREADY_IN_ROOM_TEXT = "你已经在房间里了，请先离开当前房间";
