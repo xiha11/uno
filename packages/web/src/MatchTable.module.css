@@ -107,6 +107,16 @@
   font-weight: 700;
 }
 
+/* 房主标记（本次任务）：和大厅座位列表一致的胶囊徽章（描边式，不用状态
+   标记的底色），对局中房主转移后跟最新快照走（判定见 seatBadges.hostBadge） */
+.hostBadge {
+  padding: 0 0.5em;
+  font-size: 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  opacity: 0.9;
+}
+
 /* 被迫摸牌徽章（+2/+4 结算中，显示在被指到的玩家座位牌上）：醒目的警示色 */
 .drawPendingBadge {
   padding: 0.1em 0.5em;

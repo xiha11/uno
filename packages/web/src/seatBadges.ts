@@ -9,11 +9,24 @@ export interface SeatBadge {
   disconnected?: boolean;
 }
 
+/**
+ * 房主徽章：playerId 是房主时返回「房主」，否则 undefined。
+ * 大厅座位列表、牌桌座位牌与结算名次行共用这一份文案（对局中房主转移后
+ * 界面上跟快照走）。
+ */
+export function hostBadge(
+  playerId: string,
+  hostPlayerId: string,
+): SeatBadge | undefined {
+  return playerId === hostPlayerId ? { text: "房主" } : undefined;
+}
+
 /** 一个座位该显示的徽章，按 房主 → 我 → AI → 托管中 → 连接中断 排列 */
 export function seatBadges(seat: RoomSeat, room: RoomSnapshot): SeatBadge[] {
   const badges: SeatBadge[] = [];
-  if (seat.playerId === room.hostPlayerId) {
-    badges.push({ text: "房主" });
+  const host = hostBadge(seat.playerId, room.hostPlayerId);
+  if (host !== undefined) {
+    badges.push(host);
   }
   if (seat.playerId === room.you.playerId) {
     badges.push({ text: "我" });

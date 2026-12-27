@@ -1,11 +1,13 @@
 import type { MatchOutcome } from "@uno/client-core";
 import { nicknameOf, type NicknameEntry } from "./describeEvent";
 import { sortRankings } from "./matchRankings";
+import { hostBadge } from "./seatBadges";
 import appStyles from "./App.module.css";
 import styles from "./MatchResult.module.css";
 
 // 结算页（issue #7 / #19）：对局结束后显示获胜者和名次。
-// 名次只给昵称和剩余张数，不显示任何手牌内容（规格 #91）。
+// 名次只给昵称和剩余张数，不显示任何手牌内容（规格 #91）；
+// 名次行上房主带和大厅一致的「房主」徽章（本次任务，判定见 seatBadges.hostBadge）。
 // 「再来一局」只有房主能点（服务器还会再校验一次）；非房主看到等待提示。
 // 按钮的可用性由房间页传入（在途保护、连接状态），这里只负责展示。
 
@@ -16,6 +18,8 @@ interface MatchResultProps {
   nicknames: ReadonlyArray<NicknameEntry>;
   /** 我自己的 playerId，决定获胜者行的「你 / 昵称」 */
   meId: string;
+  /** 房主的 playerId（房间快照的 hostPlayerId）：名次行上标记房主 */
+  hostPlayerId: string;
   /** 我是不是房主（room.you.playerId === room.hostPlayerId） */
   isHost: boolean;
   /** 「再来一局」不可用（提交在途或未连接）；undefined 表示可用 */
@@ -30,6 +34,7 @@ export default function MatchResult({
   result,
   nicknames,
   meId,
+  hostPlayerId,
   isHost,
   rematchDisabled,
   onRematch,
@@ -59,6 +64,9 @@ export default function MatchResult({
               <span className={styles.rankName}>
                 {nicknameOf(entry.playerId, nicknames)}
               </span>
+              {hostBadge(entry.playerId, hostPlayerId) !== undefined && (
+                <span className={styles.hostBadge}>房主</span>
+              )}
               <span className={styles.rankHandCount}>
                 剩余 {entry.handCount} 张
               </span>
