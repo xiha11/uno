@@ -1,5 +1,7 @@
 // 房间与大厅的共享常量：服务器和客户端都要用同一份定义，改一处两端同时生效。
 
+import { MAX_PLAYERS } from "./match.js";
+
 /** 房间码字符集：大写字母和数字去掉 0、O、1、I，共 32 个 */
 export const ROOM_CODE_CHARSET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -17,3 +19,9 @@ export const RANDOM_NICKNAME_PREFIX = "玩家";
  * 判断人数不足时也显示同一句话，两处必须一字不差。
  */
 export const NOT_ENOUGH_PLAYERS_TEXT = "至少需要 2 名玩家才能开始";
+
+/**
+ * 房间已满的文案：服务器作为错误消息下发给客户端显示。座位数由
+ * MAX_PLAYERS 生成，座位上限改动时文案自动跟着变。
+ */
+export const ROOM_FULL_TEXT = `房间已满（最多 ${MAX_PLAYERS} 个座位）`;

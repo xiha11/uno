@@ -6,6 +6,7 @@ import {
   RANDOM_NICKNAME_PREFIX,
   ROOM_CODE_CHARSET,
   ROOM_CODE_LENGTH,
+  ROOM_FULL_TEXT,
   type ClientMessage,
   type CreateRoomMessage,
   type ErrorMessageCode,
@@ -124,7 +125,6 @@ const CREDENTIAL_CHARSET = "0123456789abcdef";
 /** 非法消息的固定文案；通路层（connection.ts、ws.ts）的解码兜底也用它 */
 export const INVALID_MESSAGE_TEXT = "消息格式不正确，已被拒绝";
 const ROOM_NOT_FOUND_TEXT = "房间码不存在，请检查后重试";
-const ROOM_FULL_TEXT = "房间已满（最多 8 个座位）";
 const NOT_HOST_TEXT = "只有房主可以这样做";
 const ROOM_EXPIRED_TEXT = "房间因长时间空闲已关闭";
 const NOT_IN_LOBBY_TEXT = "只有在大厅里才能这样做";

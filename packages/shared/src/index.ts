@@ -60,4 +60,5 @@ export {
   RANDOM_NICKNAME_PREFIX,
   ROOM_CODE_CHARSET,
   ROOM_CODE_LENGTH,
+  ROOM_FULL_TEXT,
 } from "./constants.js";
