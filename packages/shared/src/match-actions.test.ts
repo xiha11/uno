@@ -23,6 +23,18 @@ const HOUSE_RULES = { stacking: false, sevenZero: false, jumpIn: false };
 /** 房规「叠加」开启：叠加相关的用例和整局回归都用它 */
 const STACKING_ON = { stacking: true, sevenZero: false, jumpIn: false };
 
+/** 叠加开启的两人对局：叠加各节共用的夹具 */
+function stackingMatch(seed: number): Match {
+  return createMatch({
+    seed,
+    houseRules: STACKING_ON,
+    players: [
+      { playerId: "p1", isAi: false },
+      { playerId: "p2", isAi: false },
+    ],
+  });
+}
+
 function twoPlayerMatch(seed: number): Match {
   return createMatch({
     seed,
@@ -2193,18 +2205,6 @@ describe("整局扫描", () => {
 // 种子都是一次性脚本枚举出来的（已删），每个用例的局面和手算写在注释里。
 
 describe("房规叠加：+2 与 stack 动作", () => {
-  /** 叠加开启的两人对局 */
-  function stackingMatch(seed: number): Match {
-    return createMatch({
-      seed,
-      houseRules: { stacking: true, sevenZero: false, jumpIn: false },
-      players: [
-        { playerId: "p1", isAi: false },
-        { playerId: "p2", isAi: false },
-      ],
-    });
-  }
-
   // 种子 103：首张 yellow-5-1（方向 forward，p1 先手），p1 手里有同色的
   // yellow-draw_two-1 和 green-draw_two-2。开启叠加后 +2 落地不再让下一位
   // 摸牌，而是让下一位进入等待摸牌回应（累计 2）。
@@ -2550,18 +2550,6 @@ describe("房规叠加：+2 与 stack 动作", () => {
 });
 
 describe("房规叠加：+4", () => {
-  /** 叠加开启的两人对局 */
-  function stackingMatch(seed: number): Match {
-    return createMatch({
-      seed,
-      houseRules: { stacking: true, sevenZero: false, jumpIn: false },
-      players: [
-        { playerId: "p1", isAi: false },
-        { playerId: "p2", isAi: false },
-      ],
-    });
-  }
-
   // 种子 12：p1 出 wild_draw_four-4 选蓝色后，p2 手里有 yellow-draw_two-1
   // （还有 blue-draw_two-1）——顶牌是 +4，+2 不能接 +4；p2 手里没有 +4，
   // 合法动作只有质疑和接受摸牌。
@@ -2696,18 +2684,6 @@ describe("房规叠加：+4", () => {
 });
 
 describe("房规叠加：叠加链上的质疑", () => {
-  /** 叠加开启的两人对局 */
-  function stackingMatch(seed: number): Match {
-    return createMatch({
-      seed,
-      houseRules: { stacking: true, sevenZero: false, jumpIn: false },
-      players: [
-        { playerId: "p1", isAi: false },
-        { playerId: "p2", isAi: false },
-      ],
-    });
-  }
-
   /**
    * 构造叠加链：p1 出 wild_draw_four-4、选 previousColor 颜色，p2 用
    * wild_draw_four-3 叠加并选 green，返回轮到 p1 质疑的对局。
@@ -2849,18 +2825,6 @@ describe("房规叠加：最后一张 +4", () => {
   // 最后一张 +4 的种子（一次性扫描，脚本已删；叠加配对修复后重扫——修复改变
   // 了叠加链的走向，修复前用的种子 7 在「能出就出」策略下走不到目标局面了）
   const LAST_PLUS_FOUR_SEED = 87;
-
-  /** 叠加开启的两人对局 */
-  function stackingMatch(seed: number): Match {
-    return createMatch({
-      seed,
-      houseRules: { stacking: true, sevenZero: false, jumpIn: false },
-      players: [
-        { playerId: "p1", isAi: false },
-        { playerId: "p2", isAi: false },
-      ],
-    });
-  }
 
   /** 用「能出就出」策略驱动到 p1 手里只剩一张 +4 且轮到他（种子一次性扫描） */
   function driveToLastPlusFour(seed: number): { match: Match; cardId: string } {
