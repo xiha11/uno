@@ -7,19 +7,14 @@ import {
   ROOM_FULL_TEXT,
   type ClientMessage,
   type CreateRoomMessage,
-  type ErrorMessageCode,
   type IllegalActionReason,
   type JoinRoomMessage,
   type Match,
   type MatchAction,
-  type MatchEvent,
   type MatchResult,
   type MatchView,
   type ReconnectMessage,
   type RemoveSeatMessage,
-  type RoomSeat,
-  type RoomSnapshot,
-  type RoomSnapshotMessage,
   type SetHouseRulesMessage,
   createMatch,
   expireResponseWindow,
@@ -34,12 +29,24 @@ import type { Clock, Session } from "./connection.js";
 import type { RandomSource } from "./random.js";
 import { resolveNickname } from "./rooms/nickname.js";
 import type {
-  DisconnectTimerKind,
   Room,
   RoomContext,
   RoomPlayer,
   TurnDeadlinePolicy,
 } from "./rooms/roomTypes.js";
+import {
+  appendEvents,
+  broadcastSnapshot,
+  firstPlayerView,
+  sendError,
+} from "./rooms/snapshot.js";
+import {
+  cancelAutoActionTimers,
+  cancelAutoActionTimersForSeat,
+  cancelDisconnectTimers,
+  cancelDisconnectTimersForSeat,
+  guardTimerCallback,
+} from "./rooms/timerOps.js";
 
 // 房间：建房、加入、离开、移除座位、房主转移、断线、空闲过期删除。
 // 房间逻辑独立于通路（connection.ts）：createProtocolServer 调用
@@ -225,84 +232,6 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
   }
 
-  function sendError(
-    session: Session,
-    code: ErrorMessageCode,
-    message: string,
-  ): void {
-    session.send({ type: "error", code, message });
-  }
-
-  function buildSnapshot(room: Room, viewer: RoomPlayer): RoomSnapshot {
-    const snapshot: RoomSnapshot = {
-      roomCode: room.code,
-      state: room.state,
-      hostPlayerId: room.hostPlayerId,
-      seats: room.players.map((player): RoomSeat => ({
-        playerId: player.playerId,
-        nickname: player.nickname,
-        isAi: player.isAi,
-        connected: player.isAi || player.session !== undefined,
-        // 托管＝对局中断线的真人座位：断线即接管、重连即收回，由在线状态
-        // 推导所以永远不会漏改；大厅/结算里的断线座位按大厅规则保留，不标托管
-        takeover:
-          room.state === "match" &&
-          !player.isAi &&
-          player.session === undefined,
-      })),
-      houseRules: { ...room.houseRules },
-      you: { playerId: viewer.playerId },
-    };
-    if (
-      (room.state === "match" || room.state === "result") &&
-      room.match !== undefined
-    ) {
-      // 对局视图按收件人过滤：自己的手牌完整可见，别人只有张数；结算里继续带（含 result）
-      snapshot.match = getView(room.match, viewer.playerId);
-    }
-    return snapshot;
-  }
-
-  /** 状态变化后向房间里每位真人下发各自过滤后的快照；AI 没有连接，收不到 */
-  function broadcastSnapshot(room: Room): void {
-    for (const player of room.players) {
-      const message: RoomSnapshotMessage = {
-        type: "room_snapshot",
-        room: buildSnapshot(room, player),
-        // 每条快照都带服务器时间，客户端据此校准时钟
-        serverTime: clock.now(),
-        // 本回合的截止时间；不计时（大厅、单人加 AI、轮到 AI 或断线真人、
-        // 期限已用于到期代作）时是 null
-        turnDeadline:
-          room.turnDeadline !== undefined && !room.turnDeadline.actedOnTimeout
-            ? room.turnDeadline.at
-            : null,
-        // 响应窗口的截止时间（开窗时刻 + 开窗那一刻定下的时长）；
-        // 没有响应窗口时是 null
-        windowDeadline:
-          room.responseWindow !== undefined
-            ? room.responseWindow.at + room.responseWindow.timeoutMs
-            : null,
-      };
-      // 对局事件随快照下发：发给本人后清掉他的积压队列
-      if (room.match !== undefined && player.pendingEvents.length > 0) {
-        message.events = player.pendingEvents;
-        player.pendingEvents = [];
-      }
-      player.session?.send(message);
-    }
-  }
-
-  /** 这次对局状态变化产生的事件，记到每位玩家的名下，等下次广播随快照带走 */
-  function appendEvents(room: Room, events: MatchEvent[]): void {
-    if (events.length === 0) {
-      return;
-    }
-    for (const player of room.players) {
-      player.pendingEvents.push(...events);
-    }
-  }
-
   /** 解绑只在「这条连接当前绑定的就是本房间」时做，绝不解掉别的房间的绑定 */
   function unbind(room: Room, session: Session): void {
     if (sessionRooms.get(session) === room) {
@@ -357,91 +286,6 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     return room.players.find((current) => current.session === session);
   }
 
-  /** 取消这个房间里所有自动行动定时器（重排前、房间删除、玩家变动时调用） */
-  function cancelAutoActionTimers(room: Room): void {
-    for (const timer of room.autoActionTimers) {
-      timer.cancel();
-    }
-    room.autoActionTimers = [];
-  }
-
-  /**
-   * 按座位取消登记列表里的定时器（自动行动、断线两套「按座位取消」共用的
-   * 写法）：shouldCancel 命中的定时器取消并从列表移除，其余保留原顺序。
-   */
-  function cancelTimers<T extends { cancel: () => void }>(
-    timers: T[],
-    shouldCancel: (timer: T) => boolean,
-  ): T[] {
-    const remaining: T[] = [];
-    for (const timer of timers) {
-      if (shouldCancel(timer)) {
-        timer.cancel();
-      } else {
-        remaining.push(timer);
-      }
-    }
-    return remaining;
-  }
-
-  /**
-   * 取消一个座位名下的自动行动定时器（重连收回控制权时调用）：
-   * 座位回到真人自己手里后，不再替他自动行动；其他座位的定时器保留。
-   */
-  function cancelAutoActionTimersForSeat(room: Room, player: RoomPlayer): void {
-    room.autoActionTimers = cancelTimers(
-      room.autoActionTimers,
-      (timer) => timer.player === player,
-    );
-  }
-
-  /** 取消这个房间里所有断线相关定时器（开局重排、房间删除时调用） */
-  function cancelDisconnectTimers(room: Room): void {
-    for (const timer of room.disconnectTimers) {
-      timer.cancel();
-    }
-    room.disconnectTimers = [];
-  }
-
-  /**
-   * 取消一个座位名下的断线定时器；kind 省略时取消全部用途。
-   * 重连收回控制权、座位被移出时调用；其他座位的定时器保留。
-   */
-  function cancelDisconnectTimersForSeat(
-    room: Room,
-    player: RoomPlayer,
-    kind?: DisconnectTimerKind,
-  ): void {
-    room.disconnectTimers = cancelTimers(
-      room.disconnectTimers,
-      (timer) =>
-        timer.player === player && (kind === undefined || timer.kind === kind),
-    );
-  }
-
-  /**
-   * 定时器回调的异常防护（六个定时器回调共用的写法）：吞掉异常并记日志
-   * （带房间码和用途），不允许异常冒出定时器带崩整个服务器进程。
-   * onCaught 在记日志后执行（自动行动回调用它走失败重试/回退），它自己
-   * 再抛出的异常不做防护，与原先各回调的写法一致。
-   */
-  function guardTimerCallback(
-    room: Room,
-    purpose: string,
-    fn: () => void,
-    onCaught?: () => void,
-  ): void {
-    try {
-      fn();
-    } catch (error) {
-      console.error(
-        `[uno-server] 房间 ${room.code} 的${purpose}抛出异常`,
-        error,
-      );
-      onCaught?.();
-    }
-  }
-
   /**
    * 大厅/结算断线：给座位排保留定时器，到期等同主动离开（移出座位，
    * 他是房主则按现有的离开规则转移房主）。重复排时先取消旧的，
@@ -486,7 +330,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
           return;
         }
         room.hostPlayerId = earliestHuman.playerId;
-        broadcastSnapshot(room);
+        broadcastSnapshot(ctx, room);
       });
     }, lobbyDisconnectGraceMs);
     room.disconnectTimers.push({ player, kind: "host_transfer", cancel });
@@ -575,7 +419,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (byPlayerAction) {
       touchRoom(room);
     }
-    broadcastSnapshot(room);
+    broadcastSnapshot(ctx, room);
   }
 
   function handleLeaveRoom(session: Session): void {
@@ -614,7 +458,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     // 断线是服务器侧的状态变化，不是真人操作：不重排空闲定时器
     scheduleAutoActionIfNeeded(room);
     scheduleTurnDeadline(room, "keep");
-    broadcastSnapshot(room);
+    broadcastSnapshot(ctx, room);
   }
 
   /**
@@ -631,7 +475,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     unbind(room, session);
     // 断线是服务器侧的状态变化，不是真人操作：不重排空闲定时器
     scheduleLobbyGraceTimer(room, player);
-    broadcastSnapshot(room);
+    broadcastSnapshot(ctx, room);
   }
 
   function handleRemoveSeat(
@@ -695,7 +539,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     };
     room.players.push(player);
     touchRoom(room);
-    broadcastSnapshot(room);
+    broadcastSnapshot(ctx, room);
   }
 
   /** 设置房规：仅房主、仅大厅；成功后更新房规并广播快照 */
@@ -717,7 +561,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       jumpIn: message.houseRules.jumpIn,
     };
     touchRoom(room);
-    broadcastSnapshot(room);
+    broadcastSnapshot(ctx, room);
   }
 
   /** 房间码去掉首尾空白、转大写后必须是 4 个合法字符 */
@@ -770,7 +614,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     sessionRooms.set(session, room);
     touchRoom(room);
     session.send({ type: "room_joined", credential: player.credential });
-    broadcastSnapshot(room);
+    broadcastSnapshot(ctx, room);
   }
 
   function handleJoinRoom(message: JoinRoomMessage, session: Session): void {
@@ -813,7 +657,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     sessionRooms.set(session, room);
     touchRoom(room);
     session.send({ type: "room_joined", credential: player.credential });
-    broadcastSnapshot(room);
+    broadcastSnapshot(ctx, room);
   }
 
   /**
@@ -868,7 +712,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     // 重连的第一份快照不带事件：断线期间积攒的旧事件随重连清掉，界面以
     // 快照为准（其他人照常在这次广播里拿到各自的积压事件）
     player.pendingEvents = [];
-    broadcastSnapshot(room);
+    broadcastSnapshot(ctx, room);
   }
 
   /**
@@ -921,7 +765,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     scheduleWindowTimerIfNeeded(room);
     scheduleAutoActionIfNeeded(room);
     scheduleTurnDeadline(room, "new_turn");
-    broadcastSnapshot(room);
+    broadcastSnapshot(ctx, room);
   }
 
   /**
@@ -992,16 +836,6 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (result.ok) {
       applyMatchResult(room, result);
     }
-  }
-
-  /** 用第一位玩家的视角取当前对局视图（阶段与公共字段对所有玩家一致） */
-  function firstPlayerView(room: Room): MatchView | undefined {
-    const match = room.match;
-    const viewer = room.players[0];
-    if (match === undefined || viewer === undefined) {
-      return undefined;
-    }
-    return getView(match, viewer.playerId);
   }
 
   /**
@@ -1436,7 +1270,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       player.pendingEvents = [];
     }
     touchRoom(room);
-    broadcastSnapshot(room);
+    broadcastSnapshot(ctx, room);
   }
 
   /** 开始对局：仅房主、仅大厅、至少 2 名玩家；对局对象存在房间上 */
@@ -1476,7 +1310,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     // 先重排定时器再广播：开局快照就要带起始玩家的回合截止时间
     scheduleAutoActionIfNeeded(room);
     scheduleTurnDeadline(room, "new_turn");
-    broadcastSnapshot(room);
+    broadcastSnapshot(ctx, room);
   }
 
   return {
