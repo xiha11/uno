@@ -142,4 +142,16 @@ export interface RoomContext {
     action: MatchAction,
     reason: IllegalActionReason,
   ) => void;
+  /**
+   * 大厅/结算断线座位的保留定时器（到期等同主动离开）。对局结束进结算时，
+   * roomMatch 借它给仍断线的真人座位排保留；presence 拆出后 roomMatch
+   * 改为直接 import presence，此字段随之移除。
+   */
+  scheduleLobbyGraceTimer(room: Room, player: RoomPlayer): void;
+  /**
+   * 每次对局状态变化落账之后的重排（响应窗口、自动行动、回合期限），
+   * 由组合根注入；这三个函数反过来依赖 roomMatch 的提交路径，
+   * roomMatch 不能直接 import 它们。
+   */
+  afterMatchChange(room: Room): void;
 }

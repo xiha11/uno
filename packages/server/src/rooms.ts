@@ -11,7 +11,6 @@ import {
   type JoinRoomMessage,
   type Match,
   type MatchAction,
-  type MatchResult,
   type MatchView,
   type ReconnectMessage,
   type RemoveSeatMessage,
@@ -22,12 +21,12 @@ import {
   getView,
   pickAutoColor,
   pickAutoSwapTarget,
-  submitAction,
 } from "@uno/shared";
 import { chooseAiAction } from "./ai.js";
 import type { Clock, Session } from "./connection.js";
 import type { RandomSource } from "./random.js";
 import { resolveNickname } from "./rooms/nickname.js";
+import { applyMatchResult, commitAction } from "./rooms/roomMatch.js";
 import type {
   Room,
   RoomContext,
@@ -204,6 +203,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     unoPendingWindowTimeoutMs,
     jumpInWindowTimeoutMs,
     onAutoActionRejected,
+    // 注入函数：rooms.ts 里的本地函数，供 roomMatch 反向调用
+    scheduleLobbyGraceTimer,
+    afterMatchChange,
   };
 
   function newPlayerId(): string {
@@ -716,56 +718,14 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   }
 
   /**
-   * 把一个对局动作提交给规则引擎并把成功的结果落进房间：
-   * 更新对局、事件记到玩家名下、广播带事件的快照。
-   * 真人动作和服务器推进（AI、托管、超时代作）都走这里；空闲定时器的
-   * 重排只在真人入口 handleMatchAction 做。
-   * 失败返回原因且状态不变；房间不在对局中一律按 wrong_phase 拒绝。
+   * 每次对局状态变化落账之后的重排：响应窗口、自动行动、回合期限，
+   * 经 ctx.afterMatchChange 注入给 roomMatch。开局（handleStartMatch）的
+   * 重排序列和这里不一样（先清窗口和断线定时器），不共用。
    */
-  function commitAction(
-    room: Room,
-    playerId: string,
-    action: MatchAction,
-  ): { ok: false; reason: IllegalActionReason } | { ok: true } {
-    const match = room.match;
-    if (room.state !== "match" || match === undefined) {
-      return { ok: false, reason: "wrong_phase" };
-    }
-    const result = submitAction(match, playerId, action);
-    if (!result.ok) {
-      return result;
-    }
-    applyMatchResult(room, result);
-    return { ok: true };
-  }
-
-  /**
-   * 把规则引擎的成功结果落进房间（commitAction 和响应窗口到期共用）：
-   * 更新对局、事件记到玩家名下、广播带事件的快照。这里不重排空闲定时器：
-   * 调用方既有真人动作（handleMatchAction 自己重排）也有服务器推进
-   * （AI 行动、托管、超时代作、响应窗口到期），只有前者算操作。
-   * 规则引擎进入已结束时房间切到结算，对局对象保留，快照继续带各人的结算视图。
-   */
-  function applyMatchResult(
-    room: Room,
-    result: Extract<MatchResult, { ok: true }>,
-  ): void {
-    room.match = result.match;
-    if (firstPlayerView(room)?.phase === "finished") {
-      room.state = "result";
-      // 对局结束时仍断线的真人按大厅处理：排保留定时器，到期移出
-      for (const player of room.players) {
-        if (!player.isAi && player.session === undefined) {
-          scheduleLobbyGraceTimer(room, player);
-        }
-      }
-    }
-    appendEvents(room, result.events);
-    // 先重排定时器再广播：快照要带本次状态变化之后的回合截止时间
+  function afterMatchChange(room: Room): void {
     scheduleWindowTimerIfNeeded(room);
     scheduleAutoActionIfNeeded(room);
     scheduleTurnDeadline(room, "new_turn");
-    broadcastSnapshot(ctx, room);
   }
 
   /**
@@ -834,7 +794,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
     const result = expireResponseWindow(match);
     if (result.ok) {
-      applyMatchResult(room, result);
+      applyMatchResult(ctx, room, result);
     }
   }
 
@@ -1005,7 +965,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       // 响应窗口和已结束：不回退
       return;
     }
-    commitAction(room, player.playerId, action);
+    commitAction(ctx, room, player.playerId, action);
   }
 
   /**
@@ -1047,7 +1007,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
           handleAutoActionFailure(room, player, isRetry);
           return;
         }
-        const result = commitAction(room, player.playerId, chosen);
+        const result = commitAction(ctx, room, player.playerId, chosen);
         if (!result.ok) {
           runAutoActionFallback(room, player);
           try {
@@ -1194,19 +1154,21 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     const view = getView(match, player.playerId);
     if (view.phase === "awaiting_play") {
       // 等待出牌期限到点：代为摸一张；摸到能出的牌也不出，紧接着放弃出牌
-      const result = commitAction(room, player.playerId, { type: "draw" });
+      const result = commitAction(ctx, room, player.playerId, {
+        type: "draw",
+      });
       const after =
         result.ok && room.match !== undefined
           ? getView(room.match, player.playerId)
           : undefined;
       if (after?.phase === "awaiting_play_drawn") {
-        commitAction(room, player.playerId, { type: "keep_drawn" });
+        commitAction(ctx, room, player.playerId, { type: "keep_drawn" });
       }
       return;
     }
     const action = defaultActionForPhase(match, player.playerId, view);
     if (action !== null) {
-      commitAction(room, player.playerId, action);
+      commitAction(ctx, room, player.playerId, action);
       return;
     }
     // 其余阶段（响应窗口等）没有默认动作：什么都不做，期限视为已耗尽
@@ -1235,7 +1197,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     // 真人发来的对局动作算操作：重排空闲定时器。动作被规则引擎拒绝也算——
     // 他确实在操作；commitAction 内部不再重排（它同样被服务器推进复用）。
     touchRoom(room);
-    const result = commitAction(room, player.playerId, action);
+    const result = commitAction(ctx, room, player.playerId, action);
     if (!result.ok) {
       sendError(
         session,
