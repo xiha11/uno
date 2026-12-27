@@ -14,7 +14,7 @@ export interface TurnTimer {
 }
 
 /**
- * 剩余毫秒数 → 回合计时的显示内容；null 表示该房间不计时（单人加 AI、轮到 AI 等），
+ * 剩余毫秒数 → 回合计时的显示内容；null 表示该房间不计时（单机、轮到 AI 等），
  * 返回 undefined，界面据此不渲染。
  */
 export function turnTimer(remainingMs: number | null): TurnTimer | undefined {

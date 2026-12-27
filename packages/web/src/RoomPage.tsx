@@ -37,7 +37,7 @@ import styles from "./Room.module.css";
 // 被拒的错误（如 not_host、not_enough_players、not_in_result）在此显示，清除时机
 // 沿用现有机制（路由变化、重新提交）；对局中（match 形态）的被拒提示由牌桌
 // 操作区显示、几秒自动消失（前端修复五，见 MatchTable/matchErrorHint）；
-// 被踢/过期/重连清理的提示与回首页在 App 与首页。
+// 移出/过期/重连清理的提示与回首页在 App 与首页。
 
 type CopyState = "idle" | "copied" | "failed";
 

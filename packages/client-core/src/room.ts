@@ -1,9 +1,9 @@
 import {
   ERROR_CODES,
-  type Color,
   type ErrorMessage,
   type HouseRules,
   type KickedMessage,
+  type MatchAction,
   type MatchEvent,
   type RoomSnapshot,
 } from "@uno/shared";
@@ -71,31 +71,13 @@ export interface RoomClient {
   startMatch(): void;
   /** 房主在结算时发起再来一局；服务器校验房主与结算状态，被拒收到错误 */
   rematch(): void;
-  /** 出一张手牌；服务器校验回合与合法性，被拒收到错误（illegal_action） */
-  play(cardId: string): void;
   /**
-   * 叠加：等待摸牌回应阶段出一张 +2/+4 把累计张数转给下一位（叠加房规）；
-   * 服务器校验回合、阶段与这张牌能不能接，被拒收到错误（illegal_action）
+   * 提交一个对局动作：规则引擎的 MatchAction 原样作为消息发出，
+   * 服务器校验回合、阶段与合法性后交给规则引擎，被拒收到错误
+   * （出牌、摸牌、保留、叠加、选颜色、选换牌对象、质疑、接受摸牌、
+   * 报 UNO、抓 UNO 都走这里）
    */
-  stack(cardId: string): void;
-  /** 摸一张牌；摸到能出的牌后服务器进入「等待出摸到的牌」阶段 */
-  draw(): void;
-  /** 打出刚摸到的那张牌；cardId 不是刚摸到的那张会被拒 */
-  playDrawn(cardId: string): void;
-  /** 保留刚摸到的那张牌，回合交给下一位 */
-  keepDrawn(): void;
-  /** 万能牌/+4 落地后选当前颜色；服务器校验阶段与颜色，被拒收到错误 */
-  chooseColor(color: Color): void;
-  /** 接受被 +4 指到的摸牌；服务器校验阶段，被拒收到错误 */
-  acceptDraw(): void;
-  /** 质疑刚才的 +4；只在等待摸牌回应的第一个动作有效，被拒收到错误 */
-  challenge(): void;
-  /** 报 UNO：自己打出倒数第二张牌后的响应窗口内宣告只剩一张；被拒收到错误 */
-  callUno(): void;
-  /** 抓 UNO：窗口出牌者没报 UNO 时抓他，使其罚摸两张；targetPlayerId 是窗口出牌者 */
-  catchUno(targetPlayerId: string): void;
-  /** 选换牌对象：打出 7（7/0 换牌房规）后的等待选择阶段，选出交换手牌的对象 */
-  chooseSwapTarget(targetPlayerId: string): void;
+  submit(action: MatchAction): void;
   /** 房主设置三条房规（完整带上三条的当前值）；仅大厅可改，被拒收到错误 */
   setHouseRules(houseRules: HouseRules): void;
   /** 已保存的对局事件，按发生顺序；离开或被移出后清空，新对局开始时只保留新对局的 */
@@ -109,7 +91,7 @@ export interface RoomClient {
   getRoom(): RoomSnapshot | undefined;
   /**
    * 最近一份快照的回合截止时间戳（服务器时间，毫秒）；
-   * 不计时（大厅、单人加 AI、轮到 AI、响应窗口）或不在房间里时是 null
+   * 不计时（大厅、单机、轮到 AI、响应窗口）或不在房间里时是 null
    */
   getTurnDeadline(): number | null;
   /**
@@ -169,6 +151,11 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
   const roomLostListeners = new Set<() => void>();
   const turnListeners = new Set<(remainingMs: number | null) => void>();
   const linkListeners = new Set<(state: RoomLinkState) => void>();
+
+  // 大厅动作里「只发一个 type」的共用（add_ai / start_match / rematch）
+  function sendBareMessage(type: "add_ai" | "start_match" | "rematch"): void {
+    client.send({ type });
+  }
 
   function notifyRoom(next: RoomSnapshot | undefined): void {
     for (const listener of roomListeners) {
@@ -381,46 +368,16 @@ export function createRoomClient(options: RoomClientOptions): RoomClient {
       client.send({ type: "remove_seat", playerId });
     },
     addAi() {
-      client.send({ type: "add_ai" });
+      sendBareMessage("add_ai");
     },
     startMatch() {
-      client.send({ type: "start_match" });
+      sendBareMessage("start_match");
     },
     rematch() {
-      client.send({ type: "rematch" });
+      sendBareMessage("rematch");
     },
-    play(cardId) {
-      client.send({ type: "play", cardId });
-    },
-    stack(cardId) {
-      client.send({ type: "stack", cardId });
-    },
-    draw() {
-      client.send({ type: "draw" });
-    },
-    playDrawn(cardId) {
-      client.send({ type: "play_drawn", cardId });
-    },
-    keepDrawn() {
-      client.send({ type: "keep_drawn" });
-    },
-    chooseColor(color) {
-      client.send({ type: "choose_color", color });
-    },
-    acceptDraw() {
-      client.send({ type: "accept_draw" });
-    },
-    challenge() {
-      client.send({ type: "challenge" });
-    },
-    callUno() {
-      client.send({ type: "call_uno" });
-    },
-    catchUno(targetPlayerId) {
-      client.send({ type: "catch_uno", targetPlayerId });
-    },
-    chooseSwapTarget(targetPlayerId) {
-      client.send({ type: "choose_swap_target", targetPlayerId });
+    submit(action) {
+      client.send(action);
     },
     setHouseRules(houseRules) {
       client.send({ type: "set_house_rules", houseRules });
