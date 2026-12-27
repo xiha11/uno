@@ -4,7 +4,7 @@ import ActionArea from "./ActionArea";
 import CenterTable from "./CenterTable";
 import HandRow from "./HandRow";
 import RecentActions from "./RecentActions";
-import SeatLayer from "./SeatLayer";
+import SeatLayer, { SeatStrip } from "./SeatLayer";
 import type { NicknameEntry } from "./describeEvent";
 import { useMatchAnimations } from "./useMatchAnimations";
 import { useMatchControls } from "./useMatchControls";
@@ -15,7 +15,8 @@ import styles from "./MatchTable.module.css";
 // 牌桌组件（issue #6 展示 + issue #7/#10/#11 操作 + issue #13 展示项 + #19 动画与桌面布局）：
 // 一份对局视图 + 我的操作。
 // 结构（issue #19 布局整理：满屏高度、内部不滚动，自上而下）：
-// 顶部最近动作一行（固定高，内部滚动显示最近一批事件）→ 桌区（围桌的座位：
+// 顶部最近动作一行（固定高，内部滚动显示最近一批事件）→ 座位条（窄屏才有，
+// 其他玩家的座位牌按行排在牌桌上方，桌面 CSS 隐藏）→ 桌区（围桌的座位：
 // 其他玩家 + 标「我」的桌边位置 + 只剩一张牌的 UNO 标记；中央信息区）→
 // 操作区（中央牌桌与手牌之间，固定最小高占位：选色弹层 + 选换牌对象弹层 +
 // 摸一张 / 打出摸到的牌 + 保留 / 摸 N 张 + 质疑 + UNO! / 抓 UNO，按阶段出现）
@@ -139,6 +140,16 @@ export default function MatchTable({
       {events !== undefined && (
         <RecentActions events={events} nicknames={nicknames} meId={meId} />
       )}
+      {/* 窄屏座位条（手机竖屏适配）：其他玩家的座位牌按行排在牌桌上方，
+          一行放不下 flex-wrap 换行（顺序见 tableSeats.narrowSeatOrder）；
+          桌面用 CSS 隐藏这一条、显示椭圆层里的牌子，像素不动 */}
+      <SeatStrip
+        match={match}
+        meId={meId}
+        hostPlayerId={hostPlayerId}
+        nicknames={nicknames}
+        connected={connected}
+      />
       <div className={styles.table}>
         {/* 座位层（拆分第二段）：位置、徽章与回合计时都自算，回合剩余时间
             自己订阅 store；中央区（拆分第二段）：只收对局和三个动画状态 */}

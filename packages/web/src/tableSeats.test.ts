@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { computeSeatPositions } from "./tableSeats";
+import { computeSeatPositions, narrowSeatOrder } from "./tableSeats";
 
 // 座位布局纯函数的单测：位置百分比是手算值（RX=38、RY=34），
 // 我固定在正下方（x=50、y=84），其余座位按出牌方向绕椭圆均布。
+// 窄屏上方条的排列顺序（narrowSeatOrder）：不含我，从我的下家开始
+// 按出牌方向依次排（与椭圆绕行次序一致）。
 
 function assertAllDistinct(
   positions: ReadonlyArray<{ xPercent: number; yPercent: number }>,
@@ -58,5 +60,61 @@ describe("computeSeatPositions", () => {
     const backward = computeSeatPositions(3, 0, "backward");
     expect(backward[1].xPercent).toBeCloseTo(82.909, 2);
     expect(forward[1].xPercent).toBeCloseTo(17.091, 2);
+  });
+});
+
+describe("narrowSeatOrder", () => {
+  it("3 名玩家、我在座位 0：forward 从下家开始 [1, 2]，backward 反过来 [2, 1]", () => {
+    expect(narrowSeatOrder(3, 0, "forward")).toEqual([1, 2]);
+    expect(narrowSeatOrder(3, 0, "backward")).toEqual([2, 1]);
+  });
+
+  it("2 名玩家：只剩对方一个", () => {
+    expect(narrowSeatOrder(2, 0, "forward")).toEqual([1]);
+    expect(narrowSeatOrder(2, 1, "backward")).toEqual([0]);
+  });
+
+  it("8 名玩家、我在座位 3：forward 绕回我之前 [4..7, 0..2]，backward 相反", () => {
+    expect(narrowSeatOrder(8, 3, "forward")).toEqual([4, 5, 6, 7, 0, 1, 2]);
+    expect(narrowSeatOrder(8, 3, "backward")).toEqual([2, 1, 0, 7, 6, 5, 4]);
+  });
+
+  it("各人数与我所在座位：都不含我、覆盖其余全部座位且互不重复", () => {
+    for (let playerCount = 2; playerCount <= 8; playerCount += 1) {
+      for (let meIndex = 0; meIndex < playerCount; meIndex += 1) {
+        for (const direction of ["forward", "backward"] as const) {
+          const order = narrowSeatOrder(playerCount, meIndex, direction);
+          expect(order).toHaveLength(playerCount - 1);
+          expect(order).not.toContain(meIndex);
+          expect(new Set(order).size).toBe(order.length);
+          for (const seatIndex of order) {
+            expect(seatIndex).toBeGreaterThanOrEqual(0);
+            expect(seatIndex).toBeLessThan(playerCount);
+          }
+        }
+      }
+    }
+  });
+
+  it("顺序与桌面椭圆的绕行次序一致（去掉我之后的座位下标序列）", () => {
+    // 椭圆从我的角度（90°）出发按角度递增（forward）绕行，去掉我之后
+    // 剩余座位的绕行次序应与条内顺序相同
+    const positions = computeSeatPositions(8, 0, "forward");
+    const myAngle = Math.atan2(34, 0); // 我的座位在正下方（+y 方向）
+    const ellipseOrder = positions
+      .map((position, seatIndex) => {
+        const angle = Math.atan2(
+          position.yPercent - 50,
+          position.xPercent - 50,
+        );
+        // 归一化成从我出发沿绕行方向的相对角度（0 到 2π）
+        const delta =
+          (((angle - myAngle) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+        return { seatIndex, delta };
+      })
+      .filter((entry) => entry.delta > 0)
+      .sort((a, b) => a.delta - b.delta)
+      .map((entry) => entry.seatIndex);
+    expect(narrowSeatOrder(8, 0, "forward")).toEqual(ellipseOrder);
   });
 });
