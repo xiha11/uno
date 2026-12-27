@@ -40,7 +40,7 @@ import type { RandomSource } from "./random.js";
 // 房间逻辑独立于通路（connection.ts）：createProtocolServer 调用
 // createRoomRegistry，把解码后的客户端消息和连接关闭事件交给注册表。
 
-/** 房间空闲多久删除：自创建或最近一次状态变化起算 */
+/** 房间空闲多久删除：自创建或最近一次真人操作起算（规格：房间空闲 2 小时自动删除） */
 export const ROOM_IDLE_EXPIRE_MS = 2 * 60 * 60 * 1000;
 
 /** AI 和托管断线真人从轮到自己到提交动作的延迟 */
@@ -174,7 +174,7 @@ interface Room {
   nextAiNumber: number;
   /** 进行中的对局；房间状态是 "match" 或 "result" 时存在，玩家与开局时的座位一一对应 */
   match?: Match;
-  /** 空闲过期定时器的取消函数；每次状态变化重排 */
+  /** 空闲过期定时器的取消函数；每次真人操作重排 */
   cancelIdleTimer: () => void;
   /**
    * 自动行动定时器的登记列表；同一时间可以有多个（响应窗口里每个
@@ -576,7 +576,8 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         if (player.session !== undefined) {
           return;
         }
-        removePlayer(room, player);
+        // 保留到期是服务器推进，不是真人操作：不重排空闲定时器
+        removePlayer(room, player, false);
       });
     }, lobbyDisconnectGraceMs);
     room.disconnectTimers.push({ player, kind: "lobby_grace", cancel });
@@ -606,7 +607,6 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
           return;
         }
         room.hostPlayerId = earliestHuman.playerId;
-        touchRoom(room);
         broadcastSnapshot(room);
       });
     }, lobbyDisconnectGraceMs);
@@ -639,7 +639,13 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     deleteRoom(room);
   }
 
-  /** 每次状态变化（有人加入、离开、被移出、改房规等）都重排空闲定时器 */
+  /**
+   * 每次真人操作都重排空闲定时器（建房、加入、离开、被移出、添加 AI、
+   * 改房规、开始对局、再来一局、重连、对局中的动作）。「空闲」指 2 小时内
+   * 没有任何真人操作：服务器自己推进的对局变化不重排——AI 行动、超时代作、
+   * 响应窗口到期结算、自动选色、断线、断线保留到期、房主转移——否则两个
+   * 挂机真人被回合计时代作摸牌就能让房间永远不过期，一直占着内存。
+   */
   function touchRoom(room: Room): void {
     room.cancelIdleTimer();
     room.cancelIdleTimer = clock.setTimeout(() => {
@@ -652,8 +658,14 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
    * 把一位玩家移出房间：座位释放，其余真人收到新快照；
    * 房主离开时房主立即转给加入最早的真人（不转回）；没有真人时删除房间。
    * 移出者与房间的绑定在这里解除，之后其连接可以建房或再加入。
+   * byPlayerAction：是不是真人操作（主动离开、房主移出座位）——只有真人
+   * 操作重排空闲定时器；断线保留到期走这里时是服务器推进，不重排。
    */
-  function removePlayer(room: Room, player: RoomPlayer): void {
+  function removePlayer(
+    room: Room,
+    player: RoomPlayer,
+    byPlayerAction: boolean,
+  ): void {
     const index = room.players.indexOf(player);
     if (index === -1) {
       return;
@@ -681,7 +693,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
         room.hostPlayerId = earliestHuman.playerId;
       }
     }
-    touchRoom(room);
+    if (byPlayerAction) {
+      touchRoom(room);
+    }
     broadcastSnapshot(room);
   }
 
@@ -700,7 +714,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       handleDisconnectDuringMatch(session, room);
       return;
     }
-    removePlayer(room, player);
+    removePlayer(room, player, true);
   }
 
   /**
@@ -718,8 +732,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     if (room.hostPlayerId === player.playerId) {
       scheduleHostTransferTimer(room, player);
     }
-    touchRoom(room);
-    // 先重排定时器再广播：快照要带座位在线状态变化之后的回合截止时间
+    // 断线是服务器侧的状态变化，不是真人操作：不重排空闲定时器
     scheduleAutoActionIfNeeded(room);
     scheduleTurnDeadline(room, "keep");
     broadcastSnapshot(room);
@@ -737,7 +750,7 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
     player.session = undefined;
     unbind(room, session);
-    touchRoom(room);
+    // 断线是服务器侧的状态变化，不是真人操作：不重排空闲定时器
     scheduleLobbyGraceTimer(room, player);
     broadcastSnapshot(room);
   }
@@ -763,16 +776,16 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     }
     if (target.session === session) {
       // 房主对自己调用等同主动离开：不发 kicked
-      removePlayer(room, target);
+      removePlayer(room, target, true);
       return;
     }
     if (target.isAi) {
       // AI 座位直接移除，没有人需要收 kicked
-      removePlayer(room, target);
+      removePlayer(room, target, true);
       return;
     }
     target.session?.send({ type: "kicked", reason: "removed" });
-    removePlayer(room, target);
+    removePlayer(room, target, true);
   }
 
   /** AI 昵称：AI 加房间级递增序号，同一房间里不重名 */
@@ -981,7 +994,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
 
   /**
    * 把一个对局动作提交给规则引擎并把成功的结果落进房间：
-   * 更新对局、事件记到玩家名下、重排空闲定时器、广播带事件的快照。
+   * 更新对局、事件记到玩家名下、广播带事件的快照。
+   * 真人动作和服务器推进（AI、托管、超时代作）都走这里；空闲定时器的
+   * 重排只在真人入口 handleMatchAction 做。
    * 失败返回原因且状态不变；房间不在对局中一律按 wrong_phase 拒绝。
    */
   function commitAction(
@@ -1003,7 +1018,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
 
   /**
    * 把规则引擎的成功结果落进房间（commitAction 和响应窗口到期共用）：
-   * 更新对局、事件记到玩家名下、重排空闲定时器、广播带事件的快照。
+   * 更新对局、事件记到玩家名下、广播带事件的快照。这里不重排空闲定时器：
+   * 调用方既有真人动作（handleMatchAction 自己重排）也有服务器推进
+   * （AI 行动、托管、超时代作、响应窗口到期），只有前者算操作。
    * 规则引擎进入已结束时房间切到结算，对局对象保留，快照继续带各人的结算视图。
    */
   function applyMatchResult(
@@ -1021,7 +1038,6 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       }
     }
     appendEvents(room, result.events);
-    touchRoom(room);
     // 先重排定时器再广播：快照要带本次状态变化之后的回合截止时间
     scheduleWindowTimerIfNeeded(room);
     scheduleAutoActionIfNeeded(room);
@@ -1506,6 +1522,9 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
       );
       return;
     }
+    // 真人发来的对局动作算操作：重排空闲定时器。动作被规则引擎拒绝也算——
+    // 他确实在操作；commitAction 内部不再重排（它同样被服务器推进复用）。
+    touchRoom(room);
     const result = commitAction(room, player.playerId, action);
     if (!result.ok) {
       sendError(
