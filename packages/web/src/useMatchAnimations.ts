@@ -1,0 +1,137 @@
+import { useEffect, useRef, useState } from "react";
+import type { Card, MatchEvent, MatchView } from "@uno/client-core";
+import { consumeEvents, dealInDirection } from "./matchAnimations";
+import type { DealInDirection } from "./matchAnimations";
+import { computeSeatPositions } from "./tableSeats";
+
+// 发牌动画的总时长（每张错开 70ms + 单张 0.45s，见样式），播完后由定时器摘掉动画类，
+// 之后摸进手牌的牌不再播飞入动画；上限 1.5 秒（issue #19）
+const DEAL_ANIMATION_MS = 1200;
+// 我出的那张牌在手牌区保留退出占位的时长（动画 0.35s，稍长留出余量）
+const LEAVING_CARD_MS = 400;
+
+// 对局的四个动画（MatchTable 拆分第一段）：动画状态、两个 ref 和动画计时都
+// 在 hook 里，返回动画状态给调用处渲染。都由快照附带的对局事件触发，本身只用
+// CSS（样式见 MatchTable.module.css）；初始值按挂载时事件列表里已有的动画事件
+// 取，避免开局挂载后先渲染一帧没有动画的手牌再重播。
+// 注意 hook 内部的 effect 顺序：事件分发在前，「记上一份手牌」必须声明在它
+// 之后（那边要用旧的这份手牌），搬动时不得调换。
+export function useMatchAnimations(
+  match: MatchView,
+  events: ReadonlyArray<MatchEvent> | undefined,
+  meId: string,
+) {
+  // 发牌：对局开始（match_started）时我的手牌从摸牌堆方向依次飞入；播完由
+  // 定时器摘掉动画类，之后摸进手牌的牌不再重播
+  const [dealing, setDealing] = useState(
+    () => events?.some((event) => event.type === "match_started") ?? false,
+  );
+  // 出牌：弃牌堆顶新牌从出牌者的方向滑入落定，played 每来一次换一次 key 重挂载重播；
+  // playedFrom 记录最近一次出牌者坐的方位
+  const [playedEpoch, setPlayedEpoch] = useState(0);
+  const [playedFrom, setPlayedFrom] = useState<DealInDirection>("bottom");
+  // 方向反转：direction_reversed 事件让箭头翻转一次，同样换 key 重播；
+  // 开局首张是反转牌时挂载即播（初始事件列表里就有这条）
+  const [flipEpoch, setFlipEpoch] = useState(() =>
+    events?.some((event) => event.type === "direction_reversed") ? 1 : 0,
+  );
+  // 我出的那张牌：按它原来的位置在手牌区留一个淡出占位，播完移除
+  const [leavingCard, setLeavingCard] = useState<
+    { card: Card; index: number } | undefined
+  >(undefined);
+  // 已处理完的事件列表：事件到达时用它算「刚到的」部分；挂载时的触发由上面的
+  // 初始值负责，这里从空比起会重复触发，所以初始就指向挂载时的事件列表
+  const consumedEventsRef = useRef<ReadonlyArray<MatchEvent> | undefined>(
+    events,
+  );
+  // 上一份手牌：判断我出的牌原来在手牌区的位置
+  const previousHandRef = useRef<ReadonlyArray<Card>>(match.hand);
+  // 我的座位下标不在座位列表时（正常不会发生）按 0 处理，保证布局函数拿到合法输入
+  const myIndex = match.players.findIndex((seat) => seat.playerId === meId);
+
+  // 事件到达：把刚到的部分分发给三个动画（发牌、出牌、方向反转）
+  useEffect(() => {
+    if (events === undefined) {
+      return;
+    }
+    const { incoming, consumed } = consumeEvents(
+      consumedEventsRef.current,
+      events,
+    );
+    consumedEventsRef.current = consumed;
+    if (incoming.length === 0) {
+      return;
+    }
+    if (incoming.some((event) => event.type === "match_started")) {
+      setDealing(true);
+    }
+    if (incoming.some((event) => event.type === "direction_reversed")) {
+      setFlipEpoch((epoch) => epoch + 1);
+    }
+    const playedEvents = incoming.filter(
+      (event): event is Extract<MatchEvent, { type: "played" }> =>
+        event.type === "played",
+    );
+    if (playedEvents.length === 0) {
+      return;
+    }
+    setPlayedEpoch((epoch) => epoch + 1);
+    const lastPlayed = playedEvents.at(-1);
+    if (lastPlayed === undefined) {
+      return;
+    }
+    // 出牌者坐的方位决定新顶牌滑入的来向（座位位置以我的座位为正下方计算）
+    const seatIndex = match.players.findIndex(
+      (seat) => seat.playerId === lastPlayed.playerId,
+    );
+    if (seatIndex >= 0) {
+      const position = computeSeatPositions(
+        match.players.length,
+        myIndex < 0 ? 0 : myIndex,
+        match.direction,
+      )[seatIndex];
+      if (position !== undefined) {
+        setPlayedFrom(dealInDirection(position));
+      }
+    }
+    // 我自己出的牌：按它在上一份手牌里的位置留退出占位
+    const mine = playedEvents.filter((event) => event.playerId === meId).at(-1);
+    if (mine !== undefined) {
+      const index = previousHandRef.current.findIndex(
+        (card) => card.id === mine.card.id,
+      );
+      if (index >= 0) {
+        setLeavingCard({ card: mine.card, index });
+      }
+    }
+  }, [events, meId, myIndex, match.players, match.direction]);
+
+  // 发牌动画播完摘掉动画类
+  useEffect(() => {
+    if (!dealing) {
+      return;
+    }
+    const timer = window.setTimeout(() => setDealing(false), DEAL_ANIMATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [dealing]);
+
+  // 退出占位播完移除
+  useEffect(() => {
+    if (leavingCard === undefined) {
+      return;
+    }
+    const timer = window.setTimeout(
+      () => setLeavingCard(undefined),
+      LEAVING_CARD_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [leavingCard]);
+
+  // 手牌变化后记录下来，供下一次 played 检测被出的牌原来的位置；
+  // 必须声明在事件分发 effect 之后，那边要用旧的这份手牌
+  useEffect(() => {
+    previousHandRef.current = match.hand;
+  }, [match.hand]);
+
+  return { dealing, playedEpoch, playedFrom, flipEpoch, leavingCard };
+}

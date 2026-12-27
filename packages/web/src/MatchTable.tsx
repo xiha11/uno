@@ -1,40 +1,17 @@
-import { Fragment, useEffect, useRef, useState } from "react";
-import type {
-  Card,
-  Color,
-  ErrorMessage,
-  MatchEvent,
-  MatchView,
-} from "@uno/client-core";
+import { Fragment, useEffect, useState } from "react";
+import type { Color, MatchEvent, MatchView } from "@uno/client-core";
 import CardFace, { ColorShape } from "./CardFace";
+import DirectionArrow from "./DirectionArrow";
+import MatchErrorHint from "./MatchErrorHintView";
 import { computeSeatPositions } from "./tableSeats";
 import RecentActions from "./RecentActions";
 import { nicknameOf, type NicknameEntry } from "./describeEvent";
 import { COLOR_NAMES } from "./cardFaceLabel";
-import { consumeEvents, dealInDirection } from "./matchAnimations";
-import type { DealInDirection } from "./matchAnimations";
-import {
-  acceptDrawControl,
-  callUnoControl,
-  catchUnoControl,
-  challengeControl,
-  challengeHint,
-  handCardStates,
-  matchControls,
-  responseWindowHint,
-  shouldChooseColor,
-  stackBlockedHint,
-  swapTargetControl,
-  turnBadge,
-} from "./matchControls";
+import { turnBadge } from "./matchControls";
 import { hostBadge } from "./seatBadges";
-import { unoBadgeSeats } from "./unoBadge";
 import { turnTimer } from "./turnTimer";
-import {
-  MATCH_ERROR_VISIBLE_MS,
-  matchErrorHintUpdate,
-  type MatchErrorHintState,
-} from "./matchErrorHint";
+import { useMatchAnimations } from "./useMatchAnimations";
+import { useMatchControls } from "./useMatchControls";
 import { useRoomStore } from "./roomStore";
 import { roomClient } from "./unoClient";
 import appStyles from "./App.module.css";
@@ -83,89 +60,6 @@ interface MatchTableProps {
 // 选色弹层的四个颜色按钮，按引擎列出 choose_color 的固定顺序（红黄绿蓝）
 const CHOICE_COLORS: ReadonlyArray<Color> = ["red", "yellow", "green", "blue"];
 
-// 发牌动画的总时长（每张错开 70ms + 单张 0.45s，见样式），播完后由定时器摘掉动画类，
-// 之后摸进手牌的牌不再播飞入动画；上限 1.5 秒（issue #19）
-const DEAL_ANIMATION_MS = 1200;
-// 我出的那张牌在手牌区保留退出占位的时长（动画 0.35s，稍长留出余量）
-const LEAVING_CARD_MS = 400;
-
-// 出牌方向箭头：forward 的弧沿屏幕绕行方向画（sweep=1），backward 相反（sweep=0），
-// 两条弧绕行方向相反、箭头落点分别在左、右侧，配合文字可辨。
-// flip：方向刚反转时绕竖轴翻转一次（direction_reversed 事件触发；调用处以
-// key 控制重播，动画只播一次、结束停在原位，见样式 directionArrowFlip）。
-function DirectionArrow({
-  forward,
-  flip,
-}: {
-  forward: boolean;
-  flip?: boolean;
-}) {
-  return (
-    <svg
-      viewBox="0 0 100 100"
-      className={
-        flip
-          ? `${styles.directionArrow} ${styles.directionArrowFlip}`
-          : styles.directionArrow
-      }
-      aria-hidden="true"
-      focusable="false"
-    >
-      {forward ? (
-        <>
-          {/* 顶 → 右 → 底 → 左，缺右上 90°，箭头指向行进切线（向上） */}
-          <path
-            d="M 50 10 A 40 40 0 1 1 10 50"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="10"
-          />
-          <path d="M 4 62 L 10 36 L 22 56 Z" fill="currentColor" />
-        </>
-      ) : (
-        <>
-          {/* 顶 → 左 → 底 → 右，缺右上 90°，箭头落点在右侧 */}
-          <path
-            d="M 50 10 A 40 40 0 1 0 90 50"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="10"
-          />
-          <path d="M 78 56 L 90 36 L 96 62 Z" fill="currentColor" />
-        </>
-      )}
-    </svg>
-  );
-}
-
-// 服务器拒绝的提示（前端修复五）：挂载即显示文案、几秒后自动消失（到点
-// 返回 null，操作区高度由 .actionArea 的最小高度兜住、不把手牌顶得跳动）；
-// 显示与到期的状态推进在 matchErrorHint（纯函数，有单测）。
-// 父级用文案做 key：新的拒绝（换了文案）重挂载、重新计时。
-function MatchErrorHint({ error }: { error: ErrorMessage }) {
-  const [state, setState] = useState<MatchErrorHintState>(() =>
-    matchErrorHintUpdate({ kind: "server_error", error }),
-  );
-  useEffect(() => {
-    if (state.text === undefined) {
-      return;
-    }
-    const timer = window.setTimeout(
-      () => setState(matchErrorHintUpdate({ kind: "dismiss" })),
-      MATCH_ERROR_VISIBLE_MS,
-    );
-    return () => window.clearTimeout(timer);
-  }, [state]);
-  if (state.text === undefined) {
-    return null;
-  }
-  return (
-    <p className={styles.actionHint} aria-live="polite">
-      {state.text}
-    </p>
-  );
-}
-
 export default function MatchTable({
   match,
   meId,
@@ -180,30 +74,21 @@ export default function MatchTable({
   const stacking = useRoomStore(
     (state) => state.room?.houseRules.stacking === true,
   );
-  const cardStates = handCardStates(match, meId, { stacking, connected });
-  const controls = matchControls(match, meId);
-  // 轮到我选颜色：弹出选色弹层，期间手牌不可点（issue #10）
-  const choosingColor = shouldChooseColor(match, meId);
-  // 轮到我选换牌对象（issue #15 7/0 换牌）：同一套弹层样式，与选色互斥
-  const swapTargets = swapTargetControl(match, meId);
-  const choosingSwap = swapTargets.kind === "swap_target";
-  // 轮到我接受摸牌：操作区显示「摸 N 张」（N 取待摸张数）
-  const drawControl = acceptDrawControl(match, meId);
-  // 叠加接不上时的原因提示（issue #14）：只在叠加房规开启且轮到我时可能有
-  const stackHint = stackBlockedHint(match, meId, stacking);
-  // 轮到我且这次摸牌可质疑：操作区在「摸 N 张」旁显示「质疑」（issue #11），
-  // 按钮旁带一句说明（规格用户故事 52，前端修复五）
-  const challenge = challengeControl(match, meId);
-  const challengeNote = challengeHint(match, meId);
-  // 有 UNO 要报的响应窗口（issue #13）：我是出牌者且还没报 →「UNO!」按钮；
-  // 不是出牌者且他还没报 →「抓 UNO」按钮。两者按角色互斥，与跳牌高亮不互斥
-  const callUno = callUnoControl(match, meId);
-  const catchUno = catchUnoControl(match, meId);
-  // 响应窗口（issue #16 跳牌）：窗口期间的等待提示；只有可跳的窗口才有，
-  // 未连接时不显示（催促让位给连接状态提示）
-  const windowHint = responseWindowHint(match, meId, connected);
-  // 只剩一张牌的玩家：座位牌上显示 UNO 标记（含我；对局结束后消失，issue #13）
-  const unoBadges = unoBadgeSeats(match);
+  const {
+    cardStates,
+    controls,
+    choosingColor,
+    swapTargets,
+    choosingSwap,
+    drawControl,
+    stackHint,
+    challenge,
+    challengeNote,
+    callUno,
+    catchUno,
+    windowHint,
+    unoBadges,
+  } = useMatchControls(match, meId, { stacking, connected });
   // 回合计时（issue #9）：client-core 每秒更新的剩余毫秒数；null 表示不计时
   const turnRemainingMs = useRoomStore((state) => state.turnRemainingMs);
   const turnTimerView = turnTimer(turnRemainingMs);
@@ -214,34 +99,6 @@ export default function MatchTable({
   // 错误（unoClient.ts 桥接），提示随之不再渲染。key 用文案：新错误（哪怕
   // 文案相同之后又来一条不同的）重挂载、重新计时
   const serverError = useRoomStore((state) => state.error);
-  // ===== 动画（issue #19）：都由快照附带的对局事件触发，本身只用 CSS（样式见
-  // MatchTable.module.css）；初始值按挂载时事件列表里已有的动画事件取，避免
-  // 开局挂载后先渲染一帧没有动画的手牌再重播。
-  // 发牌：对局开始（match_started）时我的手牌从摸牌堆方向依次飞入；播完由
-  // 定时器摘掉动画类，之后摸进手牌的牌不再重播
-  const [dealing, setDealing] = useState(
-    () => events?.some((event) => event.type === "match_started") ?? false,
-  );
-  // 出牌：弃牌堆顶新牌从出牌者的方向滑入落定，played 每来一次换一次 key 重挂载重播；
-  // playedFrom 记录最近一次出牌者坐的方位
-  const [playedEpoch, setPlayedEpoch] = useState(0);
-  const [playedFrom, setPlayedFrom] = useState<DealInDirection>("bottom");
-  // 方向反转：direction_reversed 事件让箭头翻转一次，同样换 key 重播；
-  // 开局首张是反转牌时挂载即播（初始事件列表里就有这条）
-  const [flipEpoch, setFlipEpoch] = useState(() =>
-    events?.some((event) => event.type === "direction_reversed") ? 1 : 0,
-  );
-  // 我出的那张牌：按它原来的位置在手牌区留一个淡出占位，播完移除
-  const [leavingCard, setLeavingCard] = useState<
-    { card: Card; index: number } | undefined
-  >(undefined);
-  // 已处理完的事件列表：事件到达时用它算「刚到的」部分；挂载时的触发由上面的
-  // 初始值负责，这里从空比起会重复触发，所以初始就指向挂载时的事件列表
-  const consumedEventsRef = useRef<ReadonlyArray<MatchEvent> | undefined>(
-    events,
-  );
-  // 上一份手牌：判断我出的牌原来在手牌区的位置
-  const previousHandRef = useRef<ReadonlyArray<Card>>(match.hand);
   // 我的座位下标不在座位列表时（正常不会发生）按 0 处理，保证布局函数拿到合法输入
   const myIndex = match.players.findIndex((seat) => seat.playerId === meId);
 
@@ -253,89 +110,11 @@ export default function MatchTable({
     return () => window.clearTimeout(timer);
   }, [hint]);
 
-  // 事件到达：把刚到的部分分发给三个动画（发牌、出牌、方向反转）
-  useEffect(() => {
-    if (events === undefined) {
-      return;
-    }
-    const { incoming, consumed } = consumeEvents(
-      consumedEventsRef.current,
-      events,
-    );
-    consumedEventsRef.current = consumed;
-    if (incoming.length === 0) {
-      return;
-    }
-    if (incoming.some((event) => event.type === "match_started")) {
-      setDealing(true);
-    }
-    if (incoming.some((event) => event.type === "direction_reversed")) {
-      setFlipEpoch((epoch) => epoch + 1);
-    }
-    const playedEvents = incoming.filter(
-      (event): event is Extract<MatchEvent, { type: "played" }> =>
-        event.type === "played",
-    );
-    if (playedEvents.length === 0) {
-      return;
-    }
-    setPlayedEpoch((epoch) => epoch + 1);
-    const lastPlayed = playedEvents.at(-1);
-    if (lastPlayed === undefined) {
-      return;
-    }
-    // 出牌者坐的方位决定新顶牌滑入的来向（座位位置以我的座位为正下方计算）
-    const seatIndex = match.players.findIndex(
-      (seat) => seat.playerId === lastPlayed.playerId,
-    );
-    if (seatIndex >= 0) {
-      const position = computeSeatPositions(
-        match.players.length,
-        myIndex < 0 ? 0 : myIndex,
-        match.direction,
-      )[seatIndex];
-      if (position !== undefined) {
-        setPlayedFrom(dealInDirection(position));
-      }
-    }
-    // 我自己出的牌：按它在上一份手牌里的位置留退出占位
-    const mine = playedEvents.filter((event) => event.playerId === meId).at(-1);
-    if (mine !== undefined) {
-      const index = previousHandRef.current.findIndex(
-        (card) => card.id === mine.card.id,
-      );
-      if (index >= 0) {
-        setLeavingCard({ card: mine.card, index });
-      }
-    }
-  }, [events, meId, myIndex, match.players, match.direction]);
-
-  // 发牌动画播完摘掉动画类
-  useEffect(() => {
-    if (!dealing) {
-      return;
-    }
-    const timer = window.setTimeout(() => setDealing(false), DEAL_ANIMATION_MS);
-    return () => window.clearTimeout(timer);
-  }, [dealing]);
-
-  // 退出占位播完移除
-  useEffect(() => {
-    if (leavingCard === undefined) {
-      return;
-    }
-    const timer = window.setTimeout(
-      () => setLeavingCard(undefined),
-      LEAVING_CARD_MS,
-    );
-    return () => window.clearTimeout(timer);
-  }, [leavingCard]);
-
-  // 手牌变化后记录下来，供下一次 played 检测被出的牌原来的位置；
-  // 必须声明在事件分发 effect 之后，那边要用旧的这份手牌
-  useEffect(() => {
-    previousHandRef.current = match.hand;
-  }, [match.hand]);
+  // 动画（issue #19）：发牌、出牌滑入、方向翻转、离场占位的状态和 effect
+  // 都在 useMatchAnimations（拆分第一段）；hook 内部事件分发的 effect 仍声明
+  // 在「记上一份手牌」的 effect 之前（那边要用旧的这份手牌）
+  const { dealing, playedEpoch, playedFrom, flipEpoch, leavingCard } =
+    useMatchAnimations(match, events, meId);
 
   function showHint(text: string): void {
     setHint(text);
