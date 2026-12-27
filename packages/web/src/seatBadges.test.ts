@@ -77,4 +77,10 @@ describe("牌桌与结算页的房主徽章", () => {
       hostBadge("p1", room.hostPlayerId),
     );
   });
+
+  it("结算标题行：获胜者是房主时标题旁拿到「房主」徽章，不是房主时拿不到", () => {
+    // 标题行把 result.winnerId 传给同一份 hostBadge 判定
+    expect(hostBadge("p1", "p1")).toEqual({ text: "房主" });
+    expect(hostBadge("p2", "p1")).toBeUndefined();
+  });
 });

@@ -7,7 +7,7 @@ import styles from "./MatchResult.module.css";
 
 // 结算页（issue #7 / #19）：对局结束后显示获胜者和名次。
 // 名次只给昵称和剩余张数，不显示任何手牌内容（规格 #91）；
-// 名次行上房主带和大厅一致的「房主」徽章（本次任务，判定见 seatBadges.hostBadge）。
+// 标题行与名次行上房主带和大厅一致的「房主」徽章（判定见 seatBadges.hostBadge）。
 // 「再来一局」只有房主能点（服务器还会再校验一次）；非房主看到等待提示。
 // 按钮的可用性由房间页传入（在途保护、连接状态），这里只负责展示。
 
@@ -49,10 +49,17 @@ export default function MatchResult({
 
   return (
     <section className={styles.resultPanel} aria-label="结算">
+      {/* 房主获胜时标题旁也带「房主」徽章（与名次行同一份判定 seatBadges.hostBadge） */}
       <h2 className={styles.winnerText}>
         {meId === result.winnerId
           ? "你获胜了"
           : `${nicknameOf(result.winnerId, nicknames)} 获胜`}
+        {hostBadge(result.winnerId, hostPlayerId) !== undefined && (
+          <>
+            {" "}
+            <span className={styles.hostBadge}>房主</span>
+          </>
+        )}
       </h2>
       {others.length > 0 && (
         <ul className={styles.rankList}>
