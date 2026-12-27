@@ -116,5 +116,24 @@ describe("narrowSeatOrder", () => {
       .sort((a, b) => a.delta - b.delta)
       .map((entry) => entry.seatIndex);
     expect(narrowSeatOrder(8, 0, "forward")).toEqual(ellipseOrder);
+
+    // backward 同上：座位按下标反向摆放（角度递减），但从我出发的条内
+    // 顺序仍应与同一相对角度（0 到 2π）升序的绕行次序一致
+    const backwardPositions = computeSeatPositions(8, 0, "backward");
+    const ellipseOrderBackward = backwardPositions
+      .map((position, seatIndex) => {
+        const angle = Math.atan2(
+          position.yPercent - 50,
+          position.xPercent - 50,
+        );
+        // 归一化成从我出发沿绕行方向的相对角度（0 到 2π）
+        const delta =
+          (((angle - myAngle) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+        return { seatIndex, delta };
+      })
+      .filter((entry) => entry.delta > 0)
+      .sort((a, b) => a.delta - b.delta)
+      .map((entry) => entry.seatIndex);
+    expect(narrowSeatOrder(8, 0, "backward")).toEqual(ellipseOrderBackward);
   });
 });
