@@ -3689,10 +3689,10 @@ describe("自动行动", () => {
     server.close();
   });
 
-  it("自动行动重置空闲计时：全员断线的对局在自动行动进行期间不会空闲过期，结束后仍会过期删除", () => {
+  it("全员断线的对局不再由自动行动续命：最后一次真人操作满 2 小时过期删除，即使对局仍在自动进行", () => {
     const clock = createFakeClock();
-    // 自动行动延迟 1 小时：第一次自动行动落在 2 小时空闲过期之前，
-    // 它是否重排空闲定时器决定了房间此刻还在不在
+    // 自动行动延迟 1 小时：第一次自动行动落在 2 小时空闲过期之前，但它不是
+    // 真人操作，不重排空闲定时器（空闲只由真人操作重排）
     const server = createTestServer({
       clock,
       // 种子 48：房主断线后纯自动行动能打完一局（一次性枚举；
@@ -3722,20 +3722,15 @@ describe("自动行动", () => {
       return first.code;
     };
 
-    // 断线满 2.5 小时房间还在：1 小时和 2 小时时的自动行动各自重排了空闲定时器
-    clock.advance(2 * 60 * 60 * 1000 + 30 * 60 * 1000);
+    // 房主断线后整局只剩服务器推进（AI 行动和托管自动行动）：1.5 小时时
+    // 第一次自动行动已经发生过，房间仍在对局中——过期时刻还剩半小时
+    clock.advance(90 * 60 * 1000);
     expect(probe()).toBe("room_in_match");
 
-    // 自动行动持续重置空闲计时；对局结束后不再有动作，
-    // 结算空闲满 2 小时房间被删除（路人从 room_in_match 变成 room_not_found）。
-    // 上限 500 小时：种子 48 的全自动随机对局（随机挑合法动作，含质疑）大约
-    // 22 步结束（一次性枚举），步数给足才能等到删除。
-    let deleted = false;
-    for (let i = 0; i < 1000 && !deleted; i += 1) {
-      clock.advance(30 * 60 * 1000);
-      deleted = probe() === "room_not_found";
-    }
-    expect(deleted).toBe(true);
+    // 满 2 小时（自最后一次真人操作「开始对局」起算）过期删除，
+    // 此刻对局可能还没自动打完：服务器推进不给房间续命
+    clock.advance(30 * 60 * 1000);
+    expect(probe()).toBe("room_not_found");
     server.close();
   });
 });
@@ -3845,8 +3840,8 @@ describe("对局中的离开与房间删除", () => {
     ]);
 
     // 先把对局打到结算：真人各发自己视图里的第一个合法动作，轮到 AI 推进
-    //（被托管的断线真人会被回合计时一直代作、每次代作都重排空闲计时，
-    // 对局不会因此空闲删除，所以这里主动打完）
+    //（对局自己不会结束——只摸不出的回合循环打不完，这里主动打完以进入结算；
+    // 真人的动作同时重排空闲计时）
     let finished = false;
     let guard = 0;
     const hostId = ids[0] ?? "";
@@ -5622,9 +5617,308 @@ describe("房间删除与空闲过期", () => {
   });
 });
 
+describe("空闲只由真人操作重排", () => {
+  const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
+  // 心跳超时放大到 24 小时：过期只由房间空闲驱动，不被心跳超时打断
+  const HEARTBEAT_NEVER_MS = 24 * 60 * 60 * 1000;
+  const ROOM_EXPIRED_ERROR = {
+    type: "error",
+    code: "room_expired",
+    message: "房间因长时间空闲已关闭",
+  };
+
+  function createExpiryServer(): { clock: FakeClock; server: TestServer } {
+    const clock = createFakeClock();
+    return {
+      clock,
+      server: createTestServer({
+        clock,
+        random: createFakeRandomSource(7),
+        heartbeatTimeoutMs: HEARTBEAT_NEVER_MS,
+      }),
+    };
+  }
+
+  /**
+   * 路人凭码探测房间是否还在：对局中和结算都拒绝加入并回 room_in_match，
+   * 删除后回 room_not_found。只对非大厅房间用（大厅里探测会真的加入）。
+   */
+  function probeWith(server: TestServer, roomCode: string): string {
+    const stranger = server.connect();
+    stranger.send({ type: "join_room", roomCode, nickname: "路人" });
+    const first = stranger.receive()[0];
+    if (first?.type !== "error") {
+      throw new Error("探测没有收到错误");
+    }
+    return first.code;
+  }
+
+  it("两个真人对局里都不操作：超时代作不续命，满 2 小时双方收到 room_expired，房间被删除", () => {
+    const { clock, server } = createExpiryServer();
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+    host.send({ type: "start_match" });
+    host.receive();
+    guest.receive();
+
+    // 前 2 小时里回合计时持续替两位真人代摸（超时代作），房间仍在对局中：
+    // 双方收到的快照带着代摸产生的 drew 事件
+    clock.advance(TWO_HOURS_MS - 1_000);
+    for (const client of [host, guest]) {
+      const messages = client.receive();
+      expect(messages.length).toBeGreaterThan(0);
+      expect(eventsOf(messages)?.some((event) => event.type === "drew")).toBe(
+        true,
+      );
+      expect(snapshotOf(messages).state).toBe("match");
+    }
+
+    // 最后 1 秒只发生空闲过期：双方收到 room_expired，房间删除
+    clock.advance(1_000);
+    expect(host.receive()).toEqual([ROOM_EXPIRED_ERROR]);
+    expect(guest.receive()).toEqual([ROOM_EXPIRED_ERROR]);
+    expect(probeWith(server, roomCode)).toBe("room_not_found");
+    server.close();
+  });
+
+  it("两个真人每 29 秒就有一次操作：累计推进超过 2 小时房间仍在", () => {
+    const { clock, server } = createExpiryServer();
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+    host.send({ type: "start_match" });
+    const hostOpening = snapshotOf(host.receive());
+    const guestOpening = snapshotOf(guest.receive());
+    const hostView = hostOpening.match;
+    const guestView = guestOpening.match;
+    if (hostView === undefined || guestView === undefined) {
+      throw new Error("开局后没有对局视图");
+    }
+    const entrants = [
+      { client: host, id: hostOpening.you.playerId, view: hostView },
+      { client: guest, id: guestOpening.you.playerId, view: guestView },
+    ];
+
+    // 每 29 秒轮到谁谁就操作（等待出牌摸一张、等待出摸到的牌保留），
+    // 谁都不让回合计时代作，操作间隔始终小于 30 秒期限
+    const TICK_MS = 29_000;
+    const actedBy = new Set<string>();
+    for (let at = TICK_MS; at <= TWO_HOURS_MS + TICK_MS; at += TICK_MS) {
+      clock.advance(TICK_MS);
+      for (const entry of entrants) {
+        for (const message of entry.client.receive()) {
+          if (message.type === "room_snapshot") {
+            const match = message.room.match;
+            if (match !== undefined) {
+              entry.view = match;
+            }
+          }
+        }
+      }
+      const current = entrants.find(
+        (entry) =>
+          entry.view.phase !== "finished" &&
+          entry.view.currentPlayerId === entry.id,
+      );
+      if (current === undefined) {
+        throw new Error("没有轮到的真人");
+      }
+      if (current.view.phase === "awaiting_play") {
+        current.client.send({ type: "draw" });
+      } else if (current.view.phase === "awaiting_play_drawn") {
+        current.client.send({ type: "keep_drawn" });
+      } else {
+        throw new Error(`出现意料之外的阶段 ${current.view.phase}`);
+      }
+      actedBy.add(current.id);
+    }
+
+    // 两人都一直在操作；累计推进 2 小时 + 29 秒，房间还在对局中
+    expect(actedBy).toEqual(new Set(entrants.map((entry) => entry.id)));
+    expect(probeWith(server, roomCode)).toBe("room_in_match");
+    // 双方只摸不出：手牌都比开局的多，对局确实一直在进行
+    for (const entry of entrants) {
+      const hand = entry.view.players.find(
+        (player) => player.playerId === entry.id,
+      )?.handCount;
+      expect(hand).toBeGreaterThan(7);
+    }
+    server.close();
+  });
+
+  it("真人加 AI 的单机对局：真人持续操作时房间不过期，结算后满 2 小时（自最后一次真人操作）才过期", () => {
+    const clock = createFakeClock();
+    // 自动行动延迟放大到 10 分钟：AI 连续行动拉开很长的无真人操作间隔
+    const AUTO_MS = 600_000;
+    const server = createTestServer({
+      clock,
+      random: createFakeRandomSource(56),
+      heartbeatTimeoutMs: HEARTBEAT_NEVER_MS,
+      autoActionDelayMs: AUTO_MS,
+    });
+    // 种子 56：房主加两个 AI，房主每次挑第一个合法动作能打完整局
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    for (let i = 0; i < 2; i += 1) {
+      host.send({ type: "add_ai" });
+      host.receive();
+    }
+    host.send({ type: "start_match" });
+    let view = snapshotOf(host.receive()).match;
+    if (view === undefined) {
+      throw new Error("开局后没有对局视图");
+    }
+    const hostPlayerId = view.players.find((seat) => !seat.isAi)?.playerId;
+    if (hostPlayerId === undefined) {
+      throw new Error("开局后没有真人座位");
+    }
+    // 真人每次行动都重排空闲定时器：记下最后一次真人操作的时刻
+    let lastHumanActAt = clock.now();
+    let guard = 0;
+    while (view.phase !== "finished" && guard < 400) {
+      guard += 1;
+      if (view.currentPlayerId === hostPlayerId) {
+        const action = view.legalActions[0];
+        if (action === undefined) {
+          throw new Error("轮到房主但没有合法动作");
+        }
+        sendActionMessage(host, action);
+        lastHumanActAt = clock.now();
+      } else {
+        clock.advance(AUTO_MS);
+      }
+      const latest = snapshotOf(host.receive()).match;
+      if (latest === undefined) {
+        throw new Error("对局中快照没有对局视图");
+      }
+      view = latest;
+    }
+    if (view.phase !== "finished") {
+      throw new Error("对局没有在步数上限内走到已结束");
+    }
+
+    // 过期时刻 = 最后一次真人操作 + 2 小时；到期前 1 分钟房间仍在结算页
+    const gapMs = lastHumanActAt + TWO_HOURS_MS - clock.now();
+    expect(gapMs).toBeGreaterThanOrEqual(0);
+    clock.advance(Math.max(0, gapMs - 60_000));
+    expect(probeWith(server, roomCode)).toBe("room_in_match");
+    clock.advance(gapMs - Math.max(0, gapMs - 60_000));
+    expect(host.receive()).toEqual([ROOM_EXPIRED_ERROR]);
+    expect(probeWith(server, roomCode)).toBe("room_not_found");
+    server.close();
+  });
+
+  it("大厅里两个真人都不动：2 小时后过期删除", () => {
+    const { clock, server } = createExpiryServer();
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+
+    clock.advance(TWO_HOURS_MS);
+    expect(host.receive()).toEqual([ROOM_EXPIRED_ERROR]);
+    expect(guest.receive()).toEqual([ROOM_EXPIRED_ERROR]);
+    expect(probeWith(server, roomCode)).toBe("room_not_found");
+    server.close();
+  });
+
+  it("结算页 2 小时无操作：过期删除", () => {
+    // 种子 30：两名真人加 AI，真人各挑第一个合法动作能打完整局
+    const clock = createFakeClock();
+    const server = createTestServer({
+      clock,
+      random: createFakeRandomSource(30),
+      heartbeatTimeoutMs: HEARTBEAT_NEVER_MS,
+    });
+    const host = server.connect();
+    host.send({ type: "create_room", nickname: "房主" });
+    const roomCode = snapshotOf(host.receive()).roomCode;
+    const guest = server.connect();
+    guest.send({ type: "join_room", roomCode, nickname: "小明" });
+    guest.receive();
+    host.receive();
+    host.send({ type: "add_ai" });
+    guest.receive();
+    host.send({ type: "start_match" });
+    const hostOpening = snapshotOf(host.receive());
+    const guestOpening = snapshotOf(guest.receive());
+    const hostView = hostOpening.match;
+    const guestView = guestOpening.match;
+    if (hostView === undefined || guestView === undefined) {
+      throw new Error("开局后没有对局视图");
+    }
+    const clients = new Map<string, FakeClient>([
+      [hostOpening.you.playerId, host],
+      [guestOpening.you.playerId, guest],
+    ]);
+    const clientViews = new Map<string, MatchView>([
+      [hostOpening.you.playerId, hostView],
+      [guestOpening.you.playerId, guestView],
+    ]);
+
+    // 真人各发自己视图里的第一个合法动作，轮到 AI 推进时钟，打到结算
+    let finished = false;
+    let guard = 0;
+    while (!finished && guard < 400) {
+      guard += 1;
+      const current = clientViews.get(
+        hostOpening.you.playerId,
+      )?.currentPlayerId;
+      const client = current === undefined ? undefined : clients.get(current);
+      if (current === undefined || client === undefined) {
+        // 轮到 AI（或视图还没就绪）：推进自动行动
+        clock.advance(1500);
+      } else {
+        const action = clientViews.get(current)?.legalActions[0];
+        if (action === undefined) {
+          throw new Error("轮到真人但没有合法动作");
+        }
+        sendActionMessage(client, action);
+      }
+      for (const [playerId, entry] of clients) {
+        for (const message of entry.receive()) {
+          if (message.type === "room_snapshot") {
+            const match = message.room.match;
+            if (match !== undefined) {
+              clientViews.set(playerId, match);
+            }
+          }
+        }
+      }
+      finished =
+        clientViews.get(hostOpening.you.playerId)?.phase === "finished" ||
+        clientViews.get(guestOpening.you.playerId)?.phase === "finished";
+    }
+    expect(finished).toBe(true);
+
+    // 结算页双方都不再操作：满 2 小时过期删除
+    clock.advance(TWO_HOURS_MS);
+    expect(host.receive()).toEqual([ROOM_EXPIRED_ERROR]);
+    expect(guest.receive()).toEqual([ROOM_EXPIRED_ERROR]);
+    expect(probeWith(server, roomCode)).toBe("room_not_found");
+    server.close();
+  });
+});
+
 describe("心跳超时与空闲过期同批", () => {
-  it("一人停止心跳，一次推进 60 秒只发生心跳超时移出，另一人不收到 room_expired", () => {
-    // 心跳超时注入为 90 秒：保活者即使在一次 60 秒的推进里发不出消息也不会超时
+  it("一人停止心跳，一次推进只发生心跳超时移出，另一人不收到 room_expired", () => {
+    // 保活循环的时长缩小到原来的 1/10（整体不足 2 小时）：心跳不重排空闲
+    // 定时器（空闲只由真人操作重排），空闲过期自加入起算 2 小时，时间线
+    // 超过它就会让过期先于保留到期发生。心跳超时仍为 90 秒：保活者即使在
+    // 一次 60 秒的推进里发不出消息也不会超时。
     const clock = createFakeClock();
     const server = createTestServer({
       clock,
@@ -5638,26 +5932,25 @@ describe("心跳超时与空闲过期同批", () => {
     guest.send({ type: "join_room", roomCode, nickname: "小明" });
     guest.receive();
     host.receive();
-    // 房间空闲定时器自加入（0ms）起算，7_200_000ms 时到期
 
-    // 两人靠心跳保活到 7_052_000，此后小明停止心跳。
-    // 步长 86_000 小于心跳超时 90_000：循环内的推进不会触发任何心跳定时器。
-    while (clock.now() < 7_052_000) {
-      clock.advance(86_000);
+    // 两人靠心跳保活到 68_800，此后小明停止心跳。
+    // 步长 8_600 小于心跳超时 90_000：循环内的推进不会触发任何心跳定时器。
+    while (clock.now() < 68_800) {
+      clock.advance(8_600);
       guest.send({ type: "heartbeat" });
       guest.receive();
       host.send({ type: "heartbeat" });
       host.receive();
     }
-    // 走到 7_140_000：小明最后一次心跳排下的定时器（7_142_000）尚未到期
+    // 走到 156_800：小明最后一次心跳排下的定时器（158_800）尚未到期
     clock.advance(88_000);
-    // 房主再心跳一轮，把自己的心跳定时器推到 7_230_000（空闲到期点之后）
+    // 房主再心跳一轮，把自己的心跳定时器推到 246_800（小明的到期点之后）
     host.send({ type: "heartbeat" });
     host.receive();
 
-    // 一次推进 60 秒到 7_200_000：小明在 7_142_000 心跳超时断线，座位保留
-    // 60 秒（保留定时器 7_202_000 到期，本批次不触发）；房主收到座位断线的快照
-    clock.advance(60_000);
+    // 一次推进 2 秒到 158_800：小明心跳超时断线，座位保留 60 秒（保留定时器
+    // 218_800 到期，本批次不触发）；房主收到座位断线的快照
+    clock.advance(2_000);
     expect(guest.isOpen).toBe(false);
     expect(guest.closedByServer).toBe(true);
     expect(guest.receive()).toEqual([]);
@@ -5676,8 +5969,9 @@ describe("心跳超时与空闲过期同批", () => {
     host.send({ type: "heartbeat" });
     host.receive();
 
-    // 再推进 60 秒：保留到期（7_202_000）小明被移出，移出会重排房间空闲
-    // 定时器；空闲过期不得在同一个推进批次里误触发
+    // 再推进 60 秒到 218_800：保留到期小明被移出。移出由保留定时器触发，
+    // 是服务器推进，不重排房间空闲定时器；空闲过期（自加入起算 2 小时）
+    // 也不得在同一个推进批次里误触发
     clock.advance(60_000);
     const removedMessages = host.receive();
     expect(snapshotOf(removedMessages).seats.map(nicknameOf)).toEqual(["房主"]);
