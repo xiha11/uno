@@ -25,57 +25,47 @@ import {
   handleReconnect,
 } from "./rooms/presence.js";
 import { scheduleWindowTimerIfNeeded } from "./rooms/responseWindow.js";
-import type { Room, RoomContext } from "./rooms/roomTypes.js";
+import {
+  AI_CATCH_UNO_AT_MS,
+  AI_CALL_UNO_DELAY_MS,
+  AI_JUMP_IN_MAX_DELAY_MS,
+  AI_JUMP_IN_MIN_DELAY_MS,
+  AUTO_ACTION_DELAY_MS,
+  JUMP_IN_WINDOW_TIMEOUT_MS,
+  LOBBY_DISCONNECT_GRACE_MS,
+  TURN_TIMER_MS,
+  UNO_PENDING_WINDOW_TIMEOUT_MS,
+  type Room,
+  type RoomContext,
+} from "./rooms/roomTypes.js";
 import { scheduleTurnDeadline } from "./rooms/turnDeadline.js";
 
 // 房间：建房、加入、离开、移除座位、房主转移、断线、空闲过期删除。
 // 房间逻辑独立于通路（connection.ts）：createProtocolServer 调用
 // createRoomRegistry，把解码后的客户端消息和连接关闭事件交给注册表。
-// rooms.ts 装配 RoomContext、保留入口分发；建房加入等九个消息处理已拆到
-// rooms/membership.ts 与 rooms/matchEntry.ts，定时器、对局、断线、生命
-// 周期等在 rooms/ 目录的其余子模块。
+// rooms.ts 是组合根，只做两件事：装配 RoomContext（注册表级的共享状态与
+// 注入函数，见 roomTypes.ts），以及 handleMessage、handleClose 的入口
+// 分发；成员资格、对局入口、定时器、对局、断线、生命周期都在 rooms/。
 
 // 空闲过期的时长定义在 rooms/lifecycle.ts（touchRoom 用它排定时器）；
 // rooms-hardening.test.ts 直接从这里导入，保持再导出。
 export { ROOM_IDLE_EXPIRE_MS } from "./rooms/lifecycle.js";
 
-// 非法消息的固定文案定义在 rooms/roomTypes.ts（membership 的建房加入在
-// 用）；通路层（connection.ts、ws.ts）的解码兜底从这里导入，保持再导出。
+// 非法消息的固定文案与各时长的默认值定义在 rooms/roomTypes.ts（前者供
+// membership 的建房加入使用，后者是 RoomRegistryOptions 的默认值）；
+// 通路层（connection.ts、ws.ts）的解码兜底与测试从这里导入，保持再导出。
 export { INVALID_MESSAGE_TEXT } from "./rooms/roomTypes.js";
-
-/** AI 和托管断线真人从轮到自己到提交动作的延迟 */
-export const AUTO_ACTION_DELAY_MS = 1500;
-
-/** AI 和托管断线真人报 UNO 的延迟：立刻提交 */
-export const AI_CALL_UNO_DELAY_MS = 0;
-
-/** AI 和托管断线真人抓 UNO 的时间点：响应窗口打开之后第 2000 毫秒 */
-export const AI_CATCH_UNO_AT_MS = 2_000;
-
-/** AI 和托管断线真人跳牌延迟的下界：窗口打开后 0.6 秒 */
-export const AI_JUMP_IN_MIN_DELAY_MS = 600;
-
-/** AI 和托管断线真人跳牌延迟的上界（不含）：窗口打开后 1.6 秒 */
-export const AI_JUMP_IN_MAX_DELAY_MS = 1_600;
-
-/**
- * 回合计时的期限时长：轮到在线真人时开始一个期限，覆盖他这个回合里的
- * 所有阶段（等待出牌、等待出摸到的牌、等待选择、等待摸牌回应）；
- * 不因阶段切换重新计时，轮到的玩家变了才开始新的期限。
- */
-export const TURN_TIMER_MS = 30_000;
-
-/**
- * 大厅和结算里断线的座位保留多久：到期等同主动离开（移出座位，房主按
- * 离开规则转移）。对局中断线房主的转移时限也用这一个值。
- */
-export const LOBBY_DISCONNECT_GRACE_MS = 60_000;
-
-/** 响应窗口的时长：有 UNO 要报（responseWindow.unoPending）时 3 秒 */
-export const UNO_PENDING_WINDOW_TIMEOUT_MS = 3_000;
-
-/** 响应窗口的时长：跳牌窗口（没有 UNO 要报）2 秒 */
-export const JUMP_IN_WINDOW_TIMEOUT_MS = 2_000;
+export {
+  AI_CATCH_UNO_AT_MS,
+  AI_CALL_UNO_DELAY_MS,
+  AI_JUMP_IN_MAX_DELAY_MS,
+  AI_JUMP_IN_MIN_DELAY_MS,
+  AUTO_ACTION_DELAY_MS,
+  JUMP_IN_WINDOW_TIMEOUT_MS,
+  LOBBY_DISCONNECT_GRACE_MS,
+  TURN_TIMER_MS,
+  UNO_PENDING_WINDOW_TIMEOUT_MS,
+} from "./rooms/roomTypes.js";
 
 export interface RoomRegistry {
   /** 处理房间里可用的客户端消息；heartbeat 由通路层处理，不进这里 */
@@ -148,7 +138,25 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
   const sessionRooms = new Map<Session, Room>();
   let nextPlayerNumber = 0;
 
-  // 拆分后各子模块的第一个参数：注册表级共享状态，见 roomTypes.ts。
+  /** 生成全局唯一的玩家 id：注册表级的序号计数器 */
+  function newPlayerId(): string {
+    nextPlayerNumber += 1;
+    return `p${nextPlayerNumber}`;
+  }
+
+  /**
+   * 每次对局状态变化落账之后的重排：响应窗口、自动行动、回合期限，
+   * 经 ctx.afterMatchChange 注入给 roomMatch。开局（handleStartMatch）的
+   * 重排序列和这里不一样（先清窗口和断线定时器），不共用。
+   */
+  function afterMatchChange(room: Room): void {
+    scheduleWindowTimerIfNeeded(ctx, room);
+    scheduleAutoActionIfNeeded(ctx, room);
+    scheduleTurnDeadline(ctx, room, "new_turn");
+  }
+
+  // 装配注册表级的共享状态与注入函数，拆分后各子模块的第一个参数都是它，
+  // 见 roomTypes.ts。ctx 本身也是上面两个本地函数引用的对象。
   const ctx: RoomContext = {
     rooms,
     sessionRooms,
@@ -174,23 +182,6 @@ export function createRoomRegistry(options: RoomRegistryOptions): RoomRegistry {
     scheduleTurnDeadline: (room, policy, player) =>
       scheduleTurnDeadline(ctx, room, policy, player),
   };
-
-  /** 生成全局唯一的玩家 id：注册表级的序号计数器 */
-  function newPlayerId(): string {
-    nextPlayerNumber += 1;
-    return `p${nextPlayerNumber}`;
-  }
-
-  /**
-   * 每次对局状态变化落账之后的重排：响应窗口、自动行动、回合期限，
-   * 经 ctx.afterMatchChange 注入给 roomMatch。开局（handleStartMatch）的
-   * 重排序列和这里不一样（先清窗口和断线定时器），不共用。
-   */
-  function afterMatchChange(room: Room): void {
-    scheduleWindowTimerIfNeeded(ctx, room);
-    scheduleAutoActionIfNeeded(ctx, room);
-    scheduleTurnDeadline(ctx, room, "new_turn");
-  }
 
   return {
     handleMessage(message, session) {

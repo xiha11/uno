@@ -110,6 +110,43 @@ export const ROOM_NOT_FOUND_TEXT = "房间码不存在，请检查后重试";
 export const ROOM_EXPIRED_TEXT = "房间因长时间空闲已关闭";
 export const ALREADY_IN_ROOM_TEXT = "你已经在房间里了，请先离开当前房间";
 
+// 各时长的默认值：RoomRegistryOptions 不传对应选项时由组合根采用；
+// rooms.ts 从这里再导出，保持原有的导入路径。
+
+/** AI 和托管断线真人从轮到自己到提交动作的延迟 */
+export const AUTO_ACTION_DELAY_MS = 1500;
+
+/** AI 和托管断线真人报 UNO 的延迟：立刻提交 */
+export const AI_CALL_UNO_DELAY_MS = 0;
+
+/** AI 和托管断线真人抓 UNO 的时间点：响应窗口打开之后第 2000 毫秒 */
+export const AI_CATCH_UNO_AT_MS = 2_000;
+
+/** AI 和托管断线真人跳牌延迟的下界：窗口打开后 0.6 秒 */
+export const AI_JUMP_IN_MIN_DELAY_MS = 600;
+
+/** AI 和托管断线真人跳牌延迟的上界（不含）：窗口打开后 1.6 秒 */
+export const AI_JUMP_IN_MAX_DELAY_MS = 1_600;
+
+/**
+ * 回合计时的期限时长：轮到在线真人时开始一个期限，覆盖他这个回合里的
+ * 所有阶段（等待出牌、等待出摸到的牌、等待选择、等待摸牌回应）；
+ * 不因阶段切换重新计时，轮到的玩家变了才开始新的期限。
+ */
+export const TURN_TIMER_MS = 30_000;
+
+/**
+ * 大厅和结算里断线的座位保留多久：到期等同主动离开（移出座位，房主按
+ * 离开规则转移）。对局中断线房主的转移时限也用这一个值。
+ */
+export const LOBBY_DISCONNECT_GRACE_MS = 60_000;
+
+/** 响应窗口的时长：有 UNO 要报（responseWindow.unoPending）时 3 秒 */
+export const UNO_PENDING_WINDOW_TIMEOUT_MS = 3_000;
+
+/** 响应窗口的时长：跳牌窗口（没有 UNO 要报）2 秒 */
+export const JUMP_IN_WINDOW_TIMEOUT_MS = 2_000;
+
 /**
  * 注册表级的共享状态，rooms 拆分后各子模块导出函数的第一个参数：
  * 两个 Map、随机源、时钟、各时长配置、自动行动被拒回调与玩家 id 生成；
