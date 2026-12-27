@@ -7,300 +7,68 @@ import { COLORS, createDeck, type Card, type Color } from "./cards.js";
 import { sortHand } from "./hand.js";
 import type { HouseRules } from "./protocol.js";
 import { nextRandomInt, type RngState } from "./random.js";
+import {
+  canPlayCard,
+  canStackCard,
+  hasColorCardBeforePlay,
+  isActionCard,
+  isNumberOrActionCard,
+  isWildCard,
+  matchesTopForJump,
+  stackBlockedByLastPlusFour,
+  windowOpenToJumpIn,
+} from "./match/cardRules.js";
+import { resolveActionCard } from "./match/effects.js";
+import {
+  HAND_SIZE,
+  MAX_PLAYERS,
+  MIN_PLAYERS,
+  nextState,
+  stateKey,
+  type MatchState,
+  type PendingChoiceState,
+  type PendingDrawFour,
+  type PendingWindow,
+} from "./match/state.js";
+import type { Match, MatchResult } from "./match/state.js";
+import {
+  advanceTurn,
+  copyEvent,
+  copyHandsAndFindCard,
+  drawCards,
+  drawOutcomeEvent,
+  rankingsOf,
+  reshuffleDiscardIntoDraw,
+  seatIndexOf,
+  shuffle,
+  stepFrom,
+  takeTop,
+  topOf,
+} from "./match/stateOps.js";
+import type {
+  MatchAction,
+  MatchEvent,
+  MatchOutcome,
+  MatchView,
+  PlayDirection,
+} from "./match/types.js";
 
-/** 对局的阶段，与规格阶段表一一对应（顺序即表中顺序） */
-export type MatchPhase =
-  | "awaiting_play" // 等待出牌
-  | "awaiting_choice" // 等待选择（万能牌/+4 选颜色、7 选换牌对象）
-  | "response_window" // 响应窗口（报 UNO、抓 UNO、跳牌）
-  | "awaiting_draw_response" // 等待摸牌回应（质疑、叠加、接受摸牌）
-  | "awaiting_play_drawn" // 等待出摸到的牌
-  | "finished"; // 已结束
-
-/** 出牌方向：回合在座位之间传递的方向；forward 沿座位排列，backward 逆座位排列 */
-export type PlayDirection = "forward" | "backward";
-
-/** 玩家提交的动作 */
-export type MatchAction =
-  | { type: "play"; cardId: string } // 出一张手牌
-  | { type: "draw" } // 摸一张
-  | { type: "play_drawn"; cardId: string } // 出刚摸到的那张
-  | { type: "keep_drawn" } // 放弃出刚摸到的牌
-  | { type: "choose_color"; color: Color } // 万能牌落地后选当前颜色
-  | { type: "choose_swap_target"; targetPlayerId: string } // 7/0 换牌：打出 7 后选要交换手牌的对象（房规）
-  | { type: "challenge" } // 质疑：被 +4 指到的玩家怀疑出牌者手里仍有同色牌
-  | { type: "stack"; cardId: string } // 叠加：出自己的 +2/+4 把累计张数转给下一位（房规）
-  | { type: "accept_draw" } // 接受被迫摸的牌
-  | { type: "call_uno" } // 报 UNO：响应窗口内打出者宣告只剩一张
-  | { type: "catch_uno"; targetPlayerId: string }; // 抓 UNO：响应窗口内其他玩家指出没报 UNO 的打出者
-
-/** 动作被拒的原因 */
-export type IllegalActionReason =
-  | "not_your_turn" // 还没轮到这名玩家
-  | "wrong_phase" // 对局不处于这个动作对应的阶段
-  | "illegal_card" // 这张牌现在不能出（不是数字牌，或颜色数字都不匹配）
-  | "unknown_card"; // 这张牌不在该玩家的手牌里
-
-/** 结算名次里的一项：玩家的剩余手牌数；不包含手牌内容 */
-export interface MatchRanking {
-  playerId: string;
-  handCount: number;
-}
-
-/** 对局的结算数据：获胜者和按剩余张数升序的名次，与 finished 事件的内容一致 */
-export interface MatchOutcome {
-  winnerId: string;
-  rankings: MatchRanking[];
-}
-
-/** 对局里发生的事：界面只靠事件和自己的视图就能展示对局经过 */
-export type MatchEvent =
-  | { type: "match_started"; openingCard: Card; direction: PlayDirection } // 对局创建：翻出的首张和抽到的出牌方向
-  | {
-      type: "played"; // 一张牌落地
-      playerId: string;
-      card: Card;
-      /** 叠加房规：这张牌是叠加动作（stack）打出的；普通打出没有这个字段 */
-      stacked?: boolean;
-      /**
-       * 叠加房规：叠加落地后的累计要摸张数（+2 是之前累计加 2，+4 是之前累计
-       * 加 4，+4 选色前的文案与选色后的累计一致）；普通打出没有这个字段
-       */
-      drawCount?: number;
-    }
-  | { type: "drew"; playerId: string; count: number } // 摸到了 count 张牌（不含牌的内容）
-  | { type: "no_draw"; playerId: string } // 摸牌堆和弃牌堆都空，没有摸到牌，回合结束
-  | { type: "skipped"; playerId: string } // 一名玩家被跳过，失去了回合
-  | { type: "direction_reversed"; direction: PlayDirection } // 出牌方向调换后的新方向
-  | { type: "color_chosen"; playerId: string; color: Color } // 万能牌/+4 落地前，打出者选定了当前颜色
-  | {
-      type: "hands_swapped"; // 7/0 换牌：打出 7 的玩家和选定对象交换了整手牌（不含手牌内容）
-      playerId: string; // 打出 7 的玩家
-      targetPlayerId: string; // 和他换牌的对象
-    }
-  | {
-      type: "hands_rotated"; // 7/0 换牌：打出 0 后所有手牌沿出牌方向轮换（不含手牌内容）
-      direction: PlayDirection; // 轮换时的出牌方向
-    }
-  | {
-      type: "challenged"; // 一名玩家对 +4 的出牌者发起质疑，事件带双方和成败
-      challengerId: string;
-      accusedId: string;
-      success: boolean;
-    }
-  | {
-      type: "wild_draw_four_returned"; // 质疑成功：出牌者收回那张 +4，当前颜色恢复为 color
-      playerId: string;
-      color: Color;
-    }
-  | { type: "uno_called"; playerId: string } // 打出者在响应窗口内报了 UNO
-  | {
-      type: "uno_caught"; // 没报 UNO 的打出者被抓：playerId 是被罚的人
-      playerId: string;
-      byPlayerId: string;
-    }
-  | {
-      type: "uno_catch_failed"; // 抓错了：打出者已经报过 UNO，没有惩罚
-      byPlayerId: string;
-      targetPlayerId: string;
-    }
-  | { type: "finished"; winnerId: string; rankings: MatchRanking[] }; // 对局结束：获胜者和按剩余张数升序的名次
-
-/** 提交动作的结果：非法动作返回原因，不抛异常 */
-export type MatchResult =
-  | { ok: true; match: Match; events: MatchEvent[] }
-  | { ok: false; reason: IllegalActionReason };
-
-/** 视图里的一个座位：只给出张数，不含手牌内容 */
-export interface MatchSeat {
-  playerId: string;
-  isAi: boolean;
-  handCount: number;
-}
-
-/** 被迫摸牌的信息：处于「等待摸牌回应」阶段时所有玩家都能看到要摸的张数 */
-export interface PendingDraw {
-  count: number;
-  /** 收视图的玩家本人能否质疑（被 +4 指到的玩家本人是 true，其它人看到 false） */
-  canChallenge: boolean;
-}
-
-/** 响应窗口的信息：处于「响应窗口」阶段时所有玩家都能看到打出者和报 UNO 与否 */
-export interface ResponseWindow {
-  /** 打出了倒数第二张牌、正在等待响应的玩家 */
-  playerId: string;
-  /** 打出者是否已经在窗口内报了 UNO */
-  unoCalled: boolean;
-  /** 这个窗口能不能用来跳牌（跳牌房规开启，且窗口对应的牌是数字牌或功能牌） */
-  jumpIn: boolean;
-  /** 这是不是一个有 UNO 要报的响应窗口：打出者打出的是倒数第二张（且不是换牌那次出牌），能报能抓 */
-  unoPending: boolean;
-}
-
-/** 等待选择的信息：处于「等待选择」阶段时存在，所有玩家都能看到轮到谁（currentPlayerId）和他在选什么 */
-export type PendingChoice = { kind: "color" } | { kind: "swap_target" };
-
-/** 按玩家过滤的只读视图：自己的手牌完整可见，别人的只有张数，摸牌堆只有张数 */
-export interface MatchView {
-  phase: MatchPhase;
-  /** 轮到谁出牌 */
-  currentPlayerId: string;
-  direction: PlayDirection;
-  /** 当前颜色；等待选择（万能牌/+4 已打出但还没选颜色）时是 null */
-  currentColor: Color | null;
-  /** 弃牌堆顶的牌 */
-  discardTop: Card;
-  /** 摸牌堆剩下的张数 */
-  drawPileCount: number;
-  /** 收视图的玩家自己的手牌，已按 sortHand 的规则排序 */
-  hand: Card[];
-  /** 全部座位，按座位顺序排列 */
-  players: MatchSeat[];
-  /** 该玩家此刻可以提交的动作；不轮到他时是空数组 */
-  legalActions: MatchAction[];
-  /** 处在「等待出摸到的牌」阶段且轮到他时，是他刚摸到的那张牌；其它情况下这个字段不存在 */
-  drawnCard?: Card;
-  /** 处在「等待摸牌回应」阶段时存在：轮到的玩家要摸的张数，所有玩家都看得到 */
-  pendingDraw?: PendingDraw;
-  /** 处在「响应窗口」阶段时存在：打出者和报 UNO 与否，所有玩家都看得到 */
-  responseWindow?: ResponseWindow;
-  /** 处在「等待选择」阶段时存在：轮到的玩家在选颜色还是选换牌对象，所有玩家都看得到 */
-  pendingChoice?: PendingChoice;
-  /** 对局的结算数据；阶段为「已结束」时存在，内容和 finished 事件一致 */
-  result?: MatchOutcome;
-}
-
-/**
- * 等待选择阶段里待结算的内容。kind 是 "color" 时是万能牌或 +4：打出者已经把它
- * 打上弃牌堆顶，选定颜色后才结算效果。advanceAfterChoice 表示选完后是否把回合
- * 交给下一位——打出的牌要交（+4 交给的是被迫摸牌的下家），开局翻出的首张不交
- * （起始玩家接着出牌）。previousColor 是打出这张牌之前的当前颜色（质疑成功后
- * 恢复用；开局翻出的首张之前没有颜色，是 null）。challengeable 只对 +4 有意义：
- * 打出那一刻打出者手里是否有打出前当前颜色的牌（质疑成败的判定依据），
- * 不出现在任何视图里。stackDrawCount 是叠加房规下的累计张数（不含这张 +4
- * 自己的 4 张）：叠加一张 +4 时选完颜色后累计 stackDrawCount + 4；普通打出的
- * 万能牌/+4 是 0。kind 是 "swap_target" 时是 7/0 换牌房规打出的一张 7：
- * 打出者选定交换手牌的对象后再落地（见 chooseSwapTarget）。
- * 两种情况都不出现在任何视图里，视图只有 kind（见 PendingChoice）。
- */
-type PendingChoiceState =
-  | {
-      kind: "color";
-      card: Card;
-      actorIndex: number;
-      advanceAfterChoice: boolean;
-      previousColor: Color | null;
-      challengeable: boolean;
-      stackDrawCount: number;
-    }
-  | { kind: "swap_target"; card: Card; actorIndex: number };
-
-/**
- * 等待摸牌回应阶段里待结算的 +4：由哪位玩家打出、打出之前的当前颜色、
- * 打出那一刻他手里是否有打出前当前颜色的牌（质疑成败的判定依据）。
- * 这个事实只存在对局状态里，不出现在任何玩家的视图里；其它阶段是 null。
- */
-interface PendingDrawFour {
-  actorIndex: number;
-  previousColor: Color;
-  challengeable: boolean;
-}
-
-/**
- * 响应窗口阶段里待结算的牌：打出者打出的是倒数第二张，牌已上弃牌堆顶、
- * 颜色已定，效果等窗口关闭后才结算。card 就是那张牌；drawFour 只对 +4 有意义
- * （打出之前的当前颜色和质疑判定，与 PendingDrawFour 的内容一致）；
- * stackDrawCount 是叠加房规下已经累计的张数（叠加动作出牌时非 0）。
- * suppressUno 是 7/0 换牌的标记：这张牌的落地里带了换牌（打出 7 后交换、
- * 打出 0 后轮换），这次出牌不打开有 UNO 要报的响应窗口——窗口里没有报 UNO 和抓 UNO，
- * 只有跳牌（打出者也不需要报）。普通开窗是 false。
- */
-interface PendingWindow {
-  card: Card;
-  actorIndex: number;
-  unoCalled: boolean;
-  /**
-   * 这是不是一个有 UNO 要报的响应窗口：打出者打出之后手牌正好 1 张，且不是换牌那次出牌。
-   * 窗口内抓 UNO 成功后置 false（UNO 已决：不能再抓、打出者不能补报），
-   * 窗口本身按跳牌窗口继续留到到期。
-   */
-  unoPending: boolean;
-  drawFour: { previousColor: Color; challengeable: boolean } | null;
-  stackDrawCount: number;
-  suppressUno: boolean;
-}
-
-/** 对局的内部状态；只通过本模块的公共函数访问 */
-interface MatchState {
-  phase: MatchPhase;
-  houseRules: HouseRules;
-  /** 发生器状态：洗牌、重洗、摸牌堆重洗等所有随机性的来源 */
-  rng: RngState;
-  players: ReadonlyArray<{ playerId: string; isAi: boolean }>;
-  /** 与 players 同序的手牌 */
-  hands: Card[][];
-  /** 摸牌堆，数组末尾是堆顶 */
-  drawPile: Card[];
-  /** 弃牌堆，数组末尾是堆顶 */
-  discardPile: Card[];
-  currentPlayerIndex: number;
-  direction: PlayDirection;
-  /** 当前颜色；等待选择阶段（颜色未定）是 null */
-  currentColor: Color | null;
-  /** 等待出摸到的牌阶段里刚摸到的那张牌；其它阶段是 null */
-  drawnCard: Card | null;
-  /** 等待选择阶段里待结算的内容（万能牌/+4 选色、7/0 换牌的选对象）；其它阶段是 null */
-  pendingChoice: PendingChoiceState | null;
-  /** 等待摸牌回应阶段里轮到的玩家要摸的张数；其它阶段是 0 */
-  pendingDrawCount: number;
-  /** 等待摸牌回应阶段里待质疑的 +4 及其判定依据；摸牌不是 +4 造成时是 null */
-  pendingDrawFour: PendingDrawFour | null;
-  /** 响应窗口阶段里待结算的牌；其它阶段是 null */
-  responseWindow: PendingWindow | null;
-  /** 创建对局时发生的事件（match_started 在前，其后是首张效果），顺序固定 */
-  openingEvents: MatchEvent[];
-  /** 对局结束时的结算数据；其它阶段是 null */
-  result: MatchOutcome | null;
-}
-
-/** 对局状态的不透明类型：调用方只通过公共函数访问，字段随时可能调整 */
-const stateKey = Symbol("uno.match");
-export interface Match {
-  readonly [stateKey]: MatchState;
-}
-
-/** 座位数下限：至少两名玩家才能开始对局 */
-const MIN_PLAYERS = 2;
-/** 座位数上限：一副 108 张的牌最多发 8 人（房间座位上限同用这一个值） */
-export const MAX_PLAYERS = 8;
-/** 每名玩家的起手张数 */
-const HAND_SIZE = 7;
-
-/** 取走堆顶的牌；空堆是不可达状态，防御性抛错 */
-function takeTop(pile: Card[]): Card {
-  const card = pile.pop();
-  if (card === undefined) {
-    throw new Error("摸牌堆或弃牌堆为空");
-  }
-  return card;
-}
-
-/** Fisher-Yates 洗牌：返回洗好的新数组和新发生器状态 */
-function shuffle(
-  cards: ReadonlyArray<Card>,
-  rng: RngState,
-): { cards: Card[]; rng: RngState } {
-  const result = [...cards];
-  let state = rng;
-  for (let target = result.length - 1; target >= 1; target -= 1) {
-    const drawn = nextRandomInt(state, target + 1);
-    state = drawn.state;
-    const swap = drawn.value;
-    [result[target], result[swap]] = [result[swap], result[target]];
-  }
-  return { cards: result, rng: state };
-}
-
+export type {
+  IllegalActionReason,
+  MatchAction,
+  MatchEvent,
+  MatchOutcome,
+  MatchPhase,
+  MatchRanking,
+  MatchSeat,
+  MatchView,
+  PendingChoice,
+  PendingDraw,
+  PlayDirection,
+  ResponseWindow,
+} from "./match/types.js";
+export type { Match, MatchResult } from "./match/state.js";
+export { MAX_PLAYERS } from "./match/state.js";
 /**
  * 创建对局：洗整副 108 张、每人发 7 张、定起始玩家和出牌方向、翻首张。
  * 顺序固定：洗整副 → 逐张轮流发牌 → 抽起始玩家 → 抽出牌方向 → 翻首张。
@@ -484,26 +252,6 @@ export function createMatch(options: {
   return { [stateKey]: state };
 }
 
-/** 取座位下标；playerId 不在座位列表里时抛错（与 getView 同样的做法） */
-function seatIndexOf(state: MatchState, playerId: string): number {
-  const index = state.players.findIndex(
-    (player) => player.playerId === playerId,
-  );
-  if (index < 0) {
-    throw new Error(`玩家不在对局的座位列表里：${playerId}`);
-  }
-  return index;
-}
-
-/** 堆顶的牌；空堆是不可达状态，防御性抛错 */
-function topOf(pile: ReadonlyArray<Card>): Card {
-  const card = pile[pile.length - 1];
-  if (card === undefined) {
-    throw new Error("弃牌堆为空");
-  }
-  return card;
-}
-
 /**
  * 按玩家过滤的只读视图：hand 和 players 都是新建的数组，牌也是副本，
  * 调用方改视图不会影响对局状态；playerId 不在座位列表里时抛错。
@@ -570,23 +318,6 @@ export function getView(match: Match, playerId: string): MatchView {
   return view;
 }
 
-/** 复制事件（深拷贝其中的牌和名次），调用方改动返回值不影响对局状态 */
-function copyEvent(event: MatchEvent): MatchEvent {
-  if (event.type === "played") {
-    return { ...event, card: { ...event.card } };
-  }
-  if (event.type === "match_started") {
-    return { ...event, openingCard: { ...event.openingCard } };
-  }
-  if (event.type === "finished") {
-    return {
-      ...event,
-      rankings: event.rankings.map((ranking) => ({ ...ranking })),
-    };
-  }
-  return { ...event };
-}
-
 /**
  * 创建对局时发生的事件：match_started 在前（翻出的首张和抽到的出牌方向），
  * 其后是首张功能牌作用在起始玩家身上产生的事件（如有）。顺序固定，
@@ -595,73 +326,6 @@ function copyEvent(event: MatchEvent): MatchEvent {
  */
 export function getOpeningEvents(match: Match): MatchEvent[] {
   return match[stateKey].openingEvents.map(copyEvent);
-}
-
-/**
- * 这张牌现在能不能出：与当前颜色同色，或与弃牌堆顶的牌面相同
- * （数字牌对数字、跳过对跳过、反转对反转、+2 对 +2）。
- * 万能牌和 +4 轮到自己时恒可出（「手里有同色牌就不该出 +4」是质疑的事，
- * 与出牌合法性无关）。
- */
-function canPlayCard(
-  card: Card,
-  currentColor: Color | null,
-  discardTop: Card,
-): boolean {
-  if (isWildCard(card)) {
-    return true;
-  }
-  if (card.color === currentColor) {
-    return true;
-  }
-  if (card.kind === "number") {
-    return discardTop.kind === "number" && card.value === discardTop.value;
-  }
-  return discardTop.kind === card.kind;
-}
-
-/** 万能牌或 +4：无色牌，落地后先等打出者选颜色（类型谓词：收窄后的牌带 color 字段可判别） */
-function isWildCard(
-  card: Card,
-): card is Card & { kind: "wild" | "wild_draw_four" } {
-  return card.kind === "wild" || card.kind === "wild_draw_four";
-}
-
-/** 功能牌（跳过、反转、+2）：带颜色，落地即结算效果 */
-function isActionCard(
-  card: Card,
-): card is Card & { kind: "skip" | "reverse" | "draw_two" } {
-  return (
-    card.kind === "skip" || card.kind === "reverse" || card.kind === "draw_two"
-  );
-}
-
-/** 数字牌或功能牌（跳牌房规只为这两种牌开窗口，万能牌和 +4 落地后不开） */
-function isNumberOrActionCard(card: Card): boolean {
-  return card.kind === "number" || isActionCard(card);
-}
-
-/** 跳牌房规开启且窗口对应的牌是数字牌/功能牌：窗口里能跳牌（其余只有报/抓 UNO 和到期） */
-function windowOpenToJumpIn(state: MatchState, window: PendingWindow): boolean {
-  return state.houseRules.jumpIn && isNumberOrActionCard(window.card);
-}
-
-/**
- * 这张牌能不能用来跳弃牌堆顶：与顶牌完全相同——数字牌同色同数字，
- * 功能牌同色同种类；万能牌和 +4 不能用来跳。
- */
-function matchesTopForJump(card: Card, top: Card): boolean {
-  if (isWildCard(card)) {
-    return false;
-  }
-  if (card.kind === "number") {
-    return (
-      top.kind === "number" &&
-      card.value === top.value &&
-      card.color === top.color
-    );
-  }
-  return top.kind === card.kind && card.color === top.color;
 }
 
 /**
@@ -814,234 +478,6 @@ export function getLegalActions(match: Match, playerId: string): MatchAction[] {
 }
 
 /**
- * 上一张 +4 是出牌者的最后一张（他打出后手牌已空）时不能再叠加：
- * 这个等待摸牌回应阶段的合法动作只有质疑和接受摸牌——否则出牌者手牌为 0
- * 却不会获胜（规格：质疑不成功则出牌者获胜）。
- * 从 +4 落地到被指到的玩家行动之间没有别的动作会改出牌者的手牌，
- * 所以「现在手牌为空」与「打出的是最后一张」等价。
- */
-function stackBlockedByLastPlusFour(state: MatchState): boolean {
-  return (
-    state.pendingDrawFour !== null &&
-    (state.hands[state.pendingDrawFour.actorIndex] ?? []).length === 0
-  );
-}
-
-/**
- * 叠加的配对（规格用户故事 54/55/56）：顶牌是 +2（pendingDrawFour 为 null）
- * 时 +2 和 +4 都能接；顶牌是 +4（pendingDrawFour 记着质疑依据）时只有 +4 能接；
- * 万能牌不能接。叠加不要求颜色相同。getLegalActions 和 stackCard 共用这个
- * 判定，保证「列出来的叠加动作」和「提交叠加」不会分叉。
- */
-function canStackCard(card: Card, state: MatchState): boolean {
-  if (card.kind === "wild_draw_four") {
-    return true;
-  }
-  if (card.kind === "draw_two") {
-    return state.pendingDrawFour === null;
-  }
-  return false;
-}
-
-/** 从某个座位出发，沿给定方向的下一位 */
-function stepFrom(
-  direction: PlayDirection,
-  count: number,
-  index: number,
-): number {
-  return direction === "forward"
-    ? (index + 1) % count
-    : (index - 1 + count) % count;
-}
-
-/** 沿出牌方向把回合传给下一位 */
-function advanceTurn(state: MatchState): number {
-  return stepFrom(
-    state.direction,
-    state.players.length,
-    state.currentPlayerIndex,
-  );
-}
-
-/**
- * 摸牌堆空时把弃牌堆除顶牌外重洗成新的摸牌堆（顶牌保留在弃牌堆）；
- * 弃牌堆只剩顶牌（无牌可重洗，两堆都空）时返回 null。
- */
-function reshuffleDiscardIntoDraw(
-  discardPile: Card[],
-  rng: RngState,
-): { drawPile: Card[]; discardPile: Card[]; rng: RngState } | null {
-  if (discardPile.length <= 1) {
-    return null;
-  }
-  const top = topOf(discardPile);
-  const reshuffled = shuffle(discardPile.slice(0, -1), rng);
-  return {
-    drawPile: reshuffled.cards,
-    discardPile: [top],
-    rng: reshuffled.rng,
-  };
-}
-
-/** 摸牌的结果事件：摸到几张发 drew，一张没摸到（两堆都空）发 no_draw */
-function drawOutcomeEvent(playerId: string, drawn: number): MatchEvent {
-  return drawn > 0
-    ? { type: "drew", playerId, count: drawn }
-    : { type: "no_draw", playerId };
-}
-
-/**
- * 给某个座位摸 count 张：摸牌堆空时先把弃牌堆除顶牌外重洗成新的摸牌堆；
- * 两堆都空时剩下的摸不到。传入的手牌、摸牌堆、弃牌堆数组归这里所有，
- * 返回值连同摸到的张数一起给出（摸牌事件由调用方按张数组装）。
- */
-function drawCards(
-  count: number,
-  hands: Card[][],
-  handIndex: number,
-  drawPile: Card[],
-  discardPile: Card[],
-  rng: RngState,
-): {
-  hands: Card[][];
-  drawPile: Card[];
-  discardPile: Card[];
-  rng: RngState;
-  drawn: number;
-} {
-  let state = rng;
-  let pile = drawPile;
-  let discard = discardPile;
-  let drawn = 0;
-  for (let i = 0; i < count; i += 1) {
-    if (pile.length === 0) {
-      // 弃牌堆只剩顶牌时无牌可重洗，两堆都空
-      const reshuffled = reshuffleDiscardIntoDraw(discard, state);
-      if (reshuffled === null) {
-        break;
-      }
-      state = reshuffled.rng;
-      pile = reshuffled.drawPile;
-      discard = reshuffled.discardPile;
-    }
-    const card = pile.pop();
-    if (card === undefined) {
-      break;
-    }
-    (hands[handIndex] ?? []).push({ ...card });
-    drawn += 1;
-  }
-  return { hands, drawPile: pile, discardPile: discard, rng: state, drawn };
-}
-
-/** 组装一个新对局状态（所有数组都是新的，不与旧状态共享）；阶段专属字段默认清空 */
-function nextState(
-  state: MatchState,
-  changes: Partial<MatchState> & {
-    hands: Card[][];
-    drawPile: Card[];
-    discardPile: Card[];
-  },
-): Match {
-  return {
-    [stateKey]: {
-      ...state,
-      drawnCard: null,
-      pendingChoice: null,
-      pendingDrawCount: 0,
-      pendingDrawFour: null,
-      responseWindow: null,
-      ...changes,
-    },
-  };
-}
-
-/** 手牌数升序的名次；张数相同时按座位顺序（sort 是稳定排序） */
-function rankingsOf(
-  state: MatchState,
-  hands: ReadonlyArray<Card[]>,
-): MatchRanking[] {
-  return state.players
-    .map((player, seat) => ({
-      playerId: player.playerId,
-      handCount: (hands[seat] ?? []).length,
-    }))
-    .sort((left, right) => left.handCount - right.handCount);
-}
-
-/**
- * 功能牌（跳过、反转、+2）的结算：给出落地时的局面和行动者，
- * 返回效果事件和结算后的回合、方向、摸牌堆与弃牌堆及发生器状态。
- * 跳过：下一位失去回合，轮到他的下一位。反转：调换出牌方向（两人对局等同跳过）。
- * +2（没有开启叠加时）：下一位摸两张并失去回合；重洗规则与摸牌相同，
- * 两堆都空时摸不到，但他仍然失去回合。
- * 传入的手牌数组会被就地修改（+2 给下家追加摸到的牌）。
- */
-function resolveActionCard(
-  card: Card,
-  players: ReadonlyArray<{ playerId: string }>,
-  direction: PlayDirection,
-  actorIndex: number,
-  hands: Card[][],
-  drawPile: Card[],
-  discardPile: Card[],
-  rng: RngState,
-): {
-  hands: Card[][];
-  drawPile: Card[];
-  discardPile: Card[];
-  rng: RngState;
-  currentPlayerIndex: number;
-  direction: PlayDirection;
-  events: MatchEvent[];
-} {
-  const count = players.length;
-  const playerIdOf = (index: number): string => players[index]?.playerId ?? "";
-  // 两人对局的反转等同跳过（方向不变，下一位失去回合）
-  if (card.kind === "skip" || (card.kind === "reverse" && count === 2)) {
-    const victim = stepFrom(direction, count, actorIndex);
-    return {
-      hands,
-      drawPile,
-      discardPile,
-      rng,
-      currentPlayerIndex: stepFrom(direction, count, victim),
-      direction,
-      events: [{ type: "skipped", playerId: playerIdOf(victim) }],
-    };
-  }
-  if (card.kind === "reverse") {
-    const newDirection: PlayDirection =
-      direction === "forward" ? "backward" : "forward";
-    return {
-      hands,
-      drawPile,
-      discardPile,
-      rng,
-      currentPlayerIndex: stepFrom(newDirection, count, actorIndex),
-      direction: newDirection,
-      events: [{ type: "direction_reversed", direction: newDirection }],
-    };
-  }
-  // +2：下一位摸两张并失去回合
-  const victim = stepFrom(direction, count, actorIndex);
-  const outcome = drawCards(2, hands, victim, drawPile, discardPile, rng);
-  const drawEvent: MatchEvent = drawOutcomeEvent(
-    playerIdOf(victim),
-    outcome.drawn,
-  );
-  return {
-    hands: outcome.hands,
-    drawPile: outcome.drawPile,
-    discardPile: outcome.discardPile,
-    rng: outcome.rng,
-    currentPlayerIndex: stepFrom(direction, count, victim),
-    direction,
-    events: [drawEvent],
-  };
-}
-
-/**
  * 打开响应窗口：牌已上弃牌堆顶、当前颜色已更新，阶段变为「响应窗口」，
  * 出牌者仍轮到（下一位不能行动）。窗口里可以报 UNO、抓 UNO，跳牌房规开启
  * 且窗口对应的牌是数字牌/功能牌时还能跳牌；窗口关闭后才结算这张牌的效果
@@ -1077,21 +513,6 @@ function openResponseWindow(
     }),
     events,
   };
-}
-
-/**
- * 出牌前打出者手里有没有出牌前当前颜色的牌（万能牌和 +4 不算）——+4 被质疑
- * 成败的判定依据（有，质疑成功；没有，质疑失败）。必须在手牌减一之前调用：
- * 把 +4 作为最后一张打出时手里没有别的牌，质疑必然失败。
- */
-function hasColorCardBeforePlay(
-  hand: Card[],
-  currentColor: Color | null,
-): boolean {
-  if (currentColor === null) {
-    return false;
-  }
-  return hand.some((card) => !isWildCard(card) && card.color === currentColor);
 }
 
 /**
@@ -1400,24 +821,6 @@ function landCard(
     }),
     events: [...events, ...resolved.events],
   };
-}
-
-/**
- * 复制全部手牌，然后在指定座位的手牌里按 id 找牌；找不到时返回 null。
- * 返回的 hands 是可以就地修改的副本，hand 是其中该座位的那份手牌。
- */
-function copyHandsAndFindCard(
-  state: MatchState,
-  index: number,
-  cardId: string,
-): { hands: Card[][]; hand: Card[]; position: number; card: Card } | null {
-  const hands = state.hands.map((hand) => [...hand]);
-  const hand = hands[index] ?? [];
-  const position = hand.findIndex((card) => card.id === cardId);
-  if (position < 0) {
-    return null;
-  }
-  return { hands, hand, position, card: hand[position]! };
 }
 
 /**
