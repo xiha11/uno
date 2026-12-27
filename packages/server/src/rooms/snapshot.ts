@@ -56,7 +56,7 @@ export function broadcastSnapshot(ctx: RoomContext, room: Room): void {
       room: buildSnapshot(room, player),
       // 每条快照都带服务器时间，客户端据此校准时钟
       serverTime: ctx.clock.now(),
-      // 本回合的截止时间；不计时（大厅、单人加 AI、轮到 AI 或断线真人、
+      // 本回合的截止时间；不计时（大厅、单机、轮到 AI 或断线真人、
       // 期限已用于到期代作）时是 null
       turnDeadline:
         room.turnDeadline !== undefined && !room.turnDeadline.actedOnTimeout

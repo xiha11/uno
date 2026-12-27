@@ -2340,7 +2340,7 @@ describe("等待阶段的期限", () => {
     server.close();
   });
 
-  it("单人加 AI 的房间不计时：等待选择和等待摸牌回应里推进时钟都没有动作", () => {
+  it("单机的房间不计时：等待选择和等待摸牌回应里推进时钟都没有动作", () => {
     const room = createSoloMatchRoom(SOLO_OPENING_WILD_SEED, 1, {
       heartbeatTimeoutMs: HEARTBEAT_NEVER_MS,
     });
@@ -2353,7 +2353,7 @@ describe("等待阶段的期限", () => {
     server.close();
   });
 
-  it("单人加 AI 的房间不计时：被 +4 指到后期限到点也不会被代为接受摸牌", () => {
+  it("单机的房间不计时：被 +4 指到后期限到点也不会被代为接受摸牌", () => {
     const clock = createFakeClock();
     const server = createTestServer({
       clock,
@@ -3308,7 +3308,7 @@ describe("回合计时", () => {
     server.close();
   });
 
-  it("单人加 AI 不计时：turnDeadline 为 null，真人挂很久也不会被代为行动", () => {
+  it("单机不计时：turnDeadline 为 null，真人挂很久也不会被代为行动", () => {
     const room = createSoloMatchRoom(SOLO_OPENING_WILD_SEED, 1, {
       heartbeatTimeoutMs: HEARTBEAT_NEVER_MS,
     });
@@ -5532,7 +5532,7 @@ describe("房间删除与空闲过期", () => {
     server.close();
   });
 
-  it("离开再加入、被踢再加入的全程，任何真人收到的消息里都不出现别人的凭据", () => {
+  it("离开再加入、被移出再加入的全程，任何真人收到的消息里都不出现别人的凭据", () => {
     const server = createServer(7);
     const clients: FakeClient[] = [];
     const logs: string[][] = [];
@@ -5586,7 +5586,7 @@ describe("房间删除与空闲过期", () => {
     const rejoinedMessages = guest.receive();
     const rejoinedCredential = credentialOf(rejoinedMessages);
     expect(rejoinedCredential).not.toBe(firstCredential);
-    // 重加入是新的座位：记下新 playerId，下面踢人要踢当前座位
+    // 重加入是新的座位：记下新 playerId，下面要移出的是当前座位
     guestPlayerId = snapshotOf(rejoinedMessages).you.playerId;
     credentials[1].push(rejoinedCredential);
     for (const message of rejoinedMessages) {
@@ -5594,7 +5594,7 @@ describe("房间删除与空闲过期", () => {
     }
     record();
 
-    // 被踢后再加入：又是一份新凭据
+    // 被移出后再加入：又是一份新凭据
     host.send({ type: "remove_seat", playerId: guestPlayerId });
     record();
     joinAsGuest();
