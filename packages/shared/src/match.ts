@@ -1376,22 +1376,40 @@ function landCard(
   };
 }
 
-/** 出一张手里的牌：核对合法性后落地并结算 */
-function playFromHand(
+/**
+ * 复制全部手牌，然后在指定座位的手牌里按 id 找牌；找不到时返回 null。
+ * 返回的 hands 是可以就地修改的副本，hand 是其中该座位的那份手牌。
+ */
+function copyHandsAndFindCard(
   state: MatchState,
   index: number,
   cardId: string,
-): MatchResult {
+): { hands: Card[][]; hand: Card[]; position: number; card: Card } | null {
   const hands = state.hands.map((hand) => [...hand]);
   const hand = hands[index] ?? [];
   const position = hand.findIndex((card) => card.id === cardId);
   if (position < 0) {
-    return { ok: false, reason: "unknown_card" };
+    return null;
   }
-  const card = hand[position]!;
-  if (!canPlayCard(card, state.currentColor, topOf(state.discardPile))) {
-    return { ok: false, reason: "illegal_card" };
-  }
+  return { hands, hand, position, card: hand[position]! };
+}
+
+/**
+ * 「从手里移除那张牌、让它落地」的公共收尾：+4 的质疑判定依据（出牌前手里
+ * 有没有当前颜色的牌，见 hasColorCardBeforePlay）在手牌减一之前算好并传给
+ * landCard。普通出牌、叠加、出摸到的牌和跳牌四条出牌路径共用它，「最后一张
+ * +4 的质疑」的判定只在这里算一次，不会分叉；跳牌出不了 +4（见
+ * matchesTopForJump），算出来的判定依据用不到，结果与默认 false 一致。
+ */
+function removeAndLandCard(
+  state: MatchState,
+  hands: Card[][],
+  hand: Card[],
+  position: number,
+  card: Card,
+  stackDrawCount: number,
+  actorIndex: number,
+): MatchResult {
   // +4 的质疑判定依据（出牌前手里有没有当前颜色的牌）在手牌减一之前算好
   const hadColorCardBeforePlay = hasColorCardBeforePlay(
     hand,
@@ -1402,9 +1420,33 @@ function playFromHand(
     state,
     card,
     hands,
+    stackDrawCount,
+    actorIndex,
+    hadColorCardBeforePlay,
+  );
+}
+
+/** 出一张手里的牌：核对合法性后落地并结算 */
+function playFromHand(
+  state: MatchState,
+  index: number,
+  cardId: string,
+): MatchResult {
+  const found = copyHandsAndFindCard(state, index, cardId);
+  if (found === null) {
+    return { ok: false, reason: "unknown_card" };
+  }
+  if (!canPlayCard(found.card, state.currentColor, topOf(state.discardPile))) {
+    return { ok: false, reason: "illegal_card" };
+  }
+  return removeAndLandCard(
+    state,
+    found.hands,
+    found.hand,
+    found.position,
+    found.card,
     0,
     state.currentPlayerIndex,
-    hadColorCardBeforePlay,
   );
 }
 
@@ -1426,33 +1468,25 @@ function stackCard(
   if (!state.houseRules.stacking) {
     return { ok: false, reason: "wrong_phase" };
   }
-  const hands = state.hands.map((hand) => [...hand]);
-  const hand = hands[index] ?? [];
-  const position = hand.findIndex((card) => card.id === cardId);
-  if (position < 0) {
+  const found = copyHandsAndFindCard(state, index, cardId);
+  if (found === null) {
     return { ok: false, reason: "unknown_card" };
   }
-  const card = hand[position]!;
-  if (!canStackCard(card, state)) {
+  if (!canStackCard(found.card, state)) {
     return { ok: false, reason: "illegal_card" };
   }
   // 上一张 +4 是出牌者的最后一张时不能叠加：他只能被质疑或接受摸牌
   if (stackBlockedByLastPlusFour(state)) {
     return { ok: false, reason: "illegal_card" };
   }
-  // +4 的质疑判定依据（出牌前手里有没有当前颜色的牌）在手牌减一之前算好
-  const hadColorCardBeforePlay = hasColorCardBeforePlay(
-    hand,
-    state.currentColor,
-  );
-  hand.splice(position, 1);
-  return landCard(
+  return removeAndLandCard(
     state,
-    card,
-    hands,
+    found.hands,
+    found.hand,
+    found.position,
+    found.card,
     state.pendingDrawCount,
     index,
-    hadColorCardBeforePlay,
   );
 }
 
@@ -1479,17 +1513,13 @@ function jumpInPlay(
   if (index === window.actorIndex) {
     return { ok: false, reason: "not_your_turn" };
   }
-  const hands = state.hands.map((hand) => [...hand]);
-  const hand = hands[index] ?? [];
-  const position = hand.findIndex((card) => card.id === cardId);
-  if (position < 0) {
+  const found = copyHandsAndFindCard(state, index, cardId);
+  if (found === null) {
     return { ok: false, reason: "unknown_card" };
   }
-  const card = hand[position]!;
-  if (!matchesTopForJump(card, topOf(state.discardPile))) {
+  if (!matchesTopForJump(found.card, topOf(state.discardPile))) {
     return { ok: false, reason: "illegal_card" };
   }
-  hand.splice(position, 1);
   // 跳入的牌落地时带上窗口里的累计张数（叠加房规）：窗口顶是 +2 时它的 2 张
   // 还没结算（记录在窗口的 stackDrawCount 里，结算时再加 2），跳入取代了这次
   // 结算，不能把累计丢掉——跳入的 +2 落地后累计 = 窗口累计 + 2（窗口那张）+ 2（跳入这张）。
@@ -1497,7 +1527,15 @@ function jumpInPlay(
   const stackDrawCount =
     window.stackDrawCount +
     (window.card.kind === "draw_two" && state.houseRules.stacking ? 2 : 0);
-  return landCard(state, card, hands, stackDrawCount, index);
+  return removeAndLandCard(
+    state,
+    found.hands,
+    found.hand,
+    found.position,
+    found.card,
+    stackDrawCount,
+    index,
+  );
 }
 
 /**
@@ -2271,17 +2309,17 @@ function playDrawnCard(
     // 能进入这个阶段的摸到的牌一定当时就能出
     throw new Error("对局状态不完整");
   }
-  const hands = state.hands.map((hand) => [...hand]);
-  const hand = hands[index] ?? [];
-  const position = hand.findIndex((card) => card.id === drawn.id);
-  if (position < 0) {
+  const found = copyHandsAndFindCard(state, index, drawn.id);
+  if (found === null) {
     throw new Error("对局状态不完整");
   }
-  // +4 的质疑判定依据（出牌前手里有没有当前颜色的牌）在手牌减一之前算好
-  const hadColorCardBeforePlay = hasColorCardBeforePlay(
-    hand,
-    state.currentColor,
+  return removeAndLandCard(
+    state,
+    found.hands,
+    found.hand,
+    found.position,
+    drawn,
+    0,
+    index,
   );
-  hand.splice(position, 1);
-  return landCard(state, drawn, hands, 0, index, hadColorCardBeforePlay);
 }
