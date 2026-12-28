@@ -5,7 +5,12 @@ import {
   type MusicDuckState,
   type MusicTarget,
 } from "./musicTarget";
-import { musicOutput, onContextCreated } from "./audioContext";
+import {
+  decodedAudio,
+  loadAudio,
+  musicOutput,
+  onContextCreated,
+} from "./audioContext";
 import { onMusicDuck } from "./soundPlayer";
 import { SILENCE_THRESHOLD } from "./trimLeadingSilence";
 import { nonSilentRange } from "./nonSilentRange";
@@ -34,7 +39,8 @@ import { nonSilentRange } from "./nonSilentRange";
 // 循环点：曲表的 loopStart / loopEnd 非 0 时用表值；0 表示自动——解码后
 // 实测首尾非静音区间（nonSilentRange），不把 MP3 首尾的编码静音圈进循环。
 //
-// 下载时机：进入房间页（大厅或对局形态）后才开始，不阻塞首屏；失败本次
+// 下载时机：进入房间页（大厅或对局形态）后才开始，不阻塞首屏；下载解码
+// 走 audioContext 的 loadAudio（缓存、失败记忆、并发合并都在那），失败本次
 // 会话安静、不重试（下次刷新再试）；任何异常吞掉，绝不产生未捕获的错误。
 // 断线、重连期间照常播——音乐是本地播放，与服务器无关。
 
@@ -42,12 +48,6 @@ let page: RoomPageView | undefined;
 let musicEnabled = true;
 /** 当前场景曲目的文件路径（结算为 undefined） */
 let currentFile: string | undefined;
-/** 已解码的音乐缓冲，按文件路径索引 */
-const buffers = new Map<string, AudioBuffer>();
-/** 加载失败的文件：本次会话不再试 */
-const failedFiles = new Set<string>();
-/** 正在下载解码中的文件（防重复发起） */
-const pendingFiles = new Set<string>();
 /** 当前循环源（淡出停源期间也保留引用，onended 里清掉） */
 let source: AudioBufferSourceNode | undefined;
 /** 已对该源排了 stop（淡出结束或立即停） */
@@ -92,15 +92,11 @@ export function updateMusic(
   sync();
 }
 
-/** 按当前文件下载并解码（本会话内一次；失败不再试） */
+/** 按当前文件发起下载解码（loadAudio 自带缓存、失败记忆与并发合并，
+ *  本会话内一次；失败不再试） */
 function ensureLoaded(): void {
   const file = currentFile;
-  if (
-    file === undefined ||
-    buffers.has(file) ||
-    failedFiles.has(file) ||
-    pendingFiles.has(file)
-  ) {
+  if (file === undefined || decodedAudio(file) !== undefined) {
     return;
   }
   const out = musicOutput();
@@ -109,26 +105,8 @@ function ensureLoaded(): void {
     // 或 onContextCreated 的通知
     return;
   }
-  pendingFiles.add(file);
-  void loadFile(out.context, file);
-}
-
-async function loadFile(ctx: AudioContext, file: string): Promise<void> {
-  try {
-    const response = await fetch(file);
-    if (!response.ok) {
-      throw new Error(`音乐下载失败：${response.status}`);
-    }
-    const audioData = await response.arrayBuffer();
-    const decoded = await ctx.decodeAudioData(audioData);
-    buffers.set(file, decoded);
-  } catch {
-    // 下载、解码失败：本次会话安静，不重试
-    failedFiles.add(file);
-  } finally {
-    pendingFiles.delete(file);
-    sync();
-  }
+  // 完成（成功与否）都重算一次：第一次可播从 0 淡入 1 秒
+  void loadAudio(out.context, file).then(() => sync());
 }
 
 /** 循环点：表值非 0 覆盖，0 = 自动（解码后实测首尾非静音区间） */
@@ -155,7 +133,7 @@ function startSource(
 ): boolean {
   const track = page !== undefined ? MUSIC_CATALOG[page] : undefined;
   const buffer =
-    currentFile !== undefined ? buffers.get(currentFile) : undefined;
+    currentFile !== undefined ? decodedAudio(currentFile) : undefined;
   if (track === undefined || buffer === undefined) {
     return false;
   }
@@ -335,7 +313,8 @@ function sync(): void {
   const target = musicTarget({
     page,
     pageVisible: document.visibilityState === "visible",
-    musicLoaded: currentFile !== undefined && buffers.has(currentFile),
+    musicLoaded:
+      currentFile !== undefined && decodedAudio(currentFile) !== undefined,
     musicEnabled,
     duck: state,
   });

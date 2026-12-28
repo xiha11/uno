@@ -12,7 +12,12 @@ import { applyRichness } from "./matchSounds.variety";
 import { auditionSound } from "./soundAudition";
 import { MUSIC_CATALOG, type MusicTrack } from "./musicCatalog";
 import { MUSIC_CANDIDATES } from "./musicCandidates";
-import { masterOutput, unlockSounds, whenSoundsLoaded } from "./audioContext";
+import {
+  loadAudio,
+  masterOutput,
+  unlockSounds,
+  whenSoundsLoaded,
+} from "./audioContext";
 import { playSounds } from "./soundPlayer";
 import styles from "./SoundsPage.module.css";
 
@@ -234,7 +239,8 @@ function MusicRow(props: {
     setPlaying(false);
   }
 
-  /** 下载并解码（首播时一次）；候选文件不在时标「未下载」 */
+  /** 下载并解码（首播时一次，走 audioContext 的 loadAudio）；候选文件不在
+   *  时标「未下载」（missing），下载或解码出错标「加载失败」（failed） */
   async function ensureBuffer(): Promise<AudioBuffer | undefined> {
     if (buffer !== undefined) {
       return buffer;
@@ -247,21 +253,14 @@ function MusicRow(props: {
       setStatus("error");
       return undefined;
     }
-    try {
-      const response = await fetch(props.file);
-      if (!response.ok) {
-        setStatus("missing");
-        return undefined;
-      }
-      const audioData = await response.arrayBuffer();
-      const decoded = await out.context.decodeAudioData(audioData);
-      setBuffer(decoded);
-      setStatus("ready");
-      return decoded;
-    } catch {
-      setStatus("error");
+    const result = await loadAudio(out.context, props.file);
+    if (!result.ok) {
+      setStatus(result.reason === "missing" ? "missing" : "error");
       return undefined;
     }
+    setBuffer(result.buffer);
+    setStatus("ready");
+    return result.buffer;
   }
 
   async function handlePlay() {

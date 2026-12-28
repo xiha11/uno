@@ -17,11 +17,12 @@ import { SILENCE_THRESHOLD, trimLeadingSilence } from "./trimLeadingSilence";
 // 可见性：回到前台（以及 iOS 恢复不了时的下一次点击）若上下文挂起就恢复，
 // 不主动挂起；切到后台停音效在 soundPlayer、音乐暂停在 musicPlayer，各自监听。
 //
-// 下载与解码：解码好的 AudioBuffer 按文件路径缓存一份（音效与音乐共用，
-// 同一文件只下载解码一次），失败的文件本次会话记忆、不再试。音效在解码后
-// 裁掉起始静音（MP3 编码预填充 + 素材起始静音，见 trimLeadingSilence.ts），
-// 音乐不裁——预加载按音效表顺序逐个下载（表序即优先级），whenSoundsLoaded
-// 给试听路由等预加载结束（失败也 resolve）；对局路径不等它。
+// 下载与解码：loadAudio 一个入口（音效、音乐与试听页共用）——fetch →
+// arrayBuffer → decodeAudioData，结果按文件路径缓存一份（同一文件只下载
+// 解码一次），失败的文件本次会话记忆、不再试，并发的同文件请求合并成一次。
+// 音效在解码后裁掉起始静音（MP3 编码预填充 + 素材起始静音，见
+// trimLeadingSilence.ts），音乐不裁——裁不裁由调用方给选项。音效的预加载
+// （按音效表顺序，表序即优先级）与结束信号（whenSoundsLoaded）也在这。
 //
 // 任何音频异常（初始化失败、被浏览器拦截、下载失败、解码失败、恢复失败）
 // 都在本模块内吞掉，不向调用方抛、不留未捕获的 rejection，绝不影响对局。
@@ -36,8 +37,8 @@ let preloadDone: Promise<void> | undefined;
 let visibilityHooked = false;
 /** 解码好的音频缓冲，按文件路径索引 */
 const buffers = new Map<string, AudioBuffer>();
-/** 加载失败的文件：本次会话不再试（下载失败本次会话安静） */
-const failedFiles = new Set<string>();
+/** 加载失败的文件 → 失败原因：本次会话不再试（安静，不重试） */
+const failedFiles = new Map<string, LoadAudioFailureReason>();
 
 // ===== 上下文创建通知 =====
 
@@ -216,48 +217,104 @@ export function whenSoundsLoaded(): Promise<void> {
 }
 
 /** 按音效表顺序预加载（表序即优先级：发牌声、高频出牌声在表头；每条音效
- *  的全部变体都预加载，出牌声四个变体随机选） */
+ *  的全部变体都预加载，出牌声四个变体随机选；音效解码后裁起始静音） */
 function startPreload(): void {
-  let chain: Promise<void> = Promise.resolve();
-  for (const entry of SOUND_CATALOG) {
-    for (const variant of entry.variants) {
-      for (const layer of variant.layers) {
-        chain = chain.then(() => loadFile(layer.file));
-      }
-    }
-  }
-  // chain 不被 await：预加载是后台活动，链上每个文件各自吞错。
-  // 结束信号交给 whenSoundsLoaded；loadFile 从不 reject，再兜一层 catch
-  // 兑现「永不 reject」的承诺
-  preloadDone = chain.catch(() => {});
-}
-
-/** 下载并解码一个音频文件，解码后裁掉起始静音再入索引 */
-async function loadFile(file: string): Promise<void> {
-  if (buffers.has(file) || failedFiles.has(file)) {
-    return;
-  }
   const ctx = context;
   if (ctx === undefined) {
     return;
   }
+  let chain: Promise<void> = Promise.resolve();
+  for (const entry of SOUND_CATALOG) {
+    for (const variant of entry.variants) {
+      for (const layer of variant.layers) {
+        chain = chain.then(async () => {
+          await loadAudio(ctx, layer.file, { trimLeadingSilence: true });
+        });
+      }
+    }
+  }
+  // chain 不被 await：预加载是后台活动，链上每个文件各自吞错。
+  // 结束信号交给 whenSoundsLoaded；loadAudio 从不 reject，再兜一层 catch
+  // 兑现「永不 reject」的承诺
+  preloadDone = chain.catch(() => {});
+}
+
+/** loadAudio 的失败原因：missing = 文件不存在（下载响应非 2xx，未下载的
+ *  候选曲目等），failed = 下载或解码出错 */
+export type LoadAudioFailureReason = "missing" | "failed";
+
+/** loadAudio 的结果：成功带解码（音效已裁起始静音）后的缓冲 */
+export type LoadAudioResult =
+  | { ok: true; buffer: AudioBuffer }
+  | { ok: false; reason: LoadAudioFailureReason };
+
+/** loadAudio 的选项：音效传 trimLeadingSilence，解码后裁掉起始静音再入缓存 */
+export interface LoadAudioOptions {
+  trimLeadingSilence?: boolean;
+}
+
+/** 下载解码进行中的文件 → 进行中的请求：并发的同文件调用合并成一次 */
+const pendingFiles = new Map<string, Promise<LoadAudioResult>>();
+
+/**
+ * 下载并解码一个音频文件（音效与音乐、试听页共用这一个入口）：结果按文件
+ * 路径缓存（命中直接返回、不再下载），失败（缺文件、下载或解码出错）本次
+ * 会话记忆、再调直接返回同因失败，下载中的同文件调用合并成一次。音效传
+ * trimLeadingSilence 在解码后裁掉起始静音（音乐不裁）。从不 reject。
+ */
+export function loadAudio(
+  context: AudioContext,
+  file: string,
+  options: LoadAudioOptions = {},
+): Promise<LoadAudioResult> {
+  const cached = buffers.get(file);
+  if (cached !== undefined) {
+    return Promise.resolve({ ok: true, buffer: cached });
+  }
+  const failed = failedFiles.get(file);
+  if (failed !== undefined) {
+    return Promise.resolve({ ok: false, reason: failed });
+  }
+  const pending = pendingFiles.get(file);
+  if (pending !== undefined) {
+    return pending;
+  }
+  const request = loadFreshAudio(context, file, options);
+  pendingFiles.set(file, request);
+  return request;
+}
+
+/** 真正发起一次下载解码（缓存未命中且没有进行中的请求才会走到） */
+async function loadFreshAudio(
+  context: AudioContext,
+  file: string,
+  options: LoadAudioOptions,
+): Promise<LoadAudioResult> {
   try {
     const response = await fetch(file);
     if (!response.ok) {
-      throw new Error(`音效下载失败：${response.status}`);
+      failedFiles.set(file, "missing");
+      return { ok: false, reason: "missing" };
     }
     const audioData = await response.arrayBuffer();
-    const decoded = await ctx.decodeAudioData(audioData);
-    const trimmed = trimDecodedBuffer(ctx, decoded);
-    if (trimmed === undefined) {
+    const decoded = await context.decodeAudioData(audioData);
+    const buffer =
+      options.trimLeadingSilence === true
+        ? trimDecodedBuffer(context, decoded)
+        : decoded;
+    if (buffer === undefined) {
       // 全静音：整段裁掉，当没有这个文件
-      failedFiles.add(file);
-      return;
+      failedFiles.set(file, "failed");
+      return { ok: false, reason: "failed" };
     }
-    buffers.set(file, trimmed);
+    buffers.set(file, buffer);
+    return { ok: true, buffer };
   } catch {
-    failedFiles.add(file);
+    failedFiles.set(file, "failed");
     // 下载、解码失败：本次会话安静，不重试
+    return { ok: false, reason: "failed" };
+  } finally {
+    pendingFiles.delete(file);
   }
 }
 
