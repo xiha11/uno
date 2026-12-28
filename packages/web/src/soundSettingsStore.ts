@@ -9,8 +9,9 @@ import { setSoundEffectEnabled } from "./soundPlayer";
 
 // 背景音乐与音效两个开关的界面状态（#45，照 profileStore 的写法）：初值从
 // localStorage 读（soundSettingsStorage），切换时写回——刷新和换对局都保留，
-// 两个开关都默认开启。音乐开关在本票只保存状态和显示（背景音乐 #46 接）；
-// 音效开关同步给播放器（停音、门闸、打开时的确认音）。
+// 两个开关都默认开启。音乐开关由 useMusic 订阅并交给音乐播放器（musicPlayer
+// 重算目标：关则淡出、开则淡入）；音效开关同步给播放器（停音、门闸、打开
+// 时的确认音）。
 
 interface SoundSettingsState {
   musicEnabled: boolean;

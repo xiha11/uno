@@ -85,7 +85,8 @@ export default function SoundToggles() {
 
   function handleToggleMusic(): void {
     setMusicEnabled(!musicEnabled);
-    // 按钮按下轻「嗒」（清单 #27，受音效开关约束）；背景音乐本身 #46 才接
+    // 按钮按下轻「嗒」（清单 #27，受音效开关约束）；音乐开关本身由 useMusic
+    // 同步给音乐播放器（关则淡出、开则淡入）
     playUiSound("uiClick");
   }
 
