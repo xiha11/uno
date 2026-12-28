@@ -7,7 +7,12 @@ import CardBack from "./CardBack";
 import type { NicknameEntry } from "./describeEvent";
 import { turnBadge } from "./matchControls";
 import { computeOpponentFan, SIDE_ROTATION } from "./opponentFan";
-import type { TableLayout, TableRect, TableSeatSlot } from "./tableLayout";
+import {
+  rectStyle,
+  type TableLayout,
+  type TableRect,
+  type TableSeatSlot,
+} from "./tableLayout";
 import { useRoomStore } from "./roomStore";
 import { hostBadge, type SeatBadge } from "./seatBadges";
 import { unoBadgeSeats } from "./unoBadge";
@@ -23,9 +28,9 @@ import styles from "./SeatLayer.module.css";
 // 竖排（头像在上，下面三行），我横排（「我」、手牌数、回合计时）。
 // 块的宽高按视口固定：昵称超长省略，徽章一行放不下换行、放不下第二行的
 // 部分裁掉（紧凑视口的块只容三行，徽章字号随之变小）。
-// 头像（Avatar）按玩家 id 确定性生成，轮到的玩家动效更明显；回合计时徽章
-// 挂在头像左上角，只出现在轮到的座位上，没有回合计时的对局（单人对 AI）
-// 只靠头像动效表示轮到谁。现有的回合文字（「出牌中」「轮到你出牌」）保留
+// 头像（Avatar）按玩家 id 确定性生成（撞车的 hue 错开），轮到的玩家动效更
+// 明显；回合计时徽章挂在头像左上角，只出现在轮到的座位上，没有回合计时的
+// 对局（单机）只靠头像动效表示轮到谁。现有的回合文字（「出牌中」「轮到你出牌」）保留
 // 为无障碍名称（视觉隐藏），不再占徽章行。
 // 对手手牌（#28）：座位块旁画出手牌张数那么多的牌背（CardBack），照
 // opponentFan 的几何从座位块伸向桌心；扇的根部塞进座位块 8px、画在块的
@@ -191,12 +196,7 @@ function SeatBlock({
   const showTimer = isCurrent && timer !== undefined;
   return (
     <div
-      style={{
-        left: rect.left,
-        top: rect.top,
-        width: rect.width,
-        height: rect.height,
-      }}
+      style={rectStyle(rect)}
       className={[
         styles.block,
         arrangement === "row" ? styles.row : styles.column,
@@ -277,7 +277,7 @@ function resolveMyIndex(match: MatchView, meId: string): number {
 }
 
 /** 座位块上除回合/计时/待摸以外的静态信息：名字、房主、托管（快照 seats） */
-function plaqueStatics(
+function seatBlockStatics(
   seat: MatchView["players"][number],
   isMe: boolean,
   hostPlayerId: string,
@@ -332,7 +332,7 @@ export default function SeatLayer({
           return null;
         }
         const isCurrent = seat.playerId === match.currentPlayerId;
-        const statics = plaqueStatics(seat, isMe, hostPlayerId, nicknames);
+        const statics = seatBlockStatics(seat, isMe, hostPlayerId, nicknames);
         const handCount = isMe ? match.hand.length : seat.handCount;
         const timer = connected ? timerView : undefined;
         const turnText = turnBadge(match, seat.playerId, { meId, connected });

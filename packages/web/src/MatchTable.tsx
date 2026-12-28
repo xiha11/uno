@@ -7,7 +7,7 @@ import HandRow from "./HandRow";
 import RecentActions from "./RecentActions";
 import SeatLayer from "./SeatLayer";
 import type { NicknameEntry } from "./describeEvent";
-import { tableLayout, type TableFrame, type TableRect } from "./tableLayout";
+import { rectStyle, tableLayout, type TableFrame } from "./tableLayout";
 import { useMatchAnimations } from "./useMatchAnimations";
 import { useMatchControls } from "./useMatchControls";
 import { useRoomStore } from "./roomStore";
@@ -68,16 +68,6 @@ const MIN_FRAME = 50;
 
 /** 量不到尺寸时用来算布局的退化框：座位落哪条边与框尺寸无关，动画要用 */
 const DEGENERATE_FRAME: TableFrame = { width: 0, height: 0 };
-
-/** 区域矩形 → 内联定位样式 */
-function rectStyle(rect: TableRect): CSSProperties {
-  return {
-    left: rect.left,
-    top: rect.top,
-    width: rect.width,
-    height: rect.height,
-  };
-}
 
 export default function MatchTable({
   match,

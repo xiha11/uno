@@ -214,6 +214,27 @@ function topSlotOf(total: number, order: number): number {
   return order;
 }
 
+/** 区域矩形 → 绝对定位的内联样式（left/top/width/height 四字段） */
+export function rectStyle(rect: TableRect): {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+} {
+  return {
+    left: rect.left,
+    top: rect.top,
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+/** 是否紧凑视口（没到桌面基准 720 的档：座位块只容三行、「点击摸牌」提示
+ *  横排省高度）。数值取自 metrics，与各处自己比框高说同一种话 */
+export function isCompact(metrics: TableLayoutMetrics): boolean {
+  return metrics.height < FRAME_DESKTOP;
+}
+
 /** 取这个框尺寸、对手数与出牌方向下的整张牌桌布局 */
 export function tableLayout(
   frame: TableFrame,

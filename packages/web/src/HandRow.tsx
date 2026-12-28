@@ -1,11 +1,12 @@
 import type { CSSProperties } from "react";
-import type { Card, MatchView } from "@uno/client-core";
+import type { MatchView } from "@uno/client-core";
 import { cardFaceLabel } from "./cardFaceLabel";
 import HandCardFace from "./HandCardFace";
 import { computeHandFan } from "./handFan";
 import type { HandFanLayout } from "./handFan";
 import type { HandCardState } from "./matchControls";
 import type { TableLayout } from "./tableLayout";
+import type { DrawnFly, LeavingCard } from "./useMatchAnimations";
 import styles from "./HandRow.module.css";
 
 // 我的手牌：一道弧形的大扇形（ticket #30，照一次性原型分支的 VariantA 重写）。
@@ -39,9 +40,9 @@ interface HandRowProps {
   /** 发牌动画播着（match_started 之后 1.2 秒内）：整行带飞入动画类 */
   dealing: boolean;
   /** 我刚出的那张牌：按它原来的位置留一个淡出占位；没有时是 undefined */
-  leavingCard: { card: Card; index: number } | undefined;
+  leavingCard: LeavingCard | undefined;
   /** 我刚摸进的牌（摸牌飞入动画）：这一轮新进的牌 id 与纪元数（每摸一次加一）；没有时是 undefined */
-  drawnFly: { cardIds: ReadonlyArray<string>; epoch: number } | undefined;
+  drawnFly: DrawnFly | undefined;
   /** 点手牌：可出的出牌（play / play_drawn / stack），见 MatchTable.handleCardClick */
   onCardClick: (cardId: string) => void;
 }

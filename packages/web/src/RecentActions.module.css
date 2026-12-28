@@ -34,13 +34,7 @@
 }
 
 /* 读屏朗读区（aria-live="polite"）：内容是每批新增的行；
-   视觉上完全隐藏（裁剪到零尺寸），不占牌桌布局 */
+   视觉上完全隐藏（共用 App.module.css 的 .srOnly），不占牌桌布局 */
 .recentActionLive {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+  composes: srOnly from "./App.module.css";
 }

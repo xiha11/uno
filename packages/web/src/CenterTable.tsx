@@ -6,7 +6,7 @@ import DirectionRing from "./DirectionRing";
 import { COLOR_NAMES } from "./cardFaceLabel";
 import { discardScatter } from "./discardScatter";
 import type { DealInDirection } from "./matchAnimations";
-import type { TableLayout } from "./tableLayout";
+import { isCompact, rectStyle, type TableLayout } from "./tableLayout";
 import styles from "./CenterTable.module.css";
 
 // 中央区（issue #25 / ticket #29）：方向环 + 弃牌堆 + 摸牌堆，位置和大小由
@@ -26,9 +26,6 @@ import styles from "./CenterTable.module.css";
 
 /** 牌背堆每张的错位距离（px）：叠出厚度（照原型 CardBackStack） */
 const PILE_STACK_OFFSET = 3;
-
-/** 紧凑视口（小横屏、手机横屏）：「点击摸牌」提示横排省高度（照原型） */
-const COMPACT_MAX_HEIGHT = 720;
 
 interface CenterTableProps {
   /** 我的对局视图，即房间快照里的 room.match */
@@ -76,21 +73,13 @@ export default function CenterTable({
   const stackExtra = (stackCount - 1) * PILE_STACK_OFFSET;
   const colorText =
     currentColor === null ? "待选择" : COLOR_NAMES[currentColor];
-  const compact = metrics.height < COMPACT_MAX_HEIGHT;
+  const compact = isCompact(metrics);
   return (
     <>
       {/* 方向环的外接框（= layout.ring）：环 SVG 铺满框（装饰，读屏读外层的
           方向名称），direction_reversed 换 key 重挂载重播翻转动画；弃牌堆
           居中盖在环心上，内沿与环保持间隙（环外径由布局定，见 tableLayout） */}
-      <div
-        className={styles.ringBox}
-        style={{
-          left: ring.left,
-          top: ring.top,
-          width: ring.width,
-          height: ring.height,
-        }}
-      >
+      <div className={styles.ringBox} style={rectStyle(ring)}>
         <div
           key={flipEpoch}
           className={styles.ringFlip}
@@ -152,10 +141,7 @@ export default function CenterTable({
         className={styles.drawPileZone}
         style={
           {
-            left: drawPile.left,
-            top: drawPile.top,
-            width: drawPile.width,
-            height: drawPile.height,
+            ...rectStyle(drawPile),
             // 摸牌堆的牌背宽（CardBack 吃 --uno-back-width）：覆盖牌桌根下发的对手牌背宽
             "--uno-back-width": `${metrics.pileBackW}px`,
           } as CSSProperties

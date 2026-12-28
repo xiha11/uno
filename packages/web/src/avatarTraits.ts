@@ -1,10 +1,12 @@
 // 头像的确定性随机特征（ticket #28，照原型分支的 avatarTraits.ts 重写；
 // 文件用原型原名——组件文件叫 Avatar.tsx，Windows 等大小写不敏感的
 // 文件系统上 avatar.ts 会和它撞名）：
-// 同一个玩家 id 永远得到同一组特征（FNV-1a 散列，不联网、不加依赖），
+// 同一个玩家 id 永远得到同一组特征（FNV-1a 散列，见 hashString.ts），
 // 不同 id 的特征组合不同（GLOSSARY「头像」：默认按玩家随机生成、不提供更换）。
 // 只保留小怪兽画法（Avatar.tsx）用得到的特征；待机动效（呼吸、眨眼）的
 // 周期与相位也由 id 推导，Avatar.module.css 按这三个值下发 CSS 变量。
+
+import { hashString } from "./hashString";
 
 export interface AvatarTraits {
   /** 色相（0–359）：身体与明暗配色 */
@@ -25,16 +27,6 @@ export interface AvatarTraits {
   blinkDuration: number;
   /** 眨眼起始延迟（秒） */
   blinkDelay: number;
-}
-
-/** FNV-1a：把玩家 id 散成 32 位无符号整数 */
-function hashString(text: string): number {
-  let hash = 2166136261;
-  for (const ch of text) {
-    hash ^= ch.codePointAt(0) ?? 0;
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
 }
 
 export function avatarTraits(playerId: string): AvatarTraits {

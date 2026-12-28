@@ -152,6 +152,19 @@ body {
   color: var(--uno-color-error);
 }
 
+/* ===== 全桌共用的视觉隐藏（读屏专用，不占布局）：座位层的回合文字与
+   回合计时文案（SeatLayer.module.css）、最近动作的朗读区
+   （RecentActions.module.css）都由 composes 共享这一份声明 */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ===== 竖屏提示（issue #25）：应用只按横屏设计（ADR-0005），视口高大于宽时
    只显示「请横屏」；其余内容 display: none——不只是被盖住，还要离开无障碍树和
    Tab 顺序，键盘和读屏也操作不到牌桌。转成横向后恢复。纯 CSS 断点判断，

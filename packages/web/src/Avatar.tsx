@@ -16,7 +16,6 @@ export interface AvatarProps {
   traits: AvatarTraits;
   /** 轮到该玩家：动效更明显（呼吸加快）并发光环 */
   active?: boolean;
-  className?: string;
 }
 
 /** 三种身体形状（64×64 视图框的路径） */
@@ -94,11 +93,7 @@ function MonsterArt({ traits }: { traits: AvatarTraits }) {
   );
 }
 
-export default function Avatar({
-  traits,
-  active = false,
-  className,
-}: AvatarProps) {
+export default function Avatar({ traits, active = false }: AvatarProps) {
   const vars = {
     "--av-breathe": `${traits.breatheDuration}s`,
     "--av-blink": `${traits.blinkDuration}s`,
@@ -106,9 +101,7 @@ export default function Avatar({
   } as CSSProperties;
   return (
     <span
-      className={[styles.root, active ? styles.active : "", className ?? ""]
-        .filter(Boolean)
-        .join(" ")}
+      className={active ? `${styles.root} ${styles.active}` : styles.root}
       style={vars}
       aria-hidden="true"
     >
