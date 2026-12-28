@@ -1,0 +1,152 @@
+/* 原型座位牌样式：尺寸变量由各变体在根上设置 */
+.plaque {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 6px;
+  color: var(--uno-color-text);
+  font-size: var(--proto-seat-font, 12px);
+  line-height: 1.2;
+  white-space: nowrap;
+  background-color: rgb(38 42 64 / 88%);
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 8px;
+}
+
+/* 轮到这个座位：实线亮色描边 */
+.current {
+  border-color: var(--uno-color-text);
+  box-shadow: 0 0 0 2px var(--uno-color-text);
+}
+
+.column,
+.columnTight {
+  flex-direction: column;
+}
+
+.column .fan {
+  margin-bottom: -6px;
+}
+
+.columnTight .fan {
+  margin-bottom: -16px;
+}
+
+/* 矮框：更紧的内边距 */
+.columnTight,
+.row {
+  padding: 2px 5px;
+}
+
+.fan {
+  display: flex;
+  justify-content: center;
+  height: calc(var(--proto-back-width, 24px) * 1.5 + 8px);
+}
+
+.avatarWrap {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0 4px;
+  min-width: 0;
+}
+
+.name {
+  font-weight: 600;
+}
+
+.count {
+  opacity: 0.85;
+}
+
+.badges {
+  display: flex;
+  gap: 3px;
+}
+
+.uno {
+  padding: 0 5px;
+  color: var(--uno-color-bg);
+  font-weight: 700;
+  background-color: var(--uno-card-yellow);
+  border-radius: 4px;
+}
+
+.takeover {
+  padding: 0 5px;
+  color: var(--uno-color-bg);
+  font-weight: 600;
+  background-color: var(--uno-color-error);
+  border-radius: 4px;
+}
+
+/* 回合计时：红底白字圆徽章，挂在头像左上角 */
+.timer {
+  position: absolute;
+  top: -9px;
+  left: -9px;
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  background-color: #e53935;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  box-shadow: 0 2px 4px rgb(0 0 0 / 45%);
+}
+
+/* 房主：与 UNO! / 托管中同排的胶囊 */
+.host {
+  padding: 0 5px;
+  color: var(--uno-color-bg);
+  font-size: 10px;
+  font-weight: 700;
+  background-color: var(--uno-color-text);
+  border-radius: 4px;
+}
+
+/* 矮框的两种摆法：名字与张数同一行，徽章另起一行 */
+.columnTight .text,
+.row .text {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* row：牌背叠在头像正上方（靠内边省宽度），文字在右侧垂直居中 */
+.row {
+  display: grid;
+  grid-template-columns: auto auto;
+  grid-template-areas:
+    "fan text"
+    "avatar text";
+  justify-items: center;
+}
+
+.row .fan {
+  grid-area: fan;
+  margin-bottom: -10px;
+}
+
+.row .avatarWrap {
+  grid-area: avatar;
+}
+
+.row .text {
+  grid-area: text;
+  align-self: center;
+  justify-content: flex-start;
+  max-width: 120px;
+}

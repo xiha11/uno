@@ -1,0 +1,12 @@
+/* 原型方向环：铺满外层容器；颜色由组件内联（currentColor） */
+.ring {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 0 5px currentColor);
+}
+
+.backward {
+  transform: scaleX(-1);
+}

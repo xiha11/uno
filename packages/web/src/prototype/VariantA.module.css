@@ -1,0 +1,256 @@
+/* 原型变体 A「参考图版」：绝对定位布局，位置由 VariantA.tsx 按框尺寸算出 */
+.root {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: var(--uno-color-text);
+  user-select: none;
+  touch-action: manipulation;
+}
+
+/* ===== 左上角：菜单 + 最近动作（位置由 VariantA 内联） ===== */
+.menu {
+  position: absolute;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--uno-color-text);
+  background-color: rgb(38 42 64 / 90%);
+  border: 0;
+  border-radius: 8px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 40%);
+  cursor: pointer;
+}
+
+.recent {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 200px;
+  margin: 0;
+  padding: 0;
+  line-height: 1.35;
+  list-style: none;
+  opacity: 0.85;
+}
+
+.recent li {
+  overflow: hidden;
+  padding: 1px 6px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background-color: rgb(38 42 64 / 70%);
+  border-radius: 4px;
+}
+
+/* ===== 对手座位锚点（座位块在文档流里，牌背扇是块的子元素、画在块后面） ===== */
+.seatAnchor {
+  position: absolute;
+  z-index: 1;
+}
+
+.seatTop {
+  transform: translateX(-50%);
+}
+
+/* ===== 弃牌堆 + 方向环 ===== */
+.ring {
+  position: absolute;
+  z-index: 2;
+}
+
+.ringSvg {
+  position: absolute;
+  inset: 0;
+}
+
+.discardCard {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform-origin: 50% 50%;
+  pointer-events: none;
+}
+
+/* 顶牌从出牌者方向滑入（我出的牌：从下方） */
+.slideIn {
+  animation: slide-in-bottom 0.35s ease-out backwards;
+}
+
+@keyframes slide-in-bottom {
+  from {
+    opacity: 0;
+    transform: translateY(90px) scale(0.85);
+  }
+}
+
+/* ===== 摸牌堆 ===== */
+.drawPile {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.drawPile:disabled {
+  cursor: default;
+}
+
+.drawPile:not(:disabled):hover {
+  filter: brightness(1.15);
+}
+
+.drawCount {
+  line-height: 1.2;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
+/* 「点击摸牌」+ 橙色向下箭头 */
+.drawHint {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: #ffb020;
+  font-weight: 700;
+  white-space: nowrap;
+  text-shadow:
+    0 0 4px #000,
+    0 2px 2px #000;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+/* 矮框：文字与箭头并排，省高度 */
+.drawHintRow {
+  flex-direction: row;
+  gap: 4px;
+}
+
+.arrow {
+  width: 1.1em;
+  height: 1.1em;
+  color: #ff8f00;
+  animation: bounce 0.9s ease-in-out infinite;
+}
+
+@keyframes bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(3px);
+  }
+}
+
+/* 当前颜色文字（摸牌堆下方第二行，位置由 VariantA 内联） */
+.colorText {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  opacity: 0.9;
+}
+
+.colorDot {
+  display: inline-flex;
+  width: 1em;
+  height: 1em;
+}
+
+.colorDotSvg {
+  width: 100%;
+  height: 100%;
+}
+
+/* ===== 手牌（容器底边伸到牌桌底边以下，下缘出屏；height / bottom 由 VariantA 内联） ===== */
+.hand {
+  position: absolute;
+  right: 0;
+  left: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.handCard {
+  position: absolute;
+  display: block;
+  aspect-ratio: 2 / 3;
+  padding: 0;
+  background: none;
+  border: 0;
+  transform-origin: 50% 100%;
+  pointer-events: auto;
+  cursor: pointer;
+  transition:
+    transform 0.18s ease,
+    top 0.18s ease,
+    left 0.18s ease,
+    filter 0.18s ease;
+}
+
+.handCard:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+
+.faceWrap {
+  display: block;
+}
+
+/* 摸到的牌从摸牌堆方向飞入（约 0.3s） */
+.drawnIn {
+  animation: fly-in 0.3s ease-out backwards;
+}
+
+@keyframes fly-in {
+  from {
+    opacity: 0;
+    transform: translate(var(--fly-x, 0px), var(--fly-y, -160px)) scale(0.5);
+  }
+}
+
+/* 可出的牌：沿弧线抬起（translateY 在内联里）+ 发光描边；牌面自身的白描边在 HandCardFace */
+.playable {
+  filter: drop-shadow(0 0 3px #fff) drop-shadow(0 0 9px #ffe14d);
+}
+
+/* ===== 操作区（浮在手牌上方居中） ===== */
+.action {
+  position: absolute;
+  z-index: 4;
+  transform: translateX(-50%);
+}
+
+/* ===== 我的座位块（左下角横排） ===== */
+.mySeat {
+  position: absolute;
+  z-index: 3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slideIn,
+  .drawnIn,
+  .arrow,
+  .handCard {
+    animation: none;
+    transition: none;
+  }
+}

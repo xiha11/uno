@@ -1,0 +1,79 @@
+/* 原型头像样式：尺寸吃 --proto-avatar-size（各变体在自己的根上设） */
+.root {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  width: var(--proto-avatar-size, 40px);
+  aspect-ratio: 1;
+  overflow: hidden;
+  background-color: var(--uno-color-panel);
+  border: 2px solid rgb(255 255 255 / 85%);
+  border-radius: 30%;
+  box-shadow: 0 2px 4px rgb(0 0 0 / 40%);
+  transform-origin: 50% 85%;
+  /* 呼吸 + 轻微摆动，周期与相位由玩家 id 决定 */
+  animation: breathe var(--av-breathe, 3s) ease-in-out infinite;
+}
+
+/* 轮到该玩家：动画明显加快，并加发光环 */
+.active {
+  animation-duration: calc(var(--av-breathe, 3s) * 0.45);
+  border-color: #ffe14d;
+  box-shadow:
+    0 0 0 3px rgb(255 225 77 / 70%),
+    0 0 14px 5px rgb(255 225 77 / 55%);
+}
+
+.art {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.initial {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: #fff;
+  font-size: calc(var(--proto-avatar-size, 40px) * 0.5);
+  font-weight: 700;
+}
+
+/* 眨眼：整组眼睛纵向压扁一下 */
+.eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: blink var(--av-blink, 4s) ease-in-out infinite;
+  animation-delay: var(--av-blink-delay, 0s);
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    transform: scale(1) rotate(-1.5deg);
+  }
+
+  50% {
+    transform: scale(1.05) rotate(1.5deg);
+  }
+}
+
+@keyframes blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+
+  95% {
+    transform: scaleY(0.12);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .root,
+  .eyes {
+    animation: none;
+  }
+}

@@ -1,0 +1,140 @@
+/* 变体 A 座位块：尺寸变量由 VariantA 在根上设置。
+   高度 = max(头像, 3 行) + 上下内边距 + 2px 边框（横排）；头像 + 间距 + 3 行 + … （竖排） */
+
+.block {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  gap: var(--proto-seat-gap, 4px);
+  padding: var(--proto-seat-pad-v, 2px) var(--proto-seat-pad-h, 8px);
+  color: var(--uno-color-text);
+  font-size: var(--proto-seat-font, 12px);
+  line-height: var(--proto-seat-line, 15px);
+  white-space: nowrap;
+  background-color: rgb(38 42 64 / 90%);
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 8px;
+}
+
+/* 横排：头像在左、文字在右（顶部座位 / 我）；对手块宽度固定（VariantA 给 --proto-seat-row-w），我的按内容 */
+.row {
+  flex-direction: row;
+  align-items: center;
+  width: var(--proto-seat-row-w, auto);
+}
+
+.row.me {
+  width: auto;
+}
+
+/* 竖排：头像在上、文字在下（左右座位） */
+.column {
+  flex-direction: column;
+  align-items: center;
+}
+
+/* 轮到这个座位：实线亮色描边 */
+.current {
+  border-color: var(--uno-color-text);
+  box-shadow: 0 0 0 2px var(--uno-color-text);
+}
+
+.avatarWrap {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+
+/* 回合计时：红底白字圆徽章，挂在头像左上角（矮框贴上沿，往里收一点免得出框） */
+.timer {
+  position: absolute;
+  top: var(--proto-timer-offset, -9px);
+  left: var(--proto-timer-offset, -9px);
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  background-color: #e53935;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  box-shadow: 0 2px 4px rgb(0 0 0 / 45%);
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: var(--proto-seat-text-min, 44px);
+}
+
+.row .text {
+  align-items: flex-start;
+}
+
+.column .text {
+  align-items: center;
+}
+
+/* 每一行固定行高：没有徽章时第三行留空占位 */
+.line {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: var(--proto-seat-line, 15px);
+  font-size: var(--proto-seat-font, 12px);
+}
+
+.name {
+  font-weight: 600;
+}
+
+.count {
+  opacity: 0.85;
+}
+
+.host,
+.takeover,
+.uno {
+  padding: 0 5px;
+  font-size: var(--proto-badge-font, 11px);
+  font-weight: 700;
+  line-height: 1.25;
+  border-radius: 4px;
+}
+
+.host {
+  color: var(--uno-color-bg);
+  background-color: var(--uno-color-text);
+}
+
+.takeover {
+  color: var(--uno-color-bg);
+  background-color: var(--uno-color-error);
+}
+
+.uno {
+  color: var(--uno-color-bg);
+  background-color: var(--uno-card-yellow);
+}
+
+/* 我的回合计时秒数：第三行里的红色胶囊 */
+.timerInline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: calc(var(--proto-seat-line, 15px) - 2px);
+  padding: 0 4px;
+  color: #fff;
+  font-size: var(--proto-seat-font, 12px);
+  font-weight: 700;
+  line-height: 1;
+  background-color: #e53935;
+  border-radius: 999px;
+}

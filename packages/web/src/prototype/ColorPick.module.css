@@ -1,0 +1,73 @@
+/* 原型选色弹层：遮罩 + 居中面板；面板位置由 --proto-pile-x / --proto-pile-y 指定 */
+.backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 19;
+  background-color: rgb(0 0 0 / 45%);
+}
+
+.panel {
+  position: absolute;
+  z-index: 20;
+  left: var(--proto-pile-x, 50%);
+  top: var(--proto-pile-y, 36%);
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  background-color: var(--uno-color-panel);
+  border: 2px solid var(--uno-color-text);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 50%);
+}
+
+.title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.row {
+  display: flex;
+  gap: 6px;
+}
+
+.button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: #fff;
+  border: 2px solid rgb(255 255 255 / 70%);
+  border-radius: 10px;
+  cursor: pointer;
+  transition: transform 0.12s ease;
+}
+
+.button:hover {
+  transform: translateY(-2px);
+}
+
+.button_red {
+  background-color: var(--uno-card-red);
+}
+
+.button_yellow {
+  background-color: var(--uno-card-yellow);
+}
+
+.button_green {
+  background-color: var(--uno-card-green);
+}
+
+.button_blue {
+  background-color: var(--uno-card-blue);
+}
+
+.shape {
+  width: 60%;
+  aspect-ratio: 1;
+}

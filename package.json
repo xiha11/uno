@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "pnpm -r --parallel --filter @uno/server --filter @uno/web run dev",
+    "prototype": "pnpm --filter @uno/web dev --open \"#/prototype/table\"",
     "build": "pnpm -r run build",
     "start": "node packages/server/dist/index.js",
     "lint": "eslint .",

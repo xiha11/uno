@@ -1,0 +1,36 @@
+/* 原型牌背样式：宽度吃 --proto-back-width，牌背叠的展开宽度吃 --proto-fan-width */
+.back {
+  display: block;
+  flex: none;
+  width: var(--proto-back-width, 24px);
+  aspect-ratio: 2 / 3;
+  filter: drop-shadow(0 2px 2px rgb(0 0 0 / 50%));
+}
+
+/* 牌背叠（横向散开）：容器定宽，牌按比例落位，张数多时自然压紧 */
+.fan {
+  position: relative;
+  display: block;
+  flex: none;
+  width: var(--proto-fan-width, 64px);
+  height: calc(var(--proto-back-width, 24px) * 1.5 + 8px);
+}
+
+.fanBack {
+  position: absolute;
+  bottom: 0;
+  transform-origin: 50% 100%;
+}
+
+/* 牌背堆（摸牌堆）：几张错位叠出厚度，尺寸由组件内联给出 */
+.stack {
+  position: relative;
+  display: block;
+  flex: none;
+}
+
+.stackBack {
+  position: absolute;
+  top: 0;
+  left: 0;
+}

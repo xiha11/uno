@@ -1,0 +1,142 @@
+/* 变体 A 手牌牌面：抄产品 CardFace.module.css 的 .card / .face / 中央内容，
+   角标换成左上角竖直信息栏。牌内尺寸一律用 em（1em = 牌宽 × 0.18） */
+
+.card {
+  --uno-card-width: var(--uno-card-width-hand);
+  --uno-card-face: var(--uno-card-red);
+
+  position: relative;
+  box-sizing: border-box;
+  width: var(--uno-card-width);
+  aspect-ratio: 2 / 3;
+  font-size: calc(var(--uno-card-width) * 0.18);
+  color: #fff;
+  background-color: var(--uno-card-face);
+  border: 0.12em solid rgb(255 255 255 / 40%);
+  border-radius: 0.7em;
+  box-shadow: 0 0.3em 0.6em rgb(0 0 0 / 45%);
+  transition:
+    box-shadow 0.15s ease,
+    filter 0.15s ease;
+}
+
+/* 牌底颜色 */
+.red {
+  --uno-card-face: var(--uno-card-red);
+}
+
+.yellow {
+  --uno-card-face: var(--uno-card-yellow);
+}
+
+.green {
+  --uno-card-face: var(--uno-card-green);
+}
+
+.blue {
+  --uno-card-face: var(--uno-card-blue);
+}
+
+.wild {
+  --uno-card-face: var(--uno-card-wild-bg);
+}
+
+/* 可出：白色描边（抬起与发光由外层的按钮做）；不可出：压暗但牌面仍可辨 */
+.playable {
+  border-color: rgb(255 255 255 / 95%);
+  box-shadow:
+    0 0 0 0.14em rgb(255 255 255 / 95%),
+    0 0.3em 0.6em rgb(0 0 0 / 45%);
+}
+
+.dimmed {
+  filter: brightness(0.6);
+}
+
+/* 左上角竖直信息栏：宽约牌宽的 21%（相对去掉白边后的牌宽），从上到下 形状标记 → 数字/符号。
+   右缘收在约 25% 牌宽以内：张数多到只加重叠时（25 张、间距约 29–30% 牌宽）信息栏仍完整露出 */
+.strip {
+  position: absolute;
+  top: 0.28em;
+  left: 0.1em;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.12em;
+  width: 21%;
+  padding: 0.2em 0.02em 0.24em;
+  background-color: rgb(255 255 255 / 16%);
+  border-radius: 0.35em;
+}
+
+.stripShape {
+  width: 1em;
+  height: 1em;
+  color: rgb(255 255 255 / 92%);
+}
+
+.stripGlyph {
+  width: 1em;
+  height: 1em;
+  color: rgb(255 255 255 / 92%);
+}
+
+.stripWild {
+  width: 1em;
+  height: 1em;
+}
+
+/* 数字：1.25em（牌宽 100px 时 22.5px，字形高约 16px）；+2 / +4 两个字元稍小 */
+.stripText {
+  font-size: 1.25em;
+  font-weight: 700;
+  line-height: 1;
+  color: rgb(255 255 255 / 95%);
+  text-shadow: 0 0.04em 0.1em rgb(0 0 0 / 30%);
+}
+
+.stripTextSmall {
+  font-size: 1.02em;
+  letter-spacing: -0.04em;
+}
+
+/* 中央：左右内边距把内容挤到牌宽 --proto-center-x 处（VariantA 下发：不重叠时 50%，
+   否则露出一段的中点、让开左上角的信息栏），上下内边距让内容在牌高约 52% 处竖直居中（牌心带 35%–65%） */
+.face {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 0.7em 0 0.3em;
+  padding-right: calc((1 - var(--proto-center-x, 0.5)) * 100%);
+  padding-left: calc(var(--proto-center-x, 0.5) * 100%);
+}
+
+.center {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 中央数字：2.5em = 牌宽的 45%（牌宽 45px 时字号 20px，字形高约 14px） */
+.bigText {
+  font-size: 2.5em;
+  font-weight: 700;
+  line-height: 1;
+  text-shadow: 0 0.05em 0.12em rgb(0 0 0 / 30%);
+}
+
+/* +2 / +4 两个字元：稍小、收字距，整串仍落在露出的那一段里 */
+.bigTextPair {
+  font-size: 2.4em;
+  letter-spacing: -0.06em;
+}
+
+/* 跳过 / 反转 / 万能四色标记：2.3em 见方（牌宽的 41%） */
+.glyph {
+  width: 2.3em;
+  height: 2.3em;
+}

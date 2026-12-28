@@ -1,0 +1,364 @@
+/* 原型变体 B「紧凑版」：细横条座位 + 右下角 dock + 贴底紧凑扇形；
+   绝对定位布局，位置由 VariantB.tsx 按框尺寸算出 */
+.root {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: var(--uno-color-text);
+  user-select: none;
+  touch-action: manipulation;
+}
+
+/* ===== 左上角：菜单 + 最近动作 ===== */
+.menu {
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--uno-color-text);
+  background-color: rgb(38 42 64 / 90%);
+  border: 0;
+  border-radius: 8px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 40%);
+  cursor: pointer;
+}
+
+.recent {
+  position: absolute;
+  z-index: 1;
+  left: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 170px;
+  margin: 0;
+  padding: 0;
+  line-height: 1.35;
+  list-style: none;
+  opacity: 0.85;
+}
+
+.recent li {
+  overflow: hidden;
+  padding: 1px 6px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background-color: rgb(38 42 64 / 70%);
+  border-radius: 4px;
+}
+
+/* ===== 座位锚点（细横条） ===== */
+.seatAnchor {
+  position: absolute;
+  z-index: 1;
+}
+
+.seatCenter {
+  transform: translateX(-50%);
+}
+
+/* 细横条：小头像 + 昵称 + 张数并排，两端全圆角 */
+.bar {
+  box-sizing: border-box;
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: var(--b-bar-h);
+  padding: 0 9px;
+  font-size: var(--b-bar-font);
+  line-height: 1.1;
+  white-space: nowrap;
+  background-color: rgb(38 42 64 / 88%);
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 999px;
+}
+
+/* 轮到这个座位：实线亮色描边 */
+.barCurrent {
+  border-color: var(--uno-color-text);
+  box-shadow: 0 0 0 2px var(--uno-color-text);
+}
+
+.avatarWrap {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+
+.name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.count {
+  flex: none;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 牌背薄叠：贴条内右侧，步进由组件按张数算出 */
+.stack {
+  position: relative;
+  flex: none;
+  align-self: center;
+  height: calc(var(--b-back) * 1.5);
+}
+
+.stackBack {
+  position: absolute;
+  top: 0;
+}
+
+/* 小徽标（房主 / UNO! / 托管中）：条右上角，一半悬在条外 */
+.pill {
+  position: absolute;
+  top: -4px;
+  right: -2px;
+  padding: 0 4px;
+  color: var(--uno-color-bg);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.5;
+  border-radius: 4px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 40%);
+}
+
+.pillHost {
+  background-color: var(--uno-color-text);
+}
+
+.pillUno {
+  background-color: var(--uno-card-yellow);
+}
+
+.pillTakeover {
+  background-color: var(--uno-color-error);
+}
+
+/* 回合计时：头像左上角的小圆徽章 */
+.timer {
+  position: absolute;
+  top: -6px;
+  left: -7px;
+  display: grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 3px;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  background-color: #e53935;
+  border: 1.5px solid #fff;
+  border-radius: 999px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 45%);
+}
+
+/* ===== 弃牌堆 + 方向环 ===== */
+.ring {
+  position: absolute;
+  z-index: 2;
+}
+
+.ringSvg {
+  position: absolute;
+  inset: 0;
+}
+
+.discardCard {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform-origin: 50% 50%;
+  pointer-events: none;
+}
+
+/* 顶牌从出牌者方向滑入（我出的牌：从下方） */
+.slideIn {
+  animation: slide-in-bottom 0.35s ease-out backwards;
+}
+
+@keyframes slide-in-bottom {
+  from {
+    opacity: 0;
+    transform: translateY(90px) scale(0.85);
+  }
+}
+
+/* ===== 摸牌堆 ===== */
+.drawPile {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.drawPile:disabled {
+  cursor: default;
+}
+
+.drawPile:not(:disabled):hover {
+  filter: brightness(1.15);
+}
+
+.drawCount {
+  line-height: 1.2;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
+/* 「点击摸牌」+ 橙色向下箭头（紧凑：文字与箭头并排） */
+.drawHint {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 4px;
+  color: #ffb020;
+  font-weight: 700;
+  white-space: nowrap;
+  text-shadow:
+    0 0 4px #000,
+    0 2px 2px #000;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.arrow {
+  width: 1.1em;
+  height: 1.1em;
+  color: #ff8f00;
+  animation: bounce 0.9s ease-in-out infinite;
+}
+
+@keyframes bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(3px);
+  }
+}
+
+/* 当前颜色文字（环的正下方，避开左右两列座位） */
+.colorRow {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  opacity: 0.9;
+  transform: translateX(-50%);
+}
+
+.colorDot {
+  display: inline-flex;
+  width: 1em;
+  height: 1em;
+}
+
+.colorDotSvg {
+  width: 100%;
+  height: 100%;
+}
+
+/* ===== 手牌 ===== */
+.hand {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.handCard {
+  position: absolute;
+  display: block;
+  aspect-ratio: 2 / 3;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0.7em;
+  transform-origin: 50% 100%;
+  pointer-events: auto;
+  cursor: pointer;
+  transition:
+    transform 0.18s ease,
+    filter 0.18s ease;
+}
+
+.handCard:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+
+.faceWrap {
+  display: block;
+}
+
+/* 摸到的牌从摸牌堆方向飞入（约 0.3s） */
+.drawnIn {
+  animation: fly-in 0.3s ease-out backwards;
+}
+
+@keyframes fly-in {
+  from {
+    opacity: 0;
+    transform: translate(var(--fly-x, 0px), var(--fly-y, -160px)) scale(0.5);
+  }
+}
+
+/* 选中：沿弧线抬起（transform 在内联里）+ 发光描边 */
+.selected {
+  filter: drop-shadow(0 0 4px #fff) drop-shadow(0 0 10px #ffe14d);
+}
+
+/* ===== 操作区 dock（右下角竖排） ===== */
+.dock {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 8px;
+  background-color: rgb(38 42 64 / 92%);
+  border: 1px solid rgb(255 255 255 / 22%);
+  border-radius: 12px;
+  box-shadow: 0 4px 12px rgb(0 0 0 / 45%);
+}
+
+/* ===== 我的座位条（左下角） ===== */
+.mySeat {
+  position: absolute;
+  z-index: 2;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slideIn,
+  .drawnIn,
+  .arrow,
+  .handCard {
+    animation: none;
+    transition: none;
+  }
+}

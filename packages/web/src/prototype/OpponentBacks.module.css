@@ -1,0 +1,13 @@
+/* 变体 A 对手牌背扇：正方形容器绕中心转到来座的内侧边上；牌背底部锚住、各自转开。
+   画在座位块后面（块的底色盖住根部） */
+.wrap {
+  position: absolute;
+  z-index: -1;
+  display: block;
+  pointer-events: none;
+}
+
+.back {
+  position: absolute;
+  transform-origin: 50% 100%;
+}

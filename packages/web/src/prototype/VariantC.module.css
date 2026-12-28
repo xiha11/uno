@@ -1,0 +1,417 @@
+/* 原型变体 C「沉浸版」：绝对定位布局，位置由 VariantC.tsx 按框尺寸算出。
+   结构特征：座位大头像沿牌桌上沿弧线排布（牌背径向光环散在头像后）、
+   中央大弃牌堆 + 发光方向环、手牌捧牌弧、操作区浮动胶囊。 */
+.root {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  color: var(--uno-color-text);
+  user-select: none;
+  touch-action: manipulation;
+}
+
+/* ===== 左上角：菜单 + 最近动作 ===== */
+.menu {
+  position: absolute;
+  z-index: 1;
+  top: 8px;
+  left: 8px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: var(--uno-color-text);
+  background-color: rgb(38 42 64 / 90%);
+  border: 0;
+  border-radius: 10px;
+  box-shadow: 0 2px 6px rgb(0 0 0 / 40%);
+  cursor: pointer;
+}
+
+.recent {
+  position: absolute;
+  z-index: 1;
+  left: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  line-height: 1.35;
+  list-style: none;
+  opacity: 0.85;
+}
+
+.recent li {
+  overflow: hidden;
+  padding: 1px 6px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  background-color: rgb(38 42 64 / 70%);
+  border-radius: 4px;
+}
+
+/* ===== 座位：弧线锚点 + 大头像 + 径向牌背光环 ===== */
+.seatAnchor {
+  position: absolute;
+  z-index: 1;
+  transform: translateX(-50%);
+}
+
+.seat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: max-content;
+}
+
+.avatarBox {
+  position: relative;
+  z-index: 0;
+  display: block;
+  line-height: 0;
+}
+
+/* 光环：锚点在头像中心，牌背由内联 transform 径向散开（画在头像后面） */
+.halo {
+  position: absolute;
+  z-index: -1;
+  top: 50%;
+  left: 50%;
+  width: 0;
+  height: 0;
+}
+
+.haloBack {
+  position: absolute;
+  top: 0;
+  left: 0;
+  filter: drop-shadow(0 1px 2px rgb(0 0 0 / 55%));
+}
+
+/* 回合计时：红底白字圆徽章，挂在头像左上角 */
+.timer {
+  position: absolute;
+  top: -9px;
+  left: -9px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  background-color: #e53935;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  box-shadow: 0 2px 4px rgb(0 0 0 / 45%);
+}
+
+.meta {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  margin-top: 3px;
+  line-height: 1.35;
+}
+
+.name {
+  max-width: 120px;
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 65%);
+}
+
+.countRow {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  opacity: 0.9;
+  text-shadow: 0 1px 2px rgb(0 0 0 / 65%);
+}
+
+.uno {
+  padding: 0 5px;
+  color: var(--uno-color-bg);
+  font-weight: 700;
+  background-color: var(--uno-card-yellow);
+  border-radius: 4px;
+}
+
+.takeover {
+  padding: 0 5px;
+  color: var(--uno-color-bg);
+  font-weight: 600;
+  background-color: var(--uno-color-error);
+  border-radius: 4px;
+}
+
+.host {
+  padding: 0 5px;
+  color: var(--uno-color-bg);
+  font-size: 0.85em;
+  font-weight: 700;
+  background-color: var(--uno-color-text);
+  border-radius: 4px;
+}
+
+/* ===== 中央：弃牌堆 + 发光方向环 ===== */
+.ring {
+  position: absolute;
+  z-index: 2;
+}
+
+.ringSvg {
+  position: absolute;
+  inset: 0;
+  filter: drop-shadow(0 0 3px currentcolor) drop-shadow(0 0 12px currentcolor);
+  opacity: 0.85;
+}
+
+.discardCard {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform-origin: 50% 50%;
+  pointer-events: none;
+}
+
+/* 顶牌从出牌者方向滑入（我出的牌：从下方） */
+.slideIn {
+  animation: slide-in-bottom 0.35s ease-out backwards;
+}
+
+@keyframes slide-in-bottom {
+  from {
+    opacity: 0;
+    transform: translateY(90px) scale(0.85);
+  }
+}
+
+/* 当前颜色文字（环的左侧一行） */
+.colorText {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  opacity: 0.9;
+  transform: translate(-100%, -50%);
+}
+
+.colorDot {
+  display: inline-flex;
+  width: 1em;
+  height: 1em;
+}
+
+.colorDotSvg {
+  width: 100%;
+  height: 100%;
+}
+
+/* ===== 摸牌堆：贴在环右侧、略带旋转 ===== */
+.drawPile {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+  transform: rotate(8deg);
+}
+
+.drawPile:disabled {
+  cursor: default;
+}
+
+.drawPile:not(:disabled):hover {
+  filter: brightness(1.15);
+}
+
+.drawCount {
+  line-height: 1.2;
+  white-space: nowrap;
+  opacity: 0.85;
+}
+
+/* 「点击摸牌」+ 橙色向下箭头（在摸牌堆上方） */
+.drawHint {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  color: #ffb020;
+  font-weight: 700;
+  white-space: nowrap;
+  text-shadow:
+    0 0 4px #000,
+    0 2px 2px #000;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.arrow {
+  width: 1.1em;
+  height: 1.1em;
+  color: #ff8f00;
+  animation: bounce 0.9s ease-in-out infinite;
+}
+
+@keyframes bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(3px);
+  }
+}
+
+/* ===== 手牌：捧牌弧 ===== */
+.hand {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.handCard {
+  position: absolute;
+  display: block;
+  aspect-ratio: 2 / 3;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0.7em;
+  transform-origin: 50% 100%;
+  pointer-events: auto;
+  cursor: pointer;
+  transition:
+    transform 0.18s ease,
+    top 0.18s ease,
+    left 0.18s ease,
+    filter 0.18s ease;
+}
+
+.handCard:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+
+.faceWrap {
+  display: block;
+}
+
+/* 摸到的牌从摸牌堆方向飞入（约 0.3s） */
+.drawnIn {
+  animation: fly-in 0.3s ease-out backwards;
+}
+
+@keyframes fly-in {
+  from {
+    opacity: 0;
+    transform: translate(var(--fly-x, 0px), var(--fly-y, -160px)) scale(0.5);
+  }
+}
+
+/* 选中：沿弧线抬起（transform 在内联里）+ 发光描边 */
+.selected {
+  filter: drop-shadow(0 0 4px #fff) drop-shadow(0 0 10px #ffe14d);
+}
+
+/* ===== 操作区：提示行 + 浮动胶囊行（浮在手牌上方居中） ===== */
+.action {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  transform: translateX(-50%);
+}
+
+.capsules {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+}
+
+.capsule {
+  min-height: 30px;
+  padding: 4px 16px;
+  font: inherit;
+  font-size: 1.05em;
+  font-weight: 600;
+  color: var(--uno-color-text);
+  background-color: var(--uno-color-panel);
+  border: 2px solid currentcolor;
+  border-radius: 999px;
+  box-shadow: 0 4px 10px rgb(0 0 0 / 45%);
+  cursor: pointer;
+}
+
+.capsule:hover {
+  filter: brightness(1.15);
+}
+
+.capsulePrimary {
+  color: var(--uno-color-bg);
+  background-color: var(--uno-color-text);
+}
+
+/* 提示文字：胶囊行上方一行的深色胶囊 */
+.hintPill {
+  min-height: 1.4em;
+  margin: 0;
+  padding: 2px 12px;
+  font-size: 1em;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #ffd6d6;
+  background-color: rgb(0 0 0 / 55%);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+/* ===== 我的座位（左下角）===== */
+.mySeat {
+  position: absolute;
+  z-index: 4;
+  bottom: 8px;
+  left: 8px;
+}
+
+.mySeat .seat {
+  align-items: flex-start;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .slideIn,
+  .drawnIn,
+  .arrow,
+  .handCard,
+  .haloBack,
+  .ringSvg {
+    animation: none;
+    transition: none;
+  }
+}
