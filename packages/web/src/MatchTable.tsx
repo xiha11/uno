@@ -301,14 +301,25 @@ export default function MatchTable({
         connected={connected}
         layout={layout}
       />
-      {/* 中央区：方向环外接框（现有箭头，#29 换方向环）+ 居中的弃牌顶张 +
-          摸牌堆区域（静态牌背 + 剩余张数 + 当前颜色） */}
+      {/* 中央区：方向环 + 居中的弃牌堆（最近 5 张）+ 可点摸牌堆（#29）。
+          能不能摸、要不要提示「点击摸牌」的判定与摸一张的提交都在这里，
+          CenterTable 只管渲染 */}
       <CenterTable
         match={match}
         layout={layout}
         playedEpoch={playedEpoch}
         playedFrom={playedFrom}
         flipEpoch={flipEpoch}
+        canDraw={controls.kind === "draw" && connected}
+        showDrawHint={
+          controls.kind === "draw" &&
+          connected &&
+          ![...cardStates.values()].some((state) => state === "playable")
+        }
+        onDraw={() => {
+          clearHint();
+          roomClient.submit({ type: "draw" });
+        }}
       />
       {/* 操作区（浮在手牌上方）：弹层与各阶段按钮的 JSX 归 ActionArea，
           服务器错误自己订阅 store；本地提示（hint）与清提示的回调传下去 */}
