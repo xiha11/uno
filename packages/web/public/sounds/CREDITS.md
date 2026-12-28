@@ -21,6 +21,21 @@
 - confirmation-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`confirmation_001.ogg`（整段约 0.29 秒、尾部淡出；出万能牌的上扬「叮」，变体 2）
 - card-slide-1.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-slide-1.ogg`（跳过开头静音，取约 0.18 秒、尾部淡出；摸牌的基本抽牌声，#41 再补成 4 个变体）
 
+以上之外，以下为提醒音效（issue #43，清单 21–26）的变体文件，全部来自 interface-sounds 与 digital-audio 包；裁剪点按 silencedetect（−40dB）实测的有声段收：
+
+- prompt-my-turn-1.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`twoTone1.ogg`（跳过开头静音 0.10 秒、取 0.42 秒到第二声结束、尾部淡出；轮到我出牌的轻快两声，变体 1）
+- prompt-my-turn-2.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`twoTone2.ogg`（同上处理，取 0.43 秒；轮到我出牌的变体 2）
+- prompt-targeted-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`question_002.ogg`（整段；+2/+4 指到我的紧促警示，变体 1）
+- prompt-targeted-2.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`question_003.ogg`（整段；+2/+4 指到我的变体 2）
+- prompt-call-uno-1.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`zapThreeToneUp.ogg`（跳过开头静音 0.10 秒、取 0.45 秒、尾部淡出；该报 UNO 的最紧迫一声，变体 1）
+- prompt-call-uno-2.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`threeTone1.ogg`（取开头 0.60 秒到第三个音结束、尾部淡出；该报 UNO 的变体 2）
+- prompt-catch-uno-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`select_003.ogg`（取有声段 0.22 秒、尾部淡出；可以抓 UNO 的轻轻一声，变体 1）
+- prompt-catch-uno-2.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`select_005.ogg`（同上处理；可以抓 UNO 的变体 2）
+- prompt-jump-in-1.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`phaseJump1.ogg`（跳过开头静音 0.11 秒、取 0.38 秒、尾部淡出；可以跳牌的「嗖」，变体 1）
+- prompt-jump-in-2.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`phaseJump2.ogg`（跳过开头静音 0.08 秒、取 0.33 秒、尾部淡出；可以跳牌的变体 2）
+- prompt-tick-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`tick_001.ogg`（整段；回合计时滴答，最后 3 秒的「变尖」由规则升调 +5 半音，同一组文件，变体 1）
+- prompt-tick-2.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`tick_002.ogg`（整段；回合计时滴答的变体 2）
+
 # 背景音乐来源与许可（issue #46）
 
 背景音乐候选全部来自 [OpenGameArt](https://opengameart.org) 的 CC0 曲目（可自由使用、修改、分发，无需署名；本文件仅为记录来源）。仓库里只放曲表选定的一首（`music/two-left-socks.mp3`），其余候选不进仓库。

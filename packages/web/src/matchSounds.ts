@@ -1,9 +1,16 @@
 import type {
   Card,
   MatchEvent,
+  MatchView,
   PlayDirection,
   RoomLinkState,
 } from "@uno/client-core";
+import {
+  callUnoControl,
+  catchUnoControl,
+  matchControls,
+  responseWindowHint,
+} from "./matchControls";
 import { incomingEvents } from "./matchAnimations";
 import { soundById, type SoundId } from "./soundCatalog";
 import {
@@ -11,6 +18,7 @@ import {
   tableLayout,
   type TableSeatSide,
 } from "./tableLayout";
+import { turnTimer } from "./turnTimer";
 
 // 「对局状态 → 待播音效列表」（规格 #33 触发一节）：全部规则的唯一落点，
 // 组件与 hook 都不自己决定播什么。纯函数——所有输入显式传一个对象参数，
@@ -20,9 +28,9 @@ import {
 // 延迟等）随对应票在这里落地：含开局事件的一批只响发牌声（清单 #1 的
 // 触发，首张的效果事件并入发牌声）；出牌按牌种选复合音（清单 #2–#8，
 // #40），罚摸在锚点之后连响（#40）。事件音分「事件批次」与「提醒音」
-// 两块：提醒音没有对应事件、靠比较前后两份视图判定，#43 整块加进来。
-// 跨调度的状态（两批最小间隔、同时发声上限）不在这——都在 soundPlayer.ts，
-// 本模块保持无状态。
+// 两块：提醒音（#43）没有对应事件、靠比较前后两份视图判定，排在事件音
+// 之后。跨调度的状态（两批最小间隔、同时发声上限）不在这——都在
+// soundPlayer.ts，本模块保持无状态。
 
 /**
  * 出牌音的落定延迟：新顶牌滑入弃牌堆的动画 0.4 秒（CenterTable.module.css
@@ -98,6 +106,17 @@ export interface MatchSoundsInput {
   /** 对局座位与出牌方向（#39 起算声像）；对局数据尚未到达时 undefined，
    *  此时对手的出牌声照响、按居中处理 */
   matchSeats?: MatchSeats | undefined;
+  /** 上一份对局视图（#43）：提醒音靠比较前后两份视图判定；挂载后第一次
+   *  是 undefined——判定时「以前不是我 / 没有这个机会」处理（开局第一手
+   *  轮到我也要响），对局数据尚未到达时与 currentMatch 一起为 undefined */
+  previousMatch?: MatchView | undefined;
+  /** 这一份对局视图（#43）；对局数据尚未到达时 undefined，此时不产生提醒 */
+  currentMatch?: MatchView | undefined;
+  /** 上一秒的回合计时剩余毫秒（#43）：滴答按「秒数每减 1」判定；尚无
+   *  上一次值（挂载后第一次）或不计时（null）时不产生滴答 */
+  previousRemainingMs?: number | null | undefined;
+  /** 这一秒的回合计时剩余毫秒（#43）；null 表示该房间不计时 */
+  currentRemainingMs?: number | null | undefined;
   /** 随机源：变体选择与音高/音量抖动（hook 传 Math.random，测试注入固定序列） */
   random: () => number;
 }
@@ -105,17 +124,21 @@ export interface MatchSoundsInput {
 /**
  * 对局状态 → 待播音效列表，按播放顺序排列；没有该响的输出空数组。
  * 「刚到的事件」复用 matchAnimations.incomingEvents（按最长公共前缀找
- * 分叉点），与动画的判定一致。音效开关关闭时输出为空。
+ * 分叉点），与动画的判定一致。音效开关关闭时输出为空。提醒音排在
+ * 事件音之后（等这一批事件音播完，见 reminderSounds）。
  */
 export function matchSounds(input: MatchSoundsInput): PendingSound[] {
   if (!input.sfxEnabled) {
     return [];
   }
   const incoming = incomingEvents(input.processedEvents, input.latestEvents);
-  return [
-    ...eventBatchSounds(incoming, input.meId, input.matchSeats, input.random),
-    ...reminderSounds(),
-  ];
+  const eventSounds = eventBatchSounds(
+    incoming,
+    input.meId,
+    input.matchSeats,
+    input.random,
+  );
+  return [...eventSounds, ...reminderSounds(input, eventSounds)];
 }
 
 /** 座位落边 → 声像：左 −0.6、右 +0.6、上边与我居中（规格丰富度一节） */
@@ -288,9 +311,174 @@ function stackedPitchSemitones(
   );
 }
 
-/** 提醒音：没有对应事件，靠比较前后视图判定（#43 整块实现，那时再传入参）；本票为空 */
-function reminderSounds(): PendingSound[] {
-  return [];
+// 提醒音的界（#43；规格「音效清单」B 表与丰富度一节）
+/** 多条提醒同时成立时相邻两条的间隔（毫秒），与两批最小间隔同量 */
+const REMINDER_GAP_MS = 120;
+/** 滴答「变尖」的升调（半音数）：最后 3 秒由规则升调，同一组文件 */
+const TICK_SHARP_PITCH_SEMITONES = 5;
+/** 滴答「变尖」的秒数界：显示秒数 ≤3（最后 3 秒）时升调 */
+const TICK_SHARP_MAX_SECONDS = 3;
+
+/**
+ * 提醒音（#43，清单 B 表 21–26）：没有对应事件，靠比较前后两份视图判定，
+ * 报/抓 UNO 与跳牌按钮的可用性沿用操作区那套纯函数的结论。只在已连接时
+ * 产生；对局数据尚未到达（currentMatch 是 undefined）时不产生；对手的
+ * 机会不产生。previousMatch 为 undefined（挂载后第一次）时「以前的状态」
+ * 一律按「不是我 / 没有这个机会」处理——开局第一手轮到我也要响。
+ *
+ * 排序与延迟：排在这一批事件音之后，第一条的延迟 = 事件音里最晚结束的
+ * 时刻（delayMs + durationMs 的最大值，发牌声约 1.2 秒之后才响「轮到你」
+ * 就是这条规则的结果）；没有事件音时延迟 0。多条同时成立按 21 → 26 的
+ * 顺序排，相邻两条间隔 REMINDER_GAP_MS。
+ *
+ * 每条都只对我响：fromMe 恒真、声像居中，交给 applyRichness 出变体与
+ * 抖动（规则给定的音高偏移先叠加，滴答的升调不会被抖动抹掉）。
+ */
+function reminderSounds(
+  input: MatchSoundsInput,
+  eventSounds: ReadonlyArray<PendingSound>,
+): PendingSound[] {
+  if (input.linkState !== "connected" || input.currentMatch === undefined) {
+    return [];
+  }
+  const meId = input.meId;
+  const current = input.currentMatch;
+  const previous = input.previousMatch;
+  /** 21 → 26 顺序的待播提醒：滴答带规则给定的音高偏移，其余为 0 */
+  const prompts: { id: SoundId; pitchSemitones: number }[] = [];
+
+  // 21 轮到我出牌：当前玩家变成我；对局已结束（result 已出现）后轮次
+  // 字段不再有意义，不响
+  if (
+    current.result === undefined &&
+    current.currentPlayerId === meId &&
+    previous?.currentPlayerId !== meId
+  ) {
+    prompts.push({ id: "promptMyTurn", pitchSemitones: 0 });
+  }
+
+  // 22 +2/+4 指到我：出现等待摸牌回应、轮到我回应（以前不是这个形态）
+  const inMyDrawResponse = (match: MatchView | undefined): boolean =>
+    match !== undefined &&
+    match.phase === "awaiting_draw_response" &&
+    match.currentPlayerId === meId;
+  if (
+    current.result === undefined &&
+    inMyDrawResponse(current) &&
+    !inMyDrawResponse(previous)
+  ) {
+    prompts.push({ id: "promptDrawTargeted", pitchSemitones: 0 });
+  }
+
+  // 23 该报 UNO：报 UNO 按钮从无到有（callUnoControl 的结论）
+  if (
+    callUnoControl(current, meId).kind === "call_uno" &&
+    (previous === undefined || callUnoControl(previous, meId).kind === "none")
+  ) {
+    prompts.push({ id: "promptCallUno", pitchSemitones: 0 });
+  }
+
+  // 24 可以抓 UNO：抓 UNO 按钮从无到有（catchUnoControl 的结论）
+  if (
+    catchUnoControl(current, meId).kind === "catch_uno" &&
+    (previous === undefined || catchUnoControl(previous, meId).kind === "none")
+  ) {
+    prompts.push({ id: "promptCatchUno", pitchSemitones: 0 });
+  }
+
+  // 25 可以跳牌：「可以跳牌」提示从无到有。responseWindowHint 的结论还
+  // 覆盖「等待其他玩家回应…」（我自己开的窗口）与「等待响应窗口结束…」
+  // （对手的窗口但我跳不了）——都不是我的机会，只有「我能跳」这一分支
+  // 才响（判定与那个分支一致，见 canJumpIn）
+  if (canJumpIn(current, meId) && !canJumpIn(previous, meId)) {
+    prompts.push({ id: "promptJumpIn", pitchSemitones: 0 });
+  }
+
+  // 26 回合计时将尽：滴答
+  const tick = turnTickPrompt(
+    input.previousRemainingMs,
+    input.currentRemainingMs,
+    current,
+    meId,
+  );
+  if (tick !== undefined) {
+    prompts.push(tick);
+  }
+
+  const base = eventBatchEndMs(eventSounds);
+  return prompts.map((prompt, index) =>
+    applyRichness(
+      pendingSound(
+        prompt.id,
+        base + index * REMINDER_GAP_MS,
+        true,
+        0,
+        prompt.pitchSemitones,
+      ),
+      input.random,
+    ),
+  );
+}
+
+/**
+ * 我此刻能不能跳进响应窗口（清单 #25）：responseWindowHint 有文案是门槛
+ * （它只在可跳的响应窗口里有值），但文案还覆盖「等待其他玩家回应…」
+ * （我自己开的窗口）与「等待响应窗口结束…」（对手的窗口但我跳不了）——
+ * 都不是我的机会，再按它返回「可以跳牌！…」那一支的同一条件过滤：窗口
+ * 出牌者不是我，且合法动作里有 play。
+ */
+function canJumpIn(match: MatchView | undefined, meId: string): boolean {
+  if (match === undefined || responseWindowHint(match, meId) === undefined) {
+    return false;
+  }
+  const window = match.responseWindow;
+  return (
+    window !== undefined &&
+    window.playerId !== meId &&
+    match.legalActions.some((action) => action.type === "play")
+  );
+}
+
+/**
+ * 清单 26 滴答的一条待播描述：这一秒该滴返回描述（音高按最后 3 秒升调），
+ * 不该滴返回 undefined。轮到我出牌的判定用 matchControls（等待出牌与
+ * 等待出摸到的牌两种形态）；秒数走 turnTimer——「与界面变橙同时开始」
+ * 就是同一个 urgent（≤10 秒）判定。11 秒不滴；同一秒内重复调用秒数不再
+ * 减、不重复；秒数回升（新一轮截止时间下发）不滴；滴到 0（已到点）为止；
+ * 挂载后尚无上一次值、不计时（null）都不滴。
+ */
+function turnTickPrompt(
+  previousRemainingMs: number | null | undefined,
+  currentRemainingMs: number | null | undefined,
+  match: MatchView,
+  meId: string,
+): { id: SoundId; pitchSemitones: number } | undefined {
+  const timer = turnTimer(currentRemainingMs ?? null);
+  const previousTimer = turnTimer(previousRemainingMs ?? null);
+  if (
+    timer === undefined ||
+    previousTimer === undefined ||
+    !timer.urgent ||
+    timer.seconds >= previousTimer.seconds ||
+    timer.seconds < 1 ||
+    matchControls(match, meId).kind === "none"
+  ) {
+    return undefined;
+  }
+  return {
+    id: "turnTick",
+    pitchSemitones:
+      timer.seconds <= TICK_SHARP_MAX_SECONDS ? TICK_SHARP_PITCH_SEMITONES : 0,
+  };
+}
+
+/** 这一批事件音里最晚结束的时刻（延迟 + 时长的最大值）：提醒音的排程基准 */
+function eventBatchEndMs(eventSounds: ReadonlyArray<PendingSound>): number {
+  return eventSounds.reduce(
+    (latest, sound) =>
+      Math.max(latest, sound.delayMs + soundById(sound.id).durationMs),
+    0,
+  );
 }
 
 /**

@@ -51,6 +51,7 @@ export default function RoomPage() {
   const room = useRoomStore((state) => state.room);
   const matchEvents = useRoomStore((state) => state.matchEvents);
   const linkState = useRoomStore((state) => state.linkState);
+  const turnRemainingMs = useRoomStore((state) => state.turnRemainingMs);
   const clearError = useRoomStore((state) => state.clearError);
   const pendingSubmit = useRoomStore((state) => state.pendingSubmit);
   // 链路就绪（已连接且不在「回到座位」途中）才允许对服务器操作
@@ -68,8 +69,9 @@ export default function RoomPage() {
   }, [copyState]);
 
   // 对局音效：必须在提前返回之前调用（结算时牌桌卸载也不漏胜负同批的声音）。
-  // 我的 id 取自己房间的座位；座位与方向取对局视图（对局数据未到时 undefined，
-  // 出牌声按对手居中处理）
+  // 我的 id 取自己房间的座位；座位与方向、对局视图与回合计时剩余毫秒
+  // （#43 提醒音的判定输入，上一份值由 hook 自己保存）都取对局数据，
+  // 对局数据未到时视图是 undefined（提醒音不产生，出牌声按对手居中处理）
   useMatchSounds(
     matchEvents,
     linkState,
@@ -80,6 +82,8 @@ export default function RoomPage() {
           players: room.match.players,
           direction: room.match.direction,
         },
+    room?.match,
+    turnRemainingMs,
   );
   // 背景音乐（#46）：同样在提前返回之前；还没有房间时形态是 undefined（目标 0），
   // 大厅 / 对局形态进来后才开始下载音乐、淡入
