@@ -11,6 +11,7 @@ await writeFile(
   "utf8",
 );
 await writeFile(path.join(staticRoot, "app.js"), "console.log(1)", "utf8");
+await writeFile(path.join(staticRoot, "ding.mp3"), new Uint8Array([1, 2, 3]));
 const outsideRoot = await mkdtemp(path.join(tmpdir(), "uno-server-outside-"));
 await writeFile(path.join(outsideRoot, "secret.txt"), "outside", "utf8");
 
@@ -49,6 +50,13 @@ describe("静态文件", () => {
     const res = await app.request("/app.js");
     expect(res.status).toBe(200);
     expect(await res.text()).toBe("console.log(1)");
+  });
+
+  it("音效文件按音频类型返回（audio/mpeg）", async () => {
+    const app = createApp({ staticDir: staticRoot });
+    const res = await app.request("/ding.mp3");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("audio/mpeg");
   });
 
   it("文件不存在时返回 404", async () => {
