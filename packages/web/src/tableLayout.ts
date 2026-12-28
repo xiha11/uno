@@ -11,6 +11,7 @@
 // 手牌区的间隙（紧凑视口只容三行）；我的座位块高按三行算 44/44/58。
 
 import type { PlayDirection } from "@uno/client-core";
+import { fanBounds, FAN_TUCK } from "./opponentFan";
 
 /** 牌桌框尺寸（CSS px） */
 export interface TableFrame {
@@ -129,13 +130,15 @@ export interface TableLayoutMetrics {
   handCx: number;
   /** 手牌可见区顶（含抬起量；伸出屏幕的部分不算） */
   handTop: number;
+  /** 手牌扇形容器的顶边（未抬起的牌的顶边 = 可见区顶 + 抬起量） */
+  handFanTop: number;
 
   // ===== 操作区 =====
   /** 环底 → 操作区顶 */
   actionGap: number;
 
   // ===== 牌背扇 =====
-  /** 牌背扇伸出座位块边缘的距离（根部塞进座位块 8px） */
+  /** 牌背扇伸出座位块边缘的距离（根部塞进座位块 opponentFan 的 FAN_TUCK） */
   backsReach: number;
   /** 牌背扇沿座位块一边方向上的半宽 */
   backsHalfSpan: number;
@@ -158,11 +161,6 @@ export interface TableLayout {
 const FRAME_SMALL = 360;
 const FRAME_PHONE = 390;
 const FRAME_DESKTOP = 720;
-
-/** 牌背扇的半角上限与半径比例：与 opponentFan 的 MAX_HALF_DEG / RADIUS_RATIO
- *  同值（见下方牌背扇一节） */
-const FAN_MAX_HALF_RAD = (20 * Math.PI) / 180;
-const FAN_RADIUS_RATIO = 0.55;
 
 type Stops = ReadonlyArray<readonly [number, number]>;
 
@@ -233,6 +231,22 @@ export function rectStyle(rect: TableRect): {
  *  横排省高度）。数值取自 metrics，与各处自己比框高说同一种话 */
 export function isCompact(metrics: TableLayoutMetrics): boolean {
   return metrics.height < FRAME_DESKTOP;
+}
+
+/**
+ * 座位下标 → seatSlots 下标：对手按出牌顺序落槽（我的下家是第 0 个，再沿
+ * 出牌方向数），playerIndex 的出牌顺序号 = 相对我在出牌方向上的第几个对手。
+ * SeatLayer 摆座位块、useMatchAnimations 认出牌者坐哪条边都用这一个换算。
+ * 我自己（playerIndex = meIndex）不在 seatSlots 里，调用方自行处理。
+ */
+export function seatSlotIndexForPlayer(
+  playerCount: number,
+  meIndex: number,
+  playerIndex: number,
+): number {
+  return (
+    (((playerIndex - meIndex - 1) % playerCount) + playerCount) % playerCount
+  );
 }
 
 /** 取这个框尺寸、对手数与出牌方向下的整张牌桌布局 */
@@ -319,8 +333,11 @@ export function tableLayout(
   const sideBlockW = 96;
 
   // ===== 手牌 =====
+  // 手牌扇形容器的顶边：未抬起的牌的顶边（HandRow 的扇形容器放这里，
+  // handFan 输出的 left / top 都以容器左上角为原点）
+  const handFanTop = height - handCardH * (1 - handCut);
   // 手牌可见区顶：可出的牌抬起后，中间那张露出屏幕的部分的顶
-  const handTop = height - handLift - handCardH * (1 - handCut);
+  const handTop = handFanTop - handLift;
   const handLeftMin = 12 + mySeatW + 6;
   const handMaxW = Math.min(0.86 * width, width - handLeftMin - 8);
 
@@ -333,23 +350,12 @@ export function tableLayout(
   );
 
   // ===== 牌背扇 =====
-  // 预留区域不小于 opponentFan 的真实上界（#28 实测旧公式差 1–4px）：按它的
-  // 半角上限 20°（张数 ≥4 就到顶）、半径比例 0.55 取值，cornerLift 用与角度
-  // 无关的上界 hypot(半宽, 牌高 + 半径)（半角没到顶角最高角时它比真实值大，
-  // 上界对所有张数成立）；常数与 opponentFan 的 MAX_HALF_DEG / RADIUS_RATIO
-  // 同值，独立写出避免互相 import。伸出量扣除塞进座位块的 8px 根部
-  // （SeatLayer 的 BACK_TUCK），向上取整只放不小
-  const backsReach =
-    Math.ceil(
-      1 -
-        FAN_RADIUS_RATIO * backH * Math.cos(FAN_MAX_HALF_RAD) +
-        (backW / 2) * Math.sin(FAN_MAX_HALF_RAD) +
-        Math.hypot(backW / 2, backH * (1 + FAN_RADIUS_RATIO)),
-    ) - 8;
-  const backsHalfSpan = Math.ceil(
-    (backW / 2) * Math.cos(FAN_MAX_HALF_RAD) +
-      backH * (1 + FAN_RADIUS_RATIO) * Math.sin(FAN_MAX_HALF_RAD),
-  );
+  // 预留区域不小于 opponentFan 的真实上界（#28 实测旧公式差 1–4px）：直接取
+  // 它按半角上限（张数 ≥4 就到顶）算的区域上界 fanBounds，向上取整只放不小；
+  // 伸出量扣除扇根塞进座位块的 FAN_TUCK px（SeatLayer 摆扇用同一个值）
+  const fanBound = fanBounds(backW);
+  const backsReach = Math.ceil(fanBound.reach) - FAN_TUCK;
+  const backsHalfSpan = Math.ceil(fanBound.halfSpan);
 
   // ===== 方向环与摸牌堆 =====
   const ringCx = width / 2;
@@ -555,6 +561,7 @@ export function tableLayout(
       handMaxW,
       handCx,
       handTop,
+      handFanTop,
       actionGap,
       backsReach,
       backsHalfSpan,

@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 import type { MatchView } from "@uno/client-core";
 import { cardFaceLabel } from "./cardFaceLabel";
 import HandCardFace from "./HandCardFace";
-import { computeHandFan } from "./handFan";
+import { computeHandFan, GLYPH_RATIO } from "./handFan";
 import type { HandFanLayout } from "./handFan";
 import type { HandCardState } from "./matchControls";
 import type { TableLayout } from "./tableLayout";
@@ -11,7 +11,8 @@ import styles from "./HandRow.module.css";
 
 // 我的手牌：一道弧形的大扇形（ticket #30，照一次性原型分支的 VariantA 重写）。
 // 摆位全部由 handFan.computeHandFan 算出（输入 = tableLayout.metrics 的手牌数值、
-// 手牌张数、每张是否可出）：牌宽固定不缩放，牌盒同位（left/top 相同），每张靠
+// 手牌区域左界、手牌张数、每张是否可出；输出的 left / top 已是容器内坐标）：
+// 牌宽固定不缩放，牌盒同位（left/top 相同），每张靠
 // transform: rotate(rotateDeg) translateY(-radius) 沿弧线摆开、右边的牌压左边的牌，
 // 每张左上角的信息栏始终露出；下缘伸出屏幕 metrics.handCut × 牌高（被牌桌框裁掉）。
 // 能出的牌（cardStates = "playable"，判定见 matchControls.handCardStates）沿弧线
@@ -47,12 +48,8 @@ interface HandRowProps {
   onCardClick: (cardId: string) => void;
 }
 
-/** 扇形摆位换算成容器内坐标与 transform（容器顶边 = 未抬起的牌的顶边，见下方 fanTop） */
-function cardPose(
-  fan: HandFanLayout,
-  index: number,
-  handLeft: number,
-): CSSProperties {
+/** 扇形摆位换算成内联样式与 transform（handFan 输出的 left / top 已是容器内坐标） */
+function cardPose(fan: HandFanLayout, index: number): CSSProperties {
   const pose = fan.cards[index];
   if (pose === undefined) {
     return {};
@@ -61,7 +58,7 @@ function cardPose(
     `rotate(${pose.rotateDeg}deg) translateY(-${fan.radius}px)` +
     (pose.lift > 0 ? ` translateY(-${pose.lift}px)` : "");
   return {
-    left: pose.left - handLeft,
+    left: pose.left,
     top: pose.top,
     width: fan.cardWidth,
     zIndex: index + 1,
@@ -80,15 +77,17 @@ export default function HandRow({
   onCardClick,
 }: HandRowProps) {
   const { hand, metrics } = layout;
-  // 扇形容器顶边 = 未抬起的牌的顶边（牌桌高 − 牌高 × (1 − handCut)，即手牌
-  // 可见区顶 + 抬起量）：handFan 输出的 top/pivotY 以它为基准（容器高 =
-  // areaHeight，底边伸出牌桌底边 handCut × 牌高 + endDrop + 抬起余量 + 1px，
-  // 超出牌桌底边的部分被牌桌框裁掉，见 handFan.ts）
-  const fanTop = metrics.height - metrics.handCardH * (1 - metrics.handCut);
+  // 扇形容器顶边 = 未抬起的牌的顶边（tableLayout 的 handFanTop，即手牌可见区
+  // 顶 + 抬起量）：handFan 输出的 left/top/pivotY 都是容器内坐标，以容器的
+  // 左上角（hand.left, fanTop）为原点（容器高 = areaHeight，底边伸出牌桌底边
+  // handCut × 牌高 + endDrop + 抬起余量 + 1px，超出牌桌底边的部分被牌桌框
+  // 裁掉，见 handFan.ts）
+  const fanTop = metrics.handFanTop;
   // 扇形几何：牌宽固定、间距 0.64（放不下只压紧）、端牌牌心不出屏（见 handFan.ts）；
   // 可出的牌（等待出摸到的牌阶段 = 刚摸到的那张）沿弧线整体抬起
   const fan = computeHandFan({
     count: match.hand.length,
+    left: hand.left,
     metrics,
     playable: match.hand.map((card) => cardStates.get(card.id) === "playable"),
   });
@@ -98,6 +97,7 @@ export default function HandRow({
     leavingCard !== undefined
       ? computeHandFan({
           count: match.hand.length + 1,
+          left: hand.left,
           metrics,
           playable: Array.from({ length: match.hand.length + 1 }, () => false),
         })
@@ -123,6 +123,9 @@ export default function HandRow({
           // 牌心内容在露出段里的水平位置（占牌宽比例，见 handFan.centerRatio）：
           // 新牌面按它把牌心挤到每张露出的那一段里
           "--uno-hand-center-x": `${fan.centerRatio.toFixed(3)}`,
+          // 牌心内容的边长按牌宽换算成 px（= 2.3em，与牌面 .glyph 的 em 取值
+          // 相等）：扇形几何与牌面用同一个比例，见 handFan.GLYPH_RATIO
+          "--uno-hand-glyph-size": `${(GLYPH_RATIO * fan.cardWidth).toFixed(3)}px`,
         } as CSSProperties
       }
     >
@@ -130,9 +133,11 @@ export default function HandRow({
         const playable = cardStates.get(card.id) === "playable";
         const rad = ((fan.cards[index]?.rotateDeg ?? 0) * Math.PI) / 180;
         // 这张牌变换后的牌面中心（牌桌坐标）：摸牌飞入的终点
-        // （pivotY 是容器内坐标，加回容器顶边 fanTop 换算成牌桌坐标）
+        // （centerX / pivotY 是容器内坐标，加回容器左缘 / 顶边换算）
         const cardCx =
-          fan.centerX + Math.sin(rad) * (fan.radius + fan.cardHeight / 2);
+          hand.left +
+          fan.centerX +
+          Math.sin(rad) * (fan.radius + fan.cardHeight / 2);
         const cardCy =
           fanTop +
           fan.pivotY -
@@ -146,7 +151,7 @@ export default function HandRow({
             className={[styles.handCard, playable ? styles.playable : ""]
               .filter(Boolean)
               .join(" ")}
-            style={cardPose(fan, index, hand.left)}
+            style={cardPose(fan, index)}
             aria-label={cardFaceLabel(card)}
             disabled={disabled}
             onClick={() => onCardClick(card.id)}
@@ -180,7 +185,7 @@ export default function HandRow({
           className={styles.leavingCard}
           aria-hidden="true"
           style={{
-            left: leavingPose.left - hand.left,
+            left: leavingPose.left,
             top: leavingPose.top,
             width: leavingFan?.cardWidth,
             zIndex: (leavingCard.index ?? 0) + 1,

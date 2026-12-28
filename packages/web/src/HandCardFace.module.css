@@ -1,6 +1,10 @@
 /* 手牌尺寸的牌面（ticket #30）：沿用产品 CardFace.module.css 的牌框与牌底色，
    左上角换成竖直信息栏、牌心只放大的数字或符号。牌内尺寸一律用 em
-   （1em = 牌宽 × 0.18）。弃牌堆等处的牌面（CardFace）不变。 */
+   （1em = 牌宽 × 0.18）。弃牌堆等处的牌面（CardFace）不变。
+   手牌的扇形几何（handFan.ts）按本文件的三处尺寸手算牌心露出：
+   白边 0.12em（FACE_WIDTH）、.face 的上下内边距 0.7em / 0.3em（CENTER_MID）、
+   牌心符号 2.3em（GLYPH_RATIO，经 HandRow 的 --uno-hand-glyph-size 按牌宽
+   下发回来，见 .glyph）——改这里要同步那边。 */
 
 .card {
   --uno-card-width: var(--uno-card-width-hand);
@@ -139,8 +143,10 @@
   letter-spacing: -0.06em;
 }
 
-/* 跳过 / 反转 / 万能四色标记：2.3em 见方（牌宽的 41%） */
+/* 跳过 / 反转 / 万能四色标记：2.3em 见方（牌宽的 41%）。边长由 handFan.ts
+   的 GLYPH_RATIO 按牌宽换算成 px 下发（HandRow 的 --uno-hand-glyph-size），
+   扇形几何按同一比例算牌心露出；缺省回退 2.3em */
 .glyph {
-  width: 2.3em;
-  height: 2.3em;
+  width: var(--uno-hand-glyph-size, 2.3em);
+  height: var(--uno-hand-glyph-size, 2.3em);
 }

@@ -22,6 +22,16 @@ const RADIUS_RATIO = 0.55;
 const STEP_DEG = 7;
 /** 扇形总角度上限的一半（度）：到了就只压紧不再摊开 */
 const MAX_HALF_DEG = 20;
+/** 扇的根部塞进座位块的深度（px）：tableLayout 的牌背预留区照它回扣 */
+export const FAN_TUCK = 8;
+
+/** 牌背扇的区域上界（px）：预留牌背区要按它算 */
+export interface FanBounds {
+  /** 牌背到根部线（正方形底边）的伸出距离上界 */
+  reach: number;
+  /** 牌背到正方形中线的距离上界，扇沿座位边方向的半宽 */
+  halfSpan: number;
+}
 
 /** 一张牌背在正方形里的摆位：先摆好盒子，再绕底部中心转开、抬起 radius */
 export interface OpponentFanCard {
@@ -33,10 +43,6 @@ export interface OpponentFanCard {
 export interface OpponentFanGeometry {
   /** 正方形边长（px）：所有牌背连同转角都装在里面 */
   size: number;
-  /** 牌背到根部线（正方形底边）的伸出距离上界（px） */
-  reach: number;
-  /** 牌背到正方形中线的距离上界（px），扇沿座位边方向的半宽 */
-  halfSpan: number;
   /** 圆弧半径（px）：渲染时每张牌背沿自身方向抬起这段距离 */
   radius: number;
   cards: ReadonlyArray<OpponentFanCard>;
@@ -60,6 +66,27 @@ function cornerLift(
 }
 
 /**
+ * 牌背扇的区域上界：张数 ≥ 4 半角就到 MAX_HALF_DEG 顶，按它取上界，
+ * 对所有张数成立。tableLayout 的牌背预留区（seatSlots 的 backs）从这里算，
+ * 不再自己重抄一份几何。
+ */
+export function fanBounds(backWidth: number): FanBounds {
+  const backHeight = backWidth * 1.5;
+  const half = (MAX_HALF_DEG * Math.PI) / 180;
+  const radius = RADIUS_RATIO * backHeight;
+  return {
+    // 枢轴距根部线的落差 + 顶角翘高（转角居中的牌背外顶角比端牌更高）
+    reach:
+      1 -
+      radius * Math.cos(half) +
+      (backWidth / 2) * Math.sin(half) +
+      cornerLift(backWidth, backHeight, radius, half),
+    halfSpan:
+      (backWidth / 2) * Math.cos(half) + (backHeight + radius) * Math.sin(half),
+  };
+}
+
+/**
  * 算一扇牌背的几何：牌背底部锚在正方形底边上方，各自转开。
  * 角度按张数从 -halfDeg 到 +halfDeg 均分；张数超过角度上限后只压紧间距。
  */
@@ -70,7 +97,7 @@ export function computeOpponentFan(
   const n = Math.max(0, Math.round(count));
   const backHeight = backWidth * 1.5;
   if (n === 0) {
-    return { size: 0, reach: 0, halfSpan: 0, radius: 0, cards: [] };
+    return { size: 0, radius: 0, cards: [] };
   }
   const halfDeg = n > 1 ? Math.min(MAX_HALF_DEG, STEP_DEG * (n - 1)) : 0;
   const half = (halfDeg * Math.PI) / 180;
@@ -93,15 +120,6 @@ export function computeOpponentFan(
   }));
   return {
     size,
-    // 区域上界（含两端牌底角那 1px 的落点）：枢轴按最大半角放置，转角
-    // 居中的牌背外顶角比端牌更高，伸出上界 = 枢轴距底边的落差 + 顶角翘高
-    reach:
-      1 -
-      radius * Math.cos(half) +
-      (backWidth / 2) * Math.sin(half) +
-      cornerLift(backWidth, backHeight, radius, half),
-    halfSpan:
-      (backWidth / 2) * Math.cos(half) + (backHeight + radius) * Math.sin(half),
     radius,
     cards,
   };

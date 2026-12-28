@@ -5,8 +5,12 @@ import CardFace from "./CardFace";
 import DirectionRing from "./DirectionRing";
 import { COLOR_NAMES } from "./cardFaceLabel";
 import { discardScatter } from "./discardScatter";
-import type { DealInDirection } from "./matchAnimations";
-import { isCompact, rectStyle, type TableLayout } from "./tableLayout";
+import {
+  isCompact,
+  rectStyle,
+  type TableLayout,
+  type TableSeatSide,
+} from "./tableLayout";
 import styles from "./CenterTable.module.css";
 
 // 中央区（issue #25 / ticket #29）：方向环 + 弃牌堆 + 摸牌堆，位置和大小由
@@ -34,8 +38,9 @@ interface CenterTableProps {
   layout: TableLayout;
   /** 出牌动画的纪元数（played 事件每来一次加一）：换 key 重播 */
   playedEpoch: number;
-  /** 最近一次出牌者座位的边：新顶牌滑入的来向 */
-  playedFrom: DealInDirection;
+  /** 最近一次出牌者座位的边（我自己出牌记作 "my"，映射成从下方滑入）：
+   *  新顶牌滑入的来向 */
+  playedFrom: TableSeatSide | "my";
   /** 方向翻转动画的纪元数（direction_reversed 每来一次加一）：换 key 重播 */
   flipEpoch: number;
   /** 轮到我、等待出牌阶段且已连接：摸牌堆可点，点了提交 draw */
@@ -74,6 +79,11 @@ export default function CenterTable({
   const colorText =
     currentColor === null ? "待选择" : COLOR_NAMES[currentColor];
   const compact = isCompact(metrics);
+  // 出牌滑入的来向 = 出牌者座位的边；我自己出牌（"my"）从下方滑入
+  const playedFromClass =
+    playedFrom === "my"
+      ? styles.playedCardFrom_bottom
+      : styles[`playedCardFrom_${playedFrom}`];
   return (
     <>
       {/* 方向环的外接框（= layout.ring）：环 SVG 铺满框（装饰，读屏读外层的
@@ -115,9 +125,7 @@ export default function CenterTable({
                   key={playedEpoch}
                   className={[
                     styles.playedCard,
-                    playedEpoch > 0
-                      ? styles[`playedCardFrom_${playedFrom}`]
-                      : "",
+                    playedEpoch > 0 ? playedFromClass : "",
                   ]
                     .filter(Boolean)
                     .join(" ")}
