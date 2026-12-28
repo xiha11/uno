@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { Card, MatchEvent, MatchView } from "@uno/client-core";
+import { consumeEvents, drawnCardIds } from "./matchAnimations";
 import {
-  consumeEvents,
-  dealInDirection,
-  drawnCardIds,
-} from "./matchAnimations";
-import type { DealInDirection } from "./matchAnimations";
-import { seatSlotIndexForPlayer, type TableLayout } from "./tableLayout";
+  seatSlotIndexForPlayer,
+  type TableLayout,
+  type TableSeatSide,
+} from "./tableLayout";
 
 // 发牌动画的总时长（每张错开 70ms + 单张 0.45s，见样式），播完后由定时器摘掉动画类，
 // 之后摸进手牌的牌不再播飞入动画；上限 1.5 秒（issue #19）
@@ -46,9 +45,10 @@ export function useMatchAnimations(
     () => events?.some((event) => event.type === "match_started") ?? false,
   );
   // 出牌：弃牌堆顶新牌从出牌者的方向滑入落定，played 每来一次换一次 key 重挂载重播；
-  // playedFrom 记录最近一次出牌者坐的方位
+  // playedFrom 记录最近一次出牌者坐的方位（座位的边；我自己出牌记作 "my"，
+  // 还没人出过牌时同我——CenterTable 拼动画类名时把 "my" 映射成从下方滑入）
   const [playedEpoch, setPlayedEpoch] = useState(0);
-  const [playedFrom, setPlayedFrom] = useState<DealInDirection>("bottom");
+  const [playedFrom, setPlayedFrom] = useState<TableSeatSide | "my">("my");
   // 方向反转：direction_reversed 事件让箭头翻转一次，同样换 key 重播；
   // 开局首张是反转牌时挂载即播（初始事件列表里就有这条）
   const [flipEpoch, setFlipEpoch] = useState(() =>
@@ -124,21 +124,20 @@ export function useMatchAnimations(
       return;
     }
     // 出牌者座位的边决定新顶牌滑入的来向（issue #25）：座位下标 → seatSlots
-    // 对应项的边（换算见 tableLayout.seatSlotIndexForPlayer）；我自己出牌时
-    // 固定从下方滑入
+    // 对应项的边（换算见 tableLayout.seatSlotIndexForPlayer）；我自己出牌记作 "my"
     const seatIndex = match.players.findIndex(
       (seat) => seat.playerId === lastPlayed.playerId,
     );
     if (seatIndex >= 0) {
       if (seatIndex === myIndex) {
-        setPlayedFrom(dealInDirection("my"));
+        setPlayedFrom("my");
       } else {
         const slot =
           layout.seatSlots[
             seatSlotIndexForPlayer(match.players.length, myIndex, seatIndex)
           ];
         if (slot !== undefined) {
-          setPlayedFrom(dealInDirection(slot.side));
+          setPlayedFrom(slot.side);
         }
       }
     }

@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Card, MatchEvent } from "@uno/client-core";
 import {
-  dealInDirection,
   drawnCardIds,
   incomingEvents,
   startsNewMatch,
@@ -130,24 +129,6 @@ describe("换成新一份累积列表后，刚到的批次是否开始新对局"
     startsNewMatchSince(previous, current);
     expect(previous).toEqual([started]);
     expect(current).toEqual([started, drewOne]);
-  });
-});
-
-describe("出牌滑入的来向（按出牌者座位的边，issue #25）", () => {
-  it("顶部座位的对手：从上", () => {
-    expect(dealInDirection("top")).toBe("top");
-  });
-
-  it("左边座位的对手：从左", () => {
-    expect(dealInDirection("left")).toBe("left");
-  });
-
-  it("右边座位的对手：从右", () => {
-    expect(dealInDirection("right")).toBe("right");
-  });
-
-  it("我自己出牌：从下", () => {
-    expect(dealInDirection("my")).toBe("bottom");
   });
 });
 
