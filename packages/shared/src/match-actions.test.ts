@@ -2255,6 +2255,47 @@ describe("房规叠加：+2 与 stack 动作", () => {
     ]);
   });
 
+  // 种子 103 同局面：叠加出牌（stack 动作）不是跳牌——出牌者就是当时轮到的
+  // 座位，played 事件仍只带 stacked（和 drawCount），不带 jumpedIn（#44）
+  it("叠加出牌仍只带 stacked 和 drawCount，不带 jumpedIn", () => {
+    const match = stackingMatch(103);
+    const first = submitAction(match, "p1", {
+      type: "play",
+      cardId: "yellow-draw_two-1",
+    });
+    if (!first.ok) {
+      throw new Error(`合法动作被拒：${first.reason}`);
+    }
+    const second = submitAction(first.match, "p2", {
+      type: "stack",
+      cardId: "yellow-draw_two-2",
+    });
+    if (!second.ok) {
+      throw new Error(`合法动作被拒：${second.reason}`);
+    }
+    expect(second.events).toEqual([
+      {
+        type: "played",
+        playerId: "p2",
+        card: { id: "yellow-draw_two-2", kind: "draw_two", color: "yellow" },
+        stacked: true,
+        drawCount: 4,
+      },
+    ]);
+    // 键集全等：stacked 出牌没有 jumpedIn 这个键
+    const played = second.events.find(
+      (event): event is Extract<MatchEvent, { type: "played" }> =>
+        event.type === "played",
+    );
+    expect(played === undefined ? null : Object.keys(played).sort()).toEqual([
+      "card",
+      "drawCount",
+      "playerId",
+      "stacked",
+      "type",
+    ]);
+  });
+
   // 种子 103 的链：p2 接上自己的 +2（累计 4），p1 再接上自己的 +2（累计 6），
   // p2 接不上去，接受摸牌摸掉累计的 6 张并失去回合。
   it("+2 接 +2 连续叠加累计正确，接不上去时摸掉累计张数并失去回合", () => {

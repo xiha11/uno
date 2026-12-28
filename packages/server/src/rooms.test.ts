@@ -3110,7 +3110,13 @@ describe("响应窗口", () => {
     other.send({ type: "play", cardId: jump.cardId });
     const otherMessages = other.receive();
     expect(eventsOf(otherMessages)).toEqual([
-      { type: "played", playerId: otherPlayerId, card: jumpedCard },
+      // 跳牌落地带 jumpedIn 标记（#44）
+      {
+        type: "played",
+        playerId: otherPlayerId,
+        card: jumpedCard,
+        jumpedIn: true,
+      },
     ]);
     const afterJump = snapshotOf(otherMessages);
     // 窗口为跳入者重新打开：出牌者换人、没有 UNO 要报
