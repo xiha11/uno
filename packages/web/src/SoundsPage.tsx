@@ -1,14 +1,22 @@
 // 试听路由（issue #38，仅开发模式）：main.tsx 在 DEV 且 hash 为 #/sounds 时
 // 动态 import 本文件，线上构建不打包它（线上访问 #/sounds 由 parseHash 回落到
 // 首页）。页面分区按规格 #33 留好三块——音效表（本票）、试听条件（#39 加
-// 「我的 / 对手」与座位边）、音乐（#46）——后面的票往对应分区里填，不改结构。
+// 「我的 / 对手」与座位边）、音乐（#46 本票：曲表选定曲与候选清单的播放、
+// 暂停、循环点试听）。
 // 音效表从 soundCatalog.ts 自动生成：每加一种音效，这里自动多一行。
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { SoundEntry } from "./soundCatalog";
 import { SOUND_CATALOG } from "./soundCatalog";
 import { navigateToHash } from "./hashNavigate";
 import { auditionSound } from "./soundAudition";
-import { playSounds, unlockSounds, whenSoundsLoaded } from "./soundPlayer";
+import { MUSIC_CATALOG, type MusicTrack } from "./musicCatalog";
+import { MUSIC_CANDIDATES } from "./musicCandidates";
+import {
+  masterOutput,
+  playSounds,
+  unlockSounds,
+  whenSoundsLoaded,
+} from "./soundPlayer";
 import styles from "./SoundsPage.module.css";
 
 export default function SoundsPage() {
@@ -97,9 +105,189 @@ export default function SoundsPage() {
       <section className={styles.section}>
         <h2 className={styles.sectionTitle}>音乐</h2>
         <p className={styles.note}>
-          音乐段（播放、暂停、循环点）由后续票加入。
+          循环起点 / 终点用秒填（终点 0 表示播到文件末尾）；播放中改数值会立刻
+          生效，反复听循环接缝。选定一首后，把 loopStart / loopEnd 的数值抄进{" "}
+          <code>packages/web/src/musicCatalog.ts</code>
+          （开发工具，不做自动写回）。
         </p>
+        <p className={styles.note}>
+          候选文件不进仓库（candidates 目录被 .gitignore
+          忽略）：显示「未下载」时， 按{" "}
+          <code>packages/web/public/sounds/CREDITS.md</code> 里的 curl
+          命令下载到 <code>packages/web/public/sounds/candidates/</code>{" "}
+          再刷新。
+        </p>
+        <MusicRow
+          title={`曲表选定曲：${MUSIC_CATALOG.lobby?.title ?? "（未配置）"}`}
+          file={MUSIC_CATALOG.lobby?.file ?? ""}
+          initialLoop={MUSIC_CATALOG.lobby}
+          meta="大厅与对局都用这一首（见 musicCatalog.ts）"
+        />
+        {MUSIC_CANDIDATES.map((candidate) => (
+          <MusicRow
+            key={candidate.file}
+            title={candidate.title}
+            file={candidate.file}
+            meta={`${candidate.author} · 约 ${candidate.durationSeconds} 秒 · CC0 · ${candidate.note} · ${candidate.pageUrl}`}
+          />
+        ))}
       </section>
     </main>
+  );
+}
+
+/** 一首曲目的试听行：播放 / 暂停、循环起止（秒）与接缝试听 */
+function MusicRow(props: {
+  title: string;
+  file: string;
+  meta: string;
+  initialLoop?: MusicTrack;
+}) {
+  const [buffer, setBuffer] = useState<AudioBuffer | undefined>(undefined);
+  const [status, setStatus] = useState<
+    "idle" | "loading" | "ready" | "missing" | "error"
+  >("idle");
+  const [playing, setPlaying] = useState(false);
+  const [loopStart, setLoopStart] = useState(props.initialLoop?.loopStart ?? 0);
+  // 终点 0 表示播到文件末尾（与曲表数据的约定一致）；解码后换成实际时长显示
+  const [loopEnd, setLoopEnd] = useState(props.initialLoop?.loopEnd ?? 0);
+  const sourceRef = useRef<AudioBufferSourceNode | undefined>(undefined);
+
+  function stopSource() {
+    const current = sourceRef.current;
+    sourceRef.current = undefined;
+    if (current !== undefined) {
+      try {
+        current.stop();
+        current.disconnect();
+      } catch {
+        // 已停止等：吞掉
+      }
+    }
+    setPlaying(false);
+  }
+
+  /** 下载并解码（首播时一次）；候选文件不在时标「未下载」 */
+  async function ensureBuffer(): Promise<AudioBuffer | undefined> {
+    if (buffer !== undefined) {
+      return buffer;
+    }
+    setStatus("loading");
+    // 浏览器要求在手势里创建 AudioContext：首次点击解锁（重复调用安全）
+    unlockSounds();
+    const out = masterOutput();
+    if (out === undefined) {
+      setStatus("error");
+      return undefined;
+    }
+    try {
+      const response = await fetch(props.file);
+      if (!response.ok) {
+        setStatus("missing");
+        return undefined;
+      }
+      const audioData = await response.arrayBuffer();
+      const decoded = await out.context.decodeAudioData(audioData);
+      setBuffer(decoded);
+      setStatus("ready");
+      return decoded;
+    } catch {
+      setStatus("error");
+      return undefined;
+    }
+  }
+
+  async function handlePlay() {
+    const decoded = await ensureBuffer();
+    if (decoded === undefined) {
+      return;
+    }
+    const out = masterOutput();
+    if (out === undefined) {
+      return;
+    }
+    stopSource();
+    const source = out.context.createBufferSource();
+    source.buffer = decoded;
+    source.loop = true;
+    source.loopStart = loopStart;
+    source.loopEnd = loopEnd > 0 ? loopEnd : decoded.duration;
+    source.connect(out.destination);
+    source.start(0, source.loopStart);
+    sourceRef.current = source;
+    setPlaying(true);
+  }
+
+  /** 播放中改循环点立刻生效（AudioBufferSourceNode 支持中途修改） */
+  function handleLoopChange(start: number, end: number) {
+    setLoopStart(start);
+    setLoopEnd(end);
+    const current = sourceRef.current;
+    if (current !== undefined) {
+      current.loopStart = start;
+      current.loopEnd = end > 0 ? end : (buffer?.duration ?? 0);
+    }
+  }
+
+  const durationText =
+    buffer !== undefined ? `${buffer.duration.toFixed(2)} 秒` : "未加载";
+  return (
+    <div className={styles.musicRow}>
+      <button
+        type="button"
+        className={styles.button}
+        onClick={playing ? stopSource : () => void handlePlay()}
+      >
+        {playing ? "暂停" : "播放"}
+      </button>
+      <div className={styles.musicInfo}>
+        <p className={styles.note}>
+          <strong>{props.title}</strong> — {durationText}
+        </p>
+        <p className={styles.note}>{props.meta}</p>
+        {status === "loading" && (
+          <p className={styles.note} role="status">
+            正在加载…
+          </p>
+        )}
+        {status === "missing" && (
+          <p className={styles.note}>
+            未下载：按 CREDITS.md 里的 curl 命令下载。
+          </p>
+        )}
+        {status === "error" && (
+          <p className={styles.note}>加载失败（下载或解码出错）。</p>
+        )}
+        {status === "ready" && buffer !== undefined && (
+          <p className={styles.note}>
+            循环起点{" "}
+            <input
+              className={styles.musicInput}
+              type="number"
+              step="0.01"
+              min="0"
+              max={buffer.duration}
+              value={loopStart}
+              onChange={(event) =>
+                handleLoopChange(Number(event.target.value), loopEnd)
+              }
+            />{" "}
+            秒 — 循环终点{" "}
+            <input
+              className={styles.musicInput}
+              type="number"
+              step="0.01"
+              min="0"
+              max={buffer.duration}
+              value={loopEnd}
+              onChange={(event) =>
+                handleLoopChange(loopStart, Number(event.target.value))
+              }
+            />{" "}
+            秒（0 = 到末尾）
+          </p>
+        )}
+      </div>
+    </div>
   );
 }

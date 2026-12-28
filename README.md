@@ -83,6 +83,28 @@ Vite 开发服务器把 `/api` 和 `/ws` 请求代理到 `http://127.0.0.1:$PORT
 - 同一座位在别处连入：旧页面收到提示并回首页。
 - 刷新或短暂断网：自动重连，回到原座位。
 
+## 背景音乐与换曲
+
+大厅和对局共用一首循环背景音乐（进入房间后才开始下载；结算页淡出、安静），音乐 / 音效开关在牌桌与大厅右上角。曲目按场景配置在 `packages/web/src/musicCatalog.ts`——大厅、对局、结算各一个槽位（结算现在是空槽），循环点是数据（`loopStart` / `loopEnd`，秒；`loopEnd` 为 0 表示播到文件末尾），换曲或调循环点只改这个文件。文件来源与许可证记在 `packages/web/public/sounds/CREDITS.md`。
+
+换曲步骤（只收 CC0，曲表选定的一首进仓库、不超过 1MB）：
+
+1. 转成立体声 128kbps MP3（整段不超过 60 秒）：
+
+   ```sh
+   ffmpeg -i 源.ogg -ac 2 -ar 44100 -b:a 128k 输出.mp3
+   ```
+
+2. 源曲超过 60 秒时先截一段循环段：把「循环段自己的末尾几秒」与「源曲里循环段起点之前的那几秒」做交叉淡化，首尾才接得上（直接硬截的循环点几乎一定有跳变）：
+
+   ```sh
+   ffmpeg -i 源.ogg -filter_complex "[0:a]atrim=start=循环起点前4秒:end=循环起点,asetpts=PTS-STARTPTS[pre];[0:a]atrim=start=循环终点-4:end=循环终点,asetpts=PTS-STARTPTS[tail];[0:a]atrim=start=循环起点:end=循环终点-4,asetpts=PTS-STARTPTS[body];[tail][pre]acrossfade=d=4:c1=tri:c2=tri[xf];[body][xf]concat=n=2:v=0:a=1[out]" -map "[out]" -ac 2 -ar 44100 -b:a 128k 输出.mp3
+   ```
+
+3. 文件放进 `packages/web/public/sounds/music/`，在 `musicCatalog.ts` 填路径与循环点，在 `CREDITS.md` 记一行来源（曲目页、作者、许可证、原始文件名、截取与转码参数）。
+
+循环点不必一次剪准：开发模式打开 `#/sounds` 的音乐分区，播放中直接改循环起止的秒数反复听接缝，把听好的数值抄回 `musicCatalog.ts`（页面上有同样的提示）。MP3 编码会在首尾各带十几毫秒的静音，接缝仍不满意时微调 `loopStart` 跳过它，或加大交叉淡化窗口重新转码。
+
 ## 构建与运行
 
 ```sh

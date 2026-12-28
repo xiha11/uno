@@ -72,3 +72,30 @@
   border: 1px solid currentColor;
   border-radius: 0.375rem;
 }
+
+/* 音乐分区（issue #46）：一行一首，播放按钮 + 曲目信息 + 循环点输入 */
+.musicRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--uno-space-sm);
+  width: 100%;
+}
+
+.musicInfo {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.musicInput {
+  width: 6rem;
+  padding: 0.125rem 0.375rem;
+  font: inherit;
+  color: inherit;
+  background-color: transparent;
+  border: 1px solid currentColor;
+  border-radius: 0.375rem;
+}

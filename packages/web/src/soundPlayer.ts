@@ -26,10 +26,16 @@ import { SILENCE_THRESHOLD, trimLeadingSilence } from "./trimLeadingSilence";
 // 音效开关（#45）：setSfxEnabled 关闭时立刻停掉全部在播 / 已排程的音效源、
 // 门闸落下的（playSounds、playUiSound 都不再出声）；打开时播一声确认
 // （复用按钮按下音）。开关的持久化与界面在 soundSettingsStore / SoundToggles。
+//
+// 音乐（#46）：一条独立的音乐增益线 musicGain（与音效共用同一个
+// AudioContext，挂在主增益上，初始 0），由 musicPlayer.ts 持有源节点与音量
+// 自动化——本模块只提供输出口（musicOutput / masterOutput）与压低事件
+// （带压低标记的音效开始排程时经 onMusicDuck 的监听者通知音乐侧）。
 
 let context: AudioContext | undefined;
 let sfxGain: GainNode | undefined;
 let masterGain: GainNode | undefined;
+let musicGain: GainNode | undefined;
 let preloadStarted = false;
 /** 预加载结束的信号（试听路由「等加载完再播」用；undefined = 还没开始） */
 let preloadDone: Promise<void> | undefined;
@@ -73,6 +79,10 @@ export function unlockSounds(): void {
       masterGain.connect(context.destination);
       sfxGain = context.createGain();
       sfxGain.connect(masterGain);
+      // 音乐增益线（#46）：初始 0，音量自动化全部由 musicPlayer 写
+      musicGain = context.createGain();
+      musicGain.gain.value = 0;
+      musicGain.connect(masterGain);
       hookPageVisibility();
     }
     if (context.state === "suspended") {
@@ -175,6 +185,52 @@ function stopAllSfx(): void {
   activeSources.clear();
 }
 
+/**
+ * 音乐侧的输出口（#46）：音乐还没解锁时返回 undefined（musicPlayer 拿到
+ * undefined 就维持安静，等下一次 sync 再取）。
+ */
+export function musicOutput():
+  { context: AudioContext; gain: GainNode } | undefined {
+  if (context === undefined || musicGain === undefined) {
+    return undefined;
+  }
+  return { context, gain: musicGain };
+}
+
+/**
+ * 主增益输出口：给试听路由（#/sounds）接自己的增益线用——候选曲目不能挂
+ * 音乐增益线，否则音乐模块的音量自动化会把试听音一起压掉。音乐还没解锁时
+ * 返回 undefined。
+ */
+export function masterOutput():
+  { context: AudioContext; destination: AudioNode } | undefined {
+  if (context === undefined || masterGain === undefined) {
+    return undefined;
+  }
+  return { context, destination: masterGain };
+}
+
+/** 压低事件监听者：收到（起播延迟毫秒、音效时长毫秒） */
+type MusicDuckListener = (delayMs: number, durationMs: number) => void;
+
+const musicDuckListeners: MusicDuckListener[] = [];
+
+/**
+ * 订阅压低事件（#46）：带「压低音乐」标记的音效被排程时通知音乐侧压低。
+ * 只在音效真正起播（各层都有解码缓冲、通过门闸）时通知；音乐模块在加载时
+ * 注册一次。
+ */
+export function onMusicDuck(listener: MusicDuckListener): void {
+  musicDuckListeners.push(listener);
+}
+
+/** 通知全部压低监听者（监听者内部吞异常，这里不再兜一层） */
+function notifyMusicDuck(delayMs: number, durationMs: number): void {
+  for (const listener of musicDuckListeners) {
+    listener(delayMs, durationMs);
+  }
+}
+
 /** 记录一个音效源；播完（含被停掉）自动移出追踪集合 */
 function trackSource(source: AudioBufferSourceNode): void {
   activeSources.add(source);
@@ -213,6 +269,10 @@ function playOne(sound: PendingSound): void {
       source.connect(gain);
       source.start(startAt + layer.offsetMs / 1000);
       trackSource(source);
+    }
+    // 带压低标记的音效真正起播了：通知音乐侧压低（#46，窗口按时长给）
+    if (sound.duckMusic) {
+      notifyMusicDuck(sound.delayMs, entry.durationMs);
     }
   } catch {
     // 排程抛错（上下文已关闭等）：吞掉

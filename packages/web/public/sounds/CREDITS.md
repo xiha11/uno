@@ -7,6 +7,42 @@
 - ui-click.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`click_001.ogg`（整段，按钮按下音）
 - ui-denied.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`error_005.ogg`（整段，点了不能出的牌的提示音）
 
+# 背景音乐来源与许可（issue #46）
+
+背景音乐候选全部来自 [OpenGameArt](https://opengameart.org) 的 CC0 曲目（可自由使用、修改、分发，无需署名；本文件仅为记录来源）。仓库里只放曲表选定的一首（`music/two-left-socks.mp3`），其余候选不进仓库。
+
+## 选定曲（进仓库）
+
+- music/two-left-socks.mp3 — [Two Left Socks](https://opengameart.org/content/two-left-socks) — Umplix — CC0（[deed](https://creativecommons.org/publicdomain/zero/1.0/)）— 原始文件：`two_left_socks_0.ogg`（OGG Vorbis 44.1kHz 立体声，3 分 20 秒）。取开头 48 秒 + 尾部 4 秒，尾部与源曲结尾 4 秒（196.22–200.22 秒）做等功率交叉淡化（`acrossfade`）得到 52 秒无缝循环段，转成立体声 128kbps MP3。
+
+## 候选清单（不进仓库）
+
+候选放在 `packages/web/public/sounds/candidates/`（已被 `.gitignore` 忽略），在开发模式的试听路由（`#/sounds`）里试听、剪循环点。本机没有这些文件时，先建目录再逐条执行下面的 curl 命令下载（代理地址按本机实际情况改或去掉 `-x`）：
+
+| 文件名 | 曲目页 | 作者 | 许可证 | 原始文件与处理 |
+| --- | --- | --- | --- | --- |
+| 8bit-bossa.mp3 | https://opengameart.org/content/bossa-nova | 494949 | CC0 | `8bit Bossa.mp3`（59.6 秒），整段保留 |
+| cozy-puzzle-in-game-1.mp3 | https://opengameart.org/content/cozy-puzzle-in-game-1 | mintodog | CC0 | `cozy_puzzle_in-game_1_bpm118.mp3`（2 分 10 秒），取开头 52 秒，尾部 3.5 秒与源曲结尾交叉淡化 |
+| mocha-frapp.mp3 | https://opengameart.org/content/mocha-frapp | Umplix | CC0 | `mocha_frapp_2.mp3`（2 分 10 秒，125.8 秒后是静音尾），取开头 52 秒，尾部 4 秒与源曲结尾交叉淡化 |
+| calm-loop.mp3 | https://opengameart.org/content/calm-loop | wipics | CC0 | `Relaxing_0.mp3`（19.4 秒），整段保留 |
+
+各候选的完整下载直链：
+
+```sh
+mkdir -p packages/web/public/sounds/candidates
+cd packages/web/public/sounds/candidates
+curl -x http://127.0.0.1:7897 -A "Mozilla/5.0" -L -o 8bit-bossa.mp3 "https://opengameart.org/sites/default/files/8bit%20Bossa.mp3"
+curl -x http://127.0.0.1:7897 -A "Mozilla/5.0" -L -o cozy-puzzle-in-game-1.mp3 "https://opengameart.org/sites/default/files/cozy_puzzle_in-game_1_bpm118.mp3"
+curl -x http://127.0.0.1:7897 -A "Mozilla/5.0" -L -o mocha-frapp.mp3 "https://opengameart.org/sites/default/files/mocha_frapp_2.mp3"
+curl -x http://127.0.0.1:7897 -A "Mozilla/5.0" -L -o calm-loop.mp3 "https://opengameart.org/sites/default/files/Relaxing_0.mp3"
+```
+
+选定曲的原始直链（如需重新剪循环段）：
+
+```sh
+curl -x http://127.0.0.1:7897 -A "Mozilla/5.0" -L -o two_left_socks_0.ogg "https://opengameart.org/sites/default/files/two_left_socks_0.ogg"
+```
+
 ## 转码做法
 
 源格式为 OGG Vorbis（44.1kHz，多为立体声）。转成单声道 96kbps MP3：

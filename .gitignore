@@ -24,3 +24,6 @@ pnpm-debug.log*
 # editor directories
 .idea/
 .vscode/
+
+# 音乐候选（不进仓库，见 packages/web/public/sounds/CREDITS.md）
+packages/web/public/sounds/candidates/
