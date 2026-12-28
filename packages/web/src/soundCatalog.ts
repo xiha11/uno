@@ -18,6 +18,7 @@ export type SoundId =
   | "cardPlayDrawFour"
   | "cardPlayStackedTwo"
   | "cardPlayStackedFour"
+  | "cardPlayJump"
   | "cardDraw"
   | "promptMyTurn"
   | "promptDrawTargeted"
@@ -263,6 +264,23 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
       },
     ],
     durationMs: 730,
+    duckMusic: false,
+  },
+  // 跳牌（#44，清单 #9）：更快更脆的「啪」，单层两个变体（card-shove 短段
+  // 提速升调），时长比普通拍落（630ms）短。同一批里跟着的效果事件照 #40 的
+  // 合成规则并进这条（matchSounds 里它取代锚点的牌种复合音；音高仍按叠加
+  // 规则走）。不压音乐。
+  {
+    id: "cardPlayJump",
+    number: 9,
+    moment: "跳牌",
+    trigger:
+      "出牌事件带跳牌标记（jumpedIn）；不再按牌种选 #2–#7 的复合音，同批跟着的效果事件并进这条",
+    variants: [
+      { layers: [{ file: "/sounds/card-jump-1.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/card-jump-2.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 380,
     duckMusic: false,
   },
   // 摸牌（#40，清单 #11）：先给一个基本的抽牌声好让连响规则听得出效果，
