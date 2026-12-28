@@ -86,13 +86,18 @@ describe("清单 21–26：对应的视图变化下恰好一条待播", () => {
     expect(result[0].delayMs).toBe(0);
   });
 
-  it("开局第一手轮到我（previousMatch 为 undefined）同样响（21）", () => {
+  it("开局第一手轮到我（previousMatch 为 undefined、开局批刚到）同样响（21）", () => {
     const result = viewPairSounds(
       undefined,
       matchView({ currentPlayerId: ME }),
+      {
+        latestEvents: [started],
+      },
     );
-    expect(result).toHaveLength(1);
-    expect(result[0].id).toBe("promptMyTurn");
+    // 开局批带发牌声；提醒恰好一条「轮到我」
+    expect(result.filter((sound) => sound.id === "promptMyTurn")).toHaveLength(
+      1,
+    );
   });
 
   it("+2/+4 指到我（22）：进入等待摸牌回应且轮到我回应", () => {
@@ -161,6 +166,20 @@ describe("清单 21–26：对应的视图变化下恰好一条待播", () => {
     );
     expect(result).toHaveLength(1);
     expect(result[0].id).toBe("promptJumpIn");
+  });
+});
+
+describe("重挂载不重播：挂载时没有新事件就不产生提醒（规格：已处理列表的初值等于当前列表时输出为空）", () => {
+  it("刷新、重挂载后事件列表没变（无开局批）、视图第一次到且轮到我：不响 promptMyTurn", () => {
+    // 挂载的形状：已处理列表等于当前列表（刚到批次为空）、上一份视图还没有
+    // （hook 首次运行传 undefined）、当前视图随快照第一次到达
+    const result = promptSounds({
+      processedEvents: [started],
+      latestEvents: [started],
+      previousMatch: undefined,
+      currentMatch: matchView({ currentPlayerId: ME }),
+    });
+    expect(result).toEqual([]);
   });
 });
 
@@ -321,7 +340,7 @@ describe("未连接不产生提醒", () => {
 });
 
 describe("对局数据尚未到达与已结束", () => {
-  it("currentMatch 是 undefined：不产生提醒；同一输入补上视图就响", () => {
+  it("currentMatch 是 undefined：不产生提醒；同一输入补上视图（随开局批到达）就响", () => {
     expect(
       promptSounds({
         currentMatch: undefined,
@@ -331,6 +350,7 @@ describe("对局数据尚未到达与已结束", () => {
     ).toEqual([]);
     const result = promptSounds({
       currentMatch: matchView({ currentPlayerId: ME }),
+      latestEvents: [started],
       previousRemainingMs: 11000,
       currentRemainingMs: 10000,
     });

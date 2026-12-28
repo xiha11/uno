@@ -421,9 +421,9 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
   // 由 matchSounds 按颜色给（红 0、黄 2、绿 4、蓝 6，间隔远大于 ±4% 抖动）。
   // 质疑一个事件同时带发起与结果，做成复合音：咚是第一层，成败各补一层
   // （明亮 / 低沉）；发起那条「咚」单独成条目供试听路由列行，对局里不单独
-  // 播，三条目编号都是 16。抓 UNO 成功与质疑失败是罚摸连响的锚点（#42 的
-  // 锚点扩展，规则在 matchSounds）。时长取转码后 MP3 的实际时长（含编码
-  // 预填充），复合音含层偏移取最晚一层的结尾。
+  // 播，三条目编号都是 16。质疑（不论成败）与抓 UNO 成功是罚摸连响的锚点
+  // （#42 的锚点扩展，规则在 matchSounds）。时长取转码后 MP3 的实际时长（含
+  // 编码预填充），复合音含层偏移取最晚一层的结尾。
   {
     id: "colorChosen",
     number: 10,
@@ -435,7 +435,9 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
       { layers: [{ file: "/sounds/color-chime-2.mp3", offsetMs: 0 }] },
     ],
     durationMs: 500,
-    duckMusic: true,
+    // 不压低：规格的压低名单是「胜负旋律、发牌声、质疑、报 UNO、抓 UNO
+    // （成功与失败）、五类提醒音效」，指定颜色不在其中
+    duckMusic: false,
   },
   {
     id: "challengeStarted",
@@ -624,6 +626,8 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
   // 界面音（#45，清单 C 表）：由界面动作直接触发（playUiSound），不经过
   // 「对局状态 → 待播音效列表」——它们不是对局事件；进表只为试听路由
   // （#38）列得出。时长取转码后 MP3 的实际时长（含 25ms 编码预填充）。
+  // 只有 1 个变体（规格其余各 2 个）：文件数预算已顶满 60 个（音效合计
+  // 300KB），不再为界面音加变体；发牌、胜负、质疑成败同理只有 1 个变体。
   {
     id: "uiClick",
     number: 27,

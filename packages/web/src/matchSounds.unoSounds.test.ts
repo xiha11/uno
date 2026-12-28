@@ -5,12 +5,13 @@ import { soundById } from "./soundCatalog";
 
 // #42 指定颜色、质疑、报抓 UNO 与胜负的接缝：清单 #10、#16–#20 在对应事件
 // 下恰好一条待播；四色四音（红最低蓝最高，间隔远大于抖动）；质疑按成败选
-// 条目、wild_draw_four_returned 不另响；抓 UNO 成功与质疑失败是罚摸连响的
-// 锚点（锚点排程时刻 +150ms 起、每 80ms 一下）；胜负延迟 = 这批事件音最晚
-// 结束时刻 + 300ms；我是当事一方（质疑两方、被罚的人、抓错的人）时按我的
-// 基准更响，被罚的是我时升调变刺耳；清单 #10、#16–#20 全部带压低标记，
-// 出牌、摸牌不带（回归）。期望值用规格的字面量（0/2/4/6、+7、150/80、
-// 300、1330/1110），不引用实现常量推导。
+// 条目、wild_draw_four_returned 不另响；质疑（不论成败）与抓 UNO 成功是
+// 罚摸连响的锚点（锚点排程时刻 +150ms 起、每 80ms 一下）；胜负延迟 =
+// 最后那张牌的声音结束时刻 + 300ms（这批没有出牌事件时取整批事件音最晚
+// 结束时刻）；我是当事一方（质疑两方、被罚的人、抓错的人）时按我的
+// 基准更响，被罚的是我时升调变刺耳；清单 #16–#20 带压低标记、指定颜色
+// 不带（压低名单没有它），出牌、摸牌不带（回归）。期望值用规格的字面量
+// （0/2/4/6、+7、150/80、300、1330/1110），不引用实现常量推导。
 
 const red5: Card = { id: "red-5-1", kind: "number", color: "red", value: 5 };
 
@@ -117,8 +118,8 @@ describe("清单 #10 指定颜色：恰好一条，四色四音红最低蓝最�
     expect(sound.volumeDb).toBe(-1.5);
   });
 
-  it("指定颜色带压低标记", () => {
-    expect(oneSound([colorChosen("red")], "colorChosen").duckMusic).toBe(true);
+  it("指定颜色不带压低标记（压低名单是胜负、发牌、质疑、报抓 UNO 与五类提醒音效，不含指定颜色）", () => {
+    expect(oneSound([colorChosen("red")], "colorChosen").duckMusic).toBe(false);
   });
 });
 
@@ -243,6 +244,16 @@ describe("清单 #20 胜负：延迟 300 毫秒（相对最后一张牌的结束
     expect(result[result.length - 1]?.delayMs).toBe(1110);
   });
 
+  it("胜负锚到最后那张牌的声音结束：出牌后跟罚摸时不再取罚摸的结束（400+630+300=1330，不是 550 起 6 下末了 + 300）", () => {
+    const result = sounds([
+      playedBy("p1", red5),
+      drew("p1", 6),
+      finished("p1"),
+    ]);
+    expect(result[result.length - 1]?.id).toBe("matchWon");
+    expect(result[result.length - 1]?.delayMs).toBe(1330);
+  });
+
   it("胜负带压低标记", () => {
     expect(oneSound([finished("p1")], "matchWon").duckMusic).toBe(true);
     expect(oneSound([finished("p2")], "matchLost").duckMusic).toBe(true);
@@ -273,7 +284,7 @@ describe("罚摸连响的锚点扩展：抓 UNO 成功与质疑失败之后 150 
     ]);
   });
 
-  it("成功方向的质疑不是锚点：质疑音响起，+4 收回后补摸的四张从 0 起响", () => {
+  it("质疑成功也是锚点：质疑音响起，+4 收回后补摸的四张从 150 毫秒起连响（不与成功音叠在 0 毫秒）", () => {
     const result = sounds([challenged(true), wildReturned, drew("p2", 4)]);
     expect(
       result.filter((sound) => sound.id === "challengeSuccess"),
@@ -281,7 +292,7 @@ describe("罚摸连响的锚点扩展：抓 UNO 成功与质疑失败之后 150 
     const delays = result
       .filter((sound) => sound.id === "cardDraw")
       .map((sound) => sound.delayMs);
-    expect(delays).toEqual([0, 80, 160, 240]);
+    expect(delays).toEqual([150, 230, 310, 390]);
   });
 
   it("报 UNO 不是锚点：报 UNO 音响起，窗口结算跟着的罚摸从 0 起响", () => {

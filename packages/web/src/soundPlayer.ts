@@ -1,4 +1,4 @@
-import type { PendingSound } from "./matchSounds";
+import { applyRichness, type PendingSound } from "./matchSounds";
 import { SOUND_CATALOG, soundById, type SoundId } from "./soundCatalog";
 import { SILENCE_THRESHOLD, trimLeadingSilence } from "./trimLeadingSilence";
 
@@ -187,23 +187,29 @@ export function playSounds(sounds: ReadonlyArray<PendingSound>): void {
  * 播一声界面音（#45 清单 27、28：按钮按下、点了不能出的牌）：由界面动作
  * 直接触发，不经过「对局状态 → 待播音效列表」。受音效开关约束，开关关闭
  * 时不播；上下文没解锁、音没解码完就跳过，任何异常吞掉。界面音不是谁的
- * 动作，视角按「我」处理（不低通）、变体取第一个。
+ * 动作，视角按「我」处理（不低通）；变体、音高与音量的抖动照走同一套
+ * 丰富度机制（applyRichness，与对局里的待播项同一条通路）。
  */
 export function playUiSound(id: SoundId): void {
   if (!sfxEnabled) {
     return;
   }
   try {
-    playOne({
-      id,
-      delayMs: 0,
-      variantIndex: 0,
-      pitchSemitones: 0,
-      pan: 0,
-      volumeDb: 0,
-      fromMe: true,
-      duckMusic: false,
-    });
+    playOne(
+      applyRichness(
+        {
+          id,
+          delayMs: 0,
+          variantIndex: 0,
+          pitchSemitones: 0,
+          pan: 0,
+          volumeDb: 0,
+          fromMe: true,
+          duckMusic: false,
+        },
+        Math.random,
+      ),
+    );
   } catch {
     // 界面音同样绝不影响界面流程
   }

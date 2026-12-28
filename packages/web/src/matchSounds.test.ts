@@ -123,6 +123,20 @@ describe("已处理列表与重播", () => {
   it("刷新、重挂载后事件没变：输出为空", () => {
     expect(sounds([started, reversed], [started, reversed])).toEqual([]);
   });
+
+  it("连接状态自己变化（事件列表不变）：不产生任何待播（含提醒）", () => {
+    // 断线、重连、回到座位只改 linkState：没有刚到的事件，也没有视图变化，
+    // 事件音与提醒音都不产生
+    const list = [started, playedRed5];
+    expect(sounds(list, list, "reconnecting")).toEqual([]);
+    expect(sounds(list, list, "offline")).toEqual([]);
+    expect(sounds(list, list, "resuming")).toEqual([]);
+  });
+
+  // 托管（开始与结束）不产生事件——它是快照里的布尔字段，不在服务器下发的
+  // 对局事件列表里，所以「不在清单里的事件不产生待播」这条规则的输入里
+  // 根本没有托管：无需（也无法）为它写一条事件级的断言。房间与系统事务
+  // （进出房间、断线、重连、被移出等）同样没有对局事件，见规格「不配音」。
 });
 
 describe("不在清单里的事件暂不产生待播（对应票再加）", () => {

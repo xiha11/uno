@@ -165,7 +165,7 @@ export function matchSounds(input: MatchSoundsInput): PendingSound[] {
     input.matchSeats,
     input.random,
   );
-  return [...eventSounds, ...reminderSounds(input, eventSounds)];
+  return [...eventSounds, ...reminderSounds(input, eventSounds, incoming)];
 }
 
 /** 座位落边 → 声像：左 −0.6、右 +0.6、上边与我居中（规格丰富度一节） */
@@ -215,23 +215,25 @@ function seatPanFor(
  * 事件音：一批刚到的事件 → 待播列表（按事件顺序）；变体与抖动在这统一过。
  *
  * 同一批事件的合成规则（规格「同一批事件的合成规则」，#40、#41、#42 落地的部分）：
- * - 锚点事件：出牌（延迟 400，等落定动画）、质疑失败的 challenged 与
- *   uno_caught（延迟 0，不落牌立即响；#42 的锚点扩展）。同一批里跟在
- *   锚点后面的 skipped、direction_reversed、hands_rotated 不各响各的——
- *   skipped、direction_reversed 并进出牌锚点的复合音（见 drawSkipSwapSounds，
- *   只对出牌锚点成立；质疑失败 / 抓 UNO 的复合音里没有唰层，被跳过照旧
- *   单独响）；出数字 0 时 hands_rotated 并成一条轮换复合音（#41）。
- * - 罚摸连响：同一批里跟在锚点后面的 drew 事件，在锚点的排程时刻之后
- *   150 毫秒起连响（出牌锚点 400+150=550 起；抓 UNO 成功、质疑失败
- *   150 起），每张一下、间隔 80 毫秒、一批之内封顶 8 下。锚点 = 这批里
- *   最后一条锚点事件；锚点之前到达的 drew（比如摸完立刻打出、两个动作的
- *   批次并到一起送达）与没有锚点时单独到达的 drew 一样从延迟 0 起响——
- *   摸牌音在牌飞进手牌时响。每条 drew 按 count 展开，count 大于 1 就是
- *   连续几下（间隔同为 80 毫秒）。
+ * - 锚点事件：出牌（延迟 400，等落定动画）、challenged（不论成败，延迟 0）
+ *   与 uno_caught（延迟 0，不落牌立即响；#42 的锚点扩展）。每个效果事件 /
+ *   罚摸并入或跟随它**前面最近的一条**锚点事件——并入判定与锚点时刻都不用
+ *   整批最后一条锚点的下标（两张出牌中间夹的效果事件跟第一张走）。
+ *   同一批里跟在锚点后面的 skipped、direction_reversed、hands_rotated 不各
+ *   响各的——skipped、direction_reversed 并进它前面最近那条出牌锚点的复合音
+ *   （见 drawSkipSwapSounds，只对出牌锚点成立；质疑 / 抓 UNO 的复合音里没有
+ *   唰层，被跳过照旧单独响）；出数字 0 时 hands_rotated 并成一条轮换复合音
+ *   （#41）。
+ * - 罚摸连响：前面最近一条锚点事件之后的 drew，在该锚点的排程时刻之后
+ *   150 毫秒起连响（出牌锚点 400+150=550 起；质疑不论成败、抓 UNO 成功
+ *   150 起），每张一下、间隔 80 毫秒、一批之内封顶 8 下。锚点之前到达的
+ *   drew（比如摸完立刻打出、两个动作的批次并到一起送达）与没有锚点时
+ *   单独到达的 drew 一样从延迟 0 起响——摸牌音在牌飞进手牌时响。每条
+ *   drew 按 count 展开，count 大于 1 就是连续几下（间隔同为 80 毫秒）。
  * - 指定颜色、质疑、报抓 UNO（#42 清单 #10、#16–#19）：延迟 0 一条待播；
  *   wild_draw_four_returned 不另响。
  * - 含开局事件的一批只响发牌声（上面已有）；胜负（清单 #20）与最后那张
- *   牌同一批到达，延迟 = 这批事件音最晚结束时刻 + 300 毫秒（见
+ *   牌同一批到达，延迟 = 最后一条出牌的结束时刻 + 300 毫秒（见
  *   resultSounds），排在全部事件音之后。
  */
 function eventBatchSounds(
@@ -249,25 +251,8 @@ function eventBatchSounds(
     return [applyRichness(pendingSound("cardDeal", 0, true, 0), random)];
   }
   const sounds: PendingSound[] = [];
-  // 锚点预扫：出牌（延迟 400）、质疑失败的 challenged 与 uno_caught（延迟
-  // 0）都是锚点，取这批里最后一条；出牌锚点的下标另记一份——被跳过的
-  // 并入只对出牌锚点成立（质疑失败 / 抓 UNO 复合音里没有唰层，见上）
-  let anchorIndex = -1;
-  let anchorDelayMs = 0;
-  let playedAnchorIndex = -1;
-  for (const [index, event] of batch.entries()) {
-    if (event.type === "played") {
-      anchorIndex = index;
-      anchorDelayMs = PLAYED_LAND_DELAY_MS;
-      playedAnchorIndex = index;
-    } else if (
-      (event.type === "challenged" && !event.success) ||
-      event.type === "uno_caught"
-    ) {
-      anchorIndex = index;
-      anchorDelayMs = 0;
-    }
-  }
+  /** 最后一条出牌的结束时刻（延迟 + 时长）：胜负的锚点（B3，清单 #20） */
+  let lastPlayedEndMs: number | undefined;
   // 出牌：按牌种选复合音，带 stacked 的走叠加条目并按累计要摸张数升半音。
   // 数字 0 与同批跟在后面的手牌轮换并成一条轮换复合音（#41 清单 #15，
   // 一张牌落地仍只出一条待播），声像由方向决定，#39 的座位边对这条不适用
@@ -281,10 +266,9 @@ function eventBatchSounds(
       event.card.kind === "number" && event.card.value === 0
         ? rotationFollowing(batch, index)
         : undefined;
-    if (rotationDirection === undefined) {
-      sounds.push(
-        applyRichness(
-          pendingSound(
+    const playedSound =
+      rotationDirection === undefined
+        ? pendingSound(
             playedSoundId(event.card, {
               jumpedIn: event.jumpedIn === true,
               stacked: event.stacked === true,
@@ -293,47 +277,50 @@ function eventBatchSounds(
             fromMe,
             pan,
             stackedPitchSemitones(event.card, event.drawCount),
-          ),
-          random,
-        ),
-      );
-    } else {
-      sounds.push(
-        applyRichness(
-          pendingSound(
+          )
+        : pendingSound(
             "cardPlayRotate",
             PLAYED_LAND_DELAY_MS,
             fromMe,
             0,
             0,
             rotationSweep(rotationDirection),
-          ),
-          random,
-        ),
-      );
-    }
+          );
+    sounds.push(applyRichness(playedSound, random));
+    lastPlayedEndMs =
+      playedSound.delayMs + soundById(playedSound.id).durationMs;
   }
   // 指定颜色、质疑、报抓 UNO（#42，清单 #10、#16–#19）
   sounds.push(...colorUnoSounds(batch, meId, matchSeats, random));
-  // 罚摸连响：锚点之后的 drew 从锚点排程时刻 +150ms 起每 80ms 一下（一批
-  // 封顶 8 下）；锚点之前或没有锚点的 drew 延迟 0，按 count 展开
+  // 罚摸连响：前面最近一条锚点之后的 drew 从锚点排程时刻 +150ms 起每 80ms
+  // 一下（一批封顶 8 下）；同一锚点后的多条 drew 连续编号，换了锚点重新起；
+  // 锚点之前或没有锚点的 drew 延迟 0，按 count 展开（连续几条无锚点的
+  // drew 一样接着排）
   let scheduledClicks = 0;
+  let currentAnchorIndex = -1;
   for (const [index, event] of batch.entries()) {
     if (event.type !== "drew") {
       continue;
     }
     const fromMe = event.playerId === meId;
     const pan = fromMe ? 0 : seatPanFor(matchSeats, meId, event.playerId);
-    const afterAnchor = anchorIndex >= 0 && index > anchorIndex;
-    const clicks = afterAnchor
-      ? Math.max(0, Math.min(event.count, MAX_DRAW_CLICKS - scheduledClicks))
-      : event.count;
+    const anchor = anchorBefore(batch, index);
+    const anchorIndex = anchor?.index ?? -1;
+    if (anchorIndex !== currentAnchorIndex) {
+      scheduledClicks = 0;
+      currentAnchorIndex = anchorIndex;
+    }
+    const clicks =
+      anchor !== undefined
+        ? Math.max(0, Math.min(event.count, MAX_DRAW_CLICKS - scheduledClicks))
+        : event.count;
     for (let n = 0; n < clicks; n += 1) {
-      const delayMs = afterAnchor
-        ? anchorDelayMs +
-          ANCHOR_DRAW_GAP_MS +
-          (scheduledClicks + n) * DRAW_CLICK_GAP_MS
-        : n * DRAW_CLICK_GAP_MS;
+      const delayMs =
+        anchor !== undefined
+          ? anchor.delayMs +
+            ANCHOR_DRAW_GAP_MS +
+            (scheduledClicks + n) * DRAW_CLICK_GAP_MS
+          : n * DRAW_CLICK_GAP_MS;
       sounds.push(
         applyRichness(pendingSound("cardDraw", delayMs, fromMe, pan), random),
       );
@@ -341,12 +328,31 @@ function eventBatchSounds(
     scheduledClicks += clicks;
   }
   // 摸牌堆空、被跳过（单独到达）与换牌、手牌轮换（#41，清单 #12–#15）
-  sounds.push(
-    ...drawSkipSwapSounds(batch, playedAnchorIndex, meId, matchSeats, random),
-  );
-  // 胜负（#42 清单 #20）：要等全部事件音算完才知道最晚结束时刻，排最后
-  sounds.push(...resultSounds(batch, sounds, meId, random));
+  sounds.push(...drawSkipSwapSounds(batch, meId, matchSeats, random));
+  // 胜负（#42 清单 #20）：要等全部事件音算完才知道锚点时刻，排最后
+  sounds.push(...resultSounds(batch, sounds, lastPlayedEndMs, meId, random));
   return sounds;
+}
+
+/**
+ * 一条事件前面最近的一条锚点事件（出牌、challenged 不论成败、uno_caught）
+ * 的下标与排程时刻；前面没有锚点事件时返回 undefined。锚点按「离它最近」
+ * 取而不是整批最后一条锚点（B2/B5）——效果事件与罚摸都跟自己前面的锚点走。
+ */
+function anchorBefore(
+  batch: ReadonlyArray<MatchEvent>,
+  index: number,
+): { index: number; delayMs: number } | undefined {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const event = batch[i];
+    if (event.type === "played") {
+      return { index: i, delayMs: PLAYED_LAND_DELAY_MS };
+    }
+    if (event.type === "challenged" || event.type === "uno_caught") {
+      return { index: i, delayMs: 0 };
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -449,15 +455,18 @@ function colorUnoSounds(
 
 /**
  * 胜负（#42，清单 #20）：与最后一张牌的出牌事件同一批到达（质疑失败摸完
- * 也可能直接终局），hook 挂在房间页所以牌桌卸载也照样响。延迟 = 这批事件
- * 音最晚结束的时刻 + 300 毫秒（「最后那张牌的声音之后约 300 毫秒」）；这批
- * 没有别的事件音时就是 300。我赢选 matchWon（短胜利旋律）、我输选
- * matchLost（低回的收尾）——对局结果永远是听者自己的事，两条都按「我」
- * 处理（全音量、居中、不低通）。结算页此后不再有事件，安静。
+ * 也可能直接终局），hook 挂在房间页所以牌桌卸载也照样响。延迟 = 最后那张
+ * 牌的声音结束的时刻（lastPlayedEndMs：最后一条出牌的延迟 + 时长）+
+ * 300 毫秒（「胜负事件在最后那张牌的声音之后 300 毫秒起播」）——出牌后
+ * 跟着罚摸时也不取罚摸的结束；这批没有出牌事件时按整批事件音最晚结束
+ * 时刻算。我赢选 matchWon（短胜利旋律）、我输选 matchLost（低回的收尾）
+ * ——对局结果永远是听者自己的事，两条都按「我」处理（全音量、居中、
+ * 不低通）。结算页此后不再有事件，安静。
  */
 function resultSounds(
   batch: ReadonlyArray<MatchEvent>,
   eventSounds: ReadonlyArray<PendingSound>,
+  lastPlayedEndMs: number | undefined,
   meId: string,
   random: () => number,
 ): PendingSound[] {
@@ -465,11 +474,12 @@ function resultSounds(
   if (finished === undefined || finished.type !== "finished") {
     return [];
   }
+  const anchorEndMs = lastPlayedEndMs ?? eventBatchEndMs(eventSounds);
   return [
     applyRichness(
       pendingSound(
         finished.winnerId === meId ? "matchWon" : "matchLost",
-        eventBatchEndMs(eventSounds) + RESULT_DELAY_MS,
+        anchorEndMs + RESULT_DELAY_MS,
         true,
         0,
       ),
@@ -512,6 +522,23 @@ function rotationFollowing(
 }
 
 /**
+ * 这批里在这条事件之前有没有出牌事件（skipped 的并入判定，B2）：有则被跳过
+ * 已并进它前面最近那条出牌的复合音、不另响；没有则它是单独到达的（接受
+ * 摸牌后失去回合、质疑失败等），响单独的「噗加闷响」。
+ */
+function precededByPlayed(
+  batch: ReadonlyArray<MatchEvent>,
+  index: number,
+): boolean {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    if (batch[i]?.type === "played") {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
  * 这批里在这条手牌轮换之前有没有出 0 的出牌事件（#41 的并入判定，与
  * rotationFollowing 是同一事实的两头）：有则轮换已并进那条轮换复合音、
  * 不另响；没有则轮换是单独到达的（跳牌房规下效果在响应窗口关闭时才
@@ -540,12 +567,13 @@ function precededByZeroPlay(
  * 延迟 0、一条待播；声像照常按当事玩家的座位边（手牌轮换例外，声像交给
  * 扫动，见下），视角增益由 pendingSound 按「当事方是不是我」给定。
  * - 无牌可摸（no_draw，两堆都空）：一声干瘪的嗒，没有抽牌声。
- * - 被跳过（skipped）：只有单独到达才响——同一批里跟在出牌锚点后面的并入
- *   锚点复合音（cardPlaySkip 的唰层）不另响（#40 的合成规则，只对出牌
- *   锚点成立）；出牌锚点之前到达或没有出牌锚点的（接受摸牌后失去回合、
- *   质疑失败——#42 起质疑失败虽是罚摸连响的锚点，但它的复合音里没有唰层，
- *   被跳过照旧单独响、跳牌房规下效果在响应窗口关闭时结算）单独响「噗加
- *   闷响」，被跳过的是我时按我的基准更响。
+ * - 被跳过（skipped）：只有单独到达才响——同一批里跟在出牌事件后面的并入
+ *   它前面最近那条出牌的复合音（cardPlaySkip 的唰层）不另响（#40 的合成
+ *   规则，只对出牌锚点成立；并入判定按「前面有没有出牌」而不是整批最后
+ *   一条出牌的下标——两张出牌中间夹的被跳过跟第一张走）；出牌之前到达或
+ *   这批没有出牌的（接受摸牌后失去回合、质疑失败——质疑虽是罚摸连响的
+ *   锚点，但它的复合音里没有唰层，被跳过照旧单独响、跳牌房规下效果在
+ *   响应窗口关闭时结算）单独响「噗加闷响」，被跳过的是我时按我的基准更响。
  * - 换牌（hands_swapped，打出 7 选定对象后到达，与出牌不在同一批）：对调
  *   的两声咻；playerId 是打出 7 的人、targetPlayerId 是对象，我是其中
  *   任何一方都按我的基准更响。
@@ -556,7 +584,6 @@ function precededByZeroPlay(
  */
 function drawSkipSwapSounds(
   batch: ReadonlyArray<MatchEvent>,
-  playedAnchorIndex: number,
   meId: string,
   matchSeats: MatchSeats | undefined,
   random: () => number,
@@ -572,8 +599,8 @@ function drawSkipSwapSounds(
       continue;
     }
     if (event.type === "skipped") {
-      // 跟在出牌锚点后面的被跳过并入锚点复合音，不另响
-      if (playedAnchorIndex >= 0 && index > playedAnchorIndex) {
+      // 跟在它前面最近那条出牌后面的被跳过并入那张牌的复合音，不另响
+      if (precededByPlayed(batch, index)) {
         continue;
       }
       const fromMe = event.playerId === meId;
@@ -682,8 +709,11 @@ const TICK_SHARP_MAX_SECONDS = 3;
  * 提醒音（#43，清单 B 表 21–26）：没有对应事件，靠比较前后两份视图判定，
  * 报/抓 UNO 与跳牌按钮的可用性沿用操作区那套纯函数的结论。只在已连接时
  * 产生；对局数据尚未到达（currentMatch 是 undefined）时不产生；对手的
- * 机会不产生。previousMatch 为 undefined（挂载后第一次）时「以前的状态」
- * 一律按「不是我 / 没有这个机会」处理——开局第一手轮到我也要响。
+ * 机会不产生。previousMatch 为 undefined（挂载后第一次）时按本批有没有
+ * 开局事件分流：有开局批，「以前的状态」按「不是我 / 没有这个机会」处理
+ * （开局第一手轮到我也要响）；没有开局批，把上一份视图初始化成当前视图
+ * ——刷新、重挂载、快照第一次到达都不重播提醒（规格：已处理列表的初值
+ * 等于当前列表时输出为空）。
  *
  * 排序与延迟：排在这一批事件音之后，第一条的延迟 = 事件音里最晚结束的
  * 时刻（delayMs + durationMs 的最大值，发牌声约 1.2 秒之后才响「轮到你」
@@ -696,13 +726,25 @@ const TICK_SHARP_MAX_SECONDS = 3;
 function reminderSounds(
   input: MatchSoundsInput,
   eventSounds: ReadonlyArray<PendingSound>,
+  incoming: ReadonlyArray<MatchEvent>,
 ): PendingSound[] {
   if (input.linkState !== "connected" || input.currentMatch === undefined) {
     return [];
   }
   const meId = input.meId;
   const current = input.currentMatch;
-  const previous = input.previousMatch;
+  let previous = input.previousMatch;
+  // 重挂载不重播（规格：已处理列表的初值等于当前列表时输出为空）：上一份
+  // 视图是 undefined（挂载后第一次）且本批没有开局事件时，把上一份视图
+  // 初始化成当前视图——刷新、重挂载、快照第一次到达时轮到我也不响；
+  // 只有真的来了开局批，才按「以前不是我 / 没有这个机会」判定（开局第一手
+  // 轮到我也要响）
+  if (
+    previous === undefined &&
+    !incoming.some((event) => event.type === "match_started")
+  ) {
+    previous = current;
+  }
   /** 21 → 26 顺序的待播提醒：滴答带规则给定的音高偏移，其余为 0 */
   const prompts: { id: SoundId; pitchSemitones: number }[] = [];
 

@@ -150,6 +150,16 @@ describe("锚点并入：跟在出牌后面的效果事件不各响各的", () =
     expect(result).toHaveLength(1);
     expect(result[0].id).toBe("cardPlayRotate");
   });
+
+  it("效果事件并入它前面最近的一条出牌：两张出牌中间夹的被跳过并入第一张，不单独响", () => {
+    // [跳过 A, 被跳过 B, +4 C]：被跳过跟在 A 后面、并进 A 的复合音；
+    // 只输出 A 与 C 两条（并入判定不用整批最后一条出牌的下标）
+    const result = sounds([played(redSkip), skippedP1, played(wildDrawFour)]);
+    expect(result.map((sound) => sound.id)).toEqual([
+      "cardPlaySkip",
+      "cardPlayDrawFour",
+    ]);
+  });
 });
 
 describe("罚摸连响：锚点 +150ms 起、每 80ms 一下、封顶 8 下", () => {
@@ -174,6 +184,25 @@ describe("罚摸连响：锚点 +150ms 起、每 80ms 一下、封顶 8 下", ()
   it("锚点 = 这批里最后一条出牌事件：连响跟在第二张之后", () => {
     const result = sounds([played(red5), played(wildDrawFour), drew(1)]);
     expect(result.map((sound) => sound.delayMs)).toEqual([400, 400, 550]);
+  });
+
+  it("每条罚摸的锚点是它前面最近的一条出牌：两张出牌各带一条罚摸时各从自己锚点后 150 毫秒起响", () => {
+    // [红5, 摸1, +4, 摸2]：摸1 在红5 之后（550 起），摸2 在 +4 之后（550、630 起）——
+    // 摸1 不因为整批最后一条出牌是 +4 而被挤回延迟 0；输出按出牌段在前、
+    // 罚摸段在后的既有顺序
+    const result = sounds([
+      played(red5),
+      drew(1),
+      played(wildDrawFour),
+      drew(2),
+    ]);
+    expect(result.map((sound) => [sound.id, sound.delayMs])).toEqual([
+      ["cardPlayNumber", 400],
+      ["cardPlayDrawFour", 400],
+      ["cardDraw", 550],
+      ["cardDraw", 550],
+      ["cardDraw", 630],
+    ]);
   });
 });
 
