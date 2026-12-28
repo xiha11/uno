@@ -29,8 +29,8 @@ import { SILENCE_THRESHOLD, trimLeadingSilence } from "./trimLeadingSilence";
 //
 // 两批最小间隔与同时发声上限（#40）：新一批的第一声不早于上一批第一声
 // 之后 120 毫秒（batchShiftMs 纯函数判定，界面音不受它约束）；在播 /
-// 已排程的音效源超过 8 个时停掉最旧的。这两条是跨调度的状态，只放在
-// 本模块；纯函数 matchSounds 保持无状态。
+// 已排程的待播项超过 8 条时停掉最旧一条的全部层。这两条是跨调度的状态，
+// 只放在本模块；纯函数 matchSounds 保持无状态。
 
 let context: AudioContext | undefined;
 let sfxGain: GainNode | undefined;
@@ -46,8 +46,9 @@ let sfxEnabled = true;
 const buffers = new Map<string, AudioBuffer>();
 /** 加载失败的文件：本次会话不再试（下载失败本次会话安静） */
 const failedFiles = new Set<string>();
-/** 已排程 / 正在播的音效源：关音效时全部停掉（#45） */
-const activeSources = new Set<AudioBufferSourceNode>();
+/** 已排程 / 正在播的音效（一条待播项一组层源，一起起、一起停；#45 停音、
+ *  #40 上限都按「一条」计，不按层计） */
+const activeVoices: AudioBufferSourceNode[][] = [];
 
 /** 对手出牌的低通截止频率：「闷一点」用低通实现，不为对手另存一套文件 */
 const OPPONENT_LOWPASS_HZ = 2000;
@@ -55,8 +56,10 @@ const OPPONENT_LOWPASS_HZ = 2000;
 // ===== 同时发声上限与两批最小间隔（#40）=====
 // 这两条是跨调度的状态，只放在播放器里；纯函数 matchSounds 保持无状态。
 
-/** 同时发声上限（个）：在播 / 已排程的音效源超过 8 个时停掉最旧的 */
-const MAX_CONCURRENT_SOURCES = 8;
+/** 同时发声上限（条）：在播 / 已排程的待播项超过 8 条时停掉最旧那条的
+ *  全部层（规格的「8 个声音」按一条音效计，不按层计——复合音的各层一起
+ *  算一条，否则一批「出 +4 + 罚摸」就会把自己的拍落层挤掉） */
+const MAX_CONCURRENT_VOICES = 8;
 
 /** 相邻两批的最小间隔（毫秒）：新一批的第一声不早于上一批第一声之后 120
  *  毫秒（AI 连续快速行动时两批不同时起响） */
@@ -213,38 +216,47 @@ export function setSfxEnabled(enabled: boolean): void {
   playUiSound("uiClick");
 }
 
-/** 停掉全部已排程 / 正在播的音效源（stop 对未起声的排程同样取消它） */
+/** 停掉全部已排程 / 正在播的音效（stop 对未起声的排程同样取消它） */
 function stopAllSfx(): void {
-  for (const source of activeSources) {
-    try {
-      source.stop();
-    } catch {
-      // 已停止等：吞掉
+  for (const voice of activeVoices) {
+    for (const source of voice) {
+      try {
+        source.stop();
+      } catch {
+        // 已停止等：吞掉
+      }
     }
   }
-  activeSources.clear();
+  activeVoices.length = 0;
 }
 
 /**
- * 记录一个音效源；播完（含被停掉）自动移出追踪集合。同时发声上限 8 个
- * （#40）：超出就 stop() 最旧的——Set 按加入序迭代，队头即最旧；stop
- * 触发 onended 移出集合，这里再 delete 一遍兜底（复合音的每层各是一个源）。
+ * 记录一条待播项的层源组（#40）：播完（含被停掉）的源自动移出组、空组移出
+ * 队列；在播 / 已排程的条数超过 8 时停掉最旧一条的全部层——复合音的各层
+ * 一起算一条、一起停，队头即最旧（数组按加入序排）。
  */
-function trackSource(source: AudioBufferSourceNode): void {
-  activeSources.add(source);
-  source.onended = () => {
-    activeSources.delete(source);
-  };
-  for (const oldest of activeSources) {
-    if (activeSources.size <= MAX_CONCURRENT_SOURCES) {
+function trackVoice(voice: AudioBufferSourceNode[]): void {
+  if (voice.length === 0) {
+    return;
+  }
+  for (let i = activeVoices.length - 1; i >= 0; i -= 1) {
+    if (activeVoices[i].length === 0) {
+      activeVoices.splice(i, 1);
+    }
+  }
+  activeVoices.push(voice);
+  while (activeVoices.length > MAX_CONCURRENT_VOICES) {
+    const oldest = activeVoices.shift();
+    if (oldest === undefined) {
       break;
     }
-    try {
-      oldest.stop();
-    } catch {
-      // 已停止等：吞掉
+    for (const source of oldest) {
+      try {
+        source.stop();
+      } catch {
+        // 已停止等：吞掉
+      }
     }
-    activeSources.delete(oldest);
   }
 }
 
@@ -294,6 +306,8 @@ function playOne(sound: PendingSound): void {
       panner.connect(head);
       head = panner;
     }
+    // 各层源收进同一组：一条待播项一起起、一起停（#40 上限按「一条」计）
+    const voice: AudioBufferSourceNode[] = [];
     for (const layer of layers) {
       const source = ctx.createBufferSource();
       source.buffer = layer.buffer;
@@ -301,8 +315,16 @@ function playOne(sound: PendingSound): void {
       source.playbackRate.value = 2 ** (sound.pitchSemitones / 12);
       source.connect(head);
       source.start(startAt + layer.offsetMs / 1000);
-      trackSource(source);
+      // 播完（含被停掉）移出组；组空了等 trackVoice 里清队
+      voice.push(source);
+      source.onended = () => {
+        const index = voice.indexOf(source);
+        if (index >= 0) {
+          voice.splice(index, 1);
+        }
+      };
     }
+    trackVoice(voice);
   } catch {
     // 排程抛错（上下文已关闭等）：吞掉
   }

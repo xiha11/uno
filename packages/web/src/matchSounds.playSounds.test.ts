@@ -107,12 +107,22 @@ describe("清单 #3–#8：每种牌的出牌恰好一条复合音", () => {
     expect(result[0].id).toBe("cardPlayDrawFour");
   });
 
-  it("带 stacked 的出牌走叠加条目，不是 +2/+4 的条目", () => {
+  it("叠加打出 +2 走「两下轻点」底的叠加条目", () => {
     const result = sounds([
       played(redDrawTwo, { stacked: true, drawCount: 4 }),
     ]);
     expect(result).toHaveLength(1);
-    expect(result[0].id).toBe("cardPlayStacked");
+    expect(result[0].id).toBe("cardPlayStackedTwo");
+  });
+
+  it("叠加打出 +4 走「沉重四下」底的叠加条目，与叠加 +2 的条目不同", () => {
+    const two = sounds([played(redDrawTwo, { stacked: true, drawCount: 6 })]);
+    const four = sounds([
+      played(wildDrawFour, { stacked: true, drawCount: 8 }),
+    ]);
+    expect(four).toHaveLength(1);
+    expect(four[0].id).toBe("cardPlayStackedFour");
+    expect(four[0].id).not.toBe(two[0].id);
   });
 
   it("摸牌：cardDraw 一条（清单 #11，#41 再补变体）", () => {

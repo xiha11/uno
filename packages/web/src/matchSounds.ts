@@ -243,10 +243,13 @@ function eventBatchSounds(
 }
 
 /** 牌种 → 出牌音条目：数字 #2、跳过 #3、反转 #4、+2 #5、万能 #6、+4 #7；
- * 带 stacked 的叠加出牌一律走 #8（叠加只发生在 +2/+4 上） */
+ * 带 stacked 的叠加出牌按牌种选 #8 的两条（+2 底是两下轻点、+4 底是沉重
+ * 四下，叠加只发生在 +2/+4 上） */
 function playedSoundId(card: Card, stacked: boolean): SoundId {
   if (stacked) {
-    return "cardPlayStacked";
+    return card.kind === "wild_draw_four"
+      ? "cardPlayStackedFour"
+      : "cardPlayStackedTwo";
   }
   switch (card.kind) {
     case "number":

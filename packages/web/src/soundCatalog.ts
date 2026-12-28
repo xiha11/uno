@@ -16,7 +16,8 @@ export type SoundId =
   | "cardPlayDrawTwo"
   | "cardPlayWild"
   | "cardPlayDrawFour"
-  | "cardPlayStacked"
+  | "cardPlayStackedTwo"
+  | "cardPlayStackedFour"
   | "cardDraw"
   | "uiClick"
   | "uiDenied";
@@ -200,12 +201,16 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
     durationMs: 730,
     duckMusic: false,
   },
+  // 叠加（#40，清单 #8）拆成两条：叠加打出 +2 的底是「拍落 + 两下轻点」、
+  // +4 的底是「拍落 + 沉重的四下」，叠加的 +4 才听得出是 +4；升半音由
+  // matchSounds 按累计要摸张数算（12 半音封顶）。编号都是 8（试听页列两行），
+  // 层文件各自复用 #5、#7 的，不新增文件。
   {
-    id: "cardPlayStacked",
+    id: "cardPlayStackedTwo",
     number: 8,
-    moment: "出叠加",
+    moment: "出叠加（+2）",
     trigger:
-      "出牌事件带 stacked（叠加中的 +2/+4）；音高按累计要摸张数升半音（matchSounds 计算，12 半音封顶）",
+      "出牌事件带 stacked 且牌种为 +2；音高按累计要摸张数升半音（matchSounds 计算，12 半音封顶）",
     variants: [
       {
         layers: [
@@ -223,6 +228,35 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
       },
     ],
     durationMs: 630,
+    duckMusic: false,
+  },
+  {
+    id: "cardPlayStackedFour",
+    number: 8,
+    moment: "出叠加（+4）",
+    trigger:
+      "出牌事件带 stacked 且牌种为 +4；音高按累计要摸张数升半音（matchSounds 计算，12 半音封顶）",
+    variants: [
+      {
+        layers: [
+          { file: "/sounds/card-place-1.mp3", offsetMs: 0 },
+          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 120 },
+          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 200 },
+          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 280 },
+          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 360 },
+        ],
+      },
+      {
+        layers: [
+          { file: "/sounds/card-place-2.mp3", offsetMs: 0 },
+          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 120 },
+          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 205 },
+          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 290 },
+          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 375 },
+        ],
+      },
+    ],
+    durationMs: 730,
     duckMusic: false,
   },
   // 摸牌（#40，清单 #11）：先给一个基本的抽牌声好让连响规则听得出效果，
