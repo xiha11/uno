@@ -1,4 +1,4 @@
-import type { PendingSound } from "./matchSounds";
+import type { PendingSound } from "./pendingSound";
 import type { SoundEntry } from "./soundCatalog";
 
 // 试听路由（issue #38）的待播项构造：试听 = 把这条音效按对局里的原样播一声，

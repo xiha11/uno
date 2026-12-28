@@ -4,8 +4,8 @@ import {
   applyRichness,
   matchSounds,
   type MatchSoundsInput,
-  type PendingSound,
 } from "./matchSounds";
+import type { PendingSound } from "./pendingSound";
 
 // #39 丰富度机制的接缝：变体随机、音高/音量抖动、我的/对手视角、座位声像。
 // 随机源注入（MatchSoundsInput.random），固定种子输出确定；「±4%」「±1.5dB」

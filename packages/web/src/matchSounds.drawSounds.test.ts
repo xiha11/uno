@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Card, MatchEvent, RoomLinkState } from "@uno/client-core";
-import { matchSounds, type PendingSound } from "./matchSounds";
+import { matchSounds } from "./matchSounds";
+import type { PendingSound } from "./pendingSound";
 import { soundById } from "./soundCatalog";
 
 // #41 摸牌、被跳过与换牌的接缝：清单 #11–#15 在对应事件下恰好一条待播；

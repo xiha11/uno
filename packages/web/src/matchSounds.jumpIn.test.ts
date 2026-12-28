@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Card, MatchEvent, RoomLinkState } from "@uno/client-core";
-import { matchSounds, type PendingSound } from "./matchSounds";
+import { matchSounds } from "./matchSounds";
+import type { PendingSound } from "./pendingSound";
 
 // #44 跳牌音（清单 #9）：played 带 jumpedIn: true 时出牌音换成更快更脆的
 // cardPlayJump，不再按牌种选 #2–#7 的复合音；同一批里跟着的效果事件照

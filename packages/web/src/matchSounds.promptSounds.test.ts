@@ -5,11 +5,8 @@ import type {
   MatchView,
   RoomLinkState,
 } from "@uno/client-core";
-import {
-  matchSounds,
-  type MatchSoundsInput,
-  type PendingSound,
-} from "./matchSounds";
+import { matchSounds, type MatchSoundsInput } from "./matchSounds";
+import type { PendingSound } from "./pendingSound";
 
 // #43 提醒音效（清单 B 表 21–26）的接缝：提醒音没有对应事件，靠比较
 // 前后两份视图与前后两次回合计时判定——断言「输入的视图变化 → 输出的

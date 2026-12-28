@@ -20,6 +20,7 @@ import {
   type TableSeatSide,
 } from "./tableLayout";
 import { turnTimer } from "./turnTimer";
+import { pendingSound, type PendingSound } from "./pendingSound";
 
 // 「对局状态 → 待播音效列表」（规格 #33 触发一节）：全部规则的唯一落点，
 // 组件与 hook 都不自己决定播什么。纯函数——所有输入显式传一个对象参数，
@@ -71,43 +72,10 @@ export const RESULT_DELAY_MS = 300;
 export const PITCH_JITTER_SEMITONES = 0.679;
 /** 音量抖动幅度（dB，规格 ±1.5dB） */
 export const VOLUME_JITTER_DB = 1.5;
-/** 我的基准音量（比中性响一点；对手 −1.5，两者相差 3dB） */
-export const ME_VOLUME_DB = 1.5;
-/** 对手基准音量（比中性轻一点；闷不闷由播放器按视角低通，不在这） */
-export const OPPONENT_VOLUME_DB = -1.5;
 /** 座位落在左边的声像（规格 −0.6） */
 export const SEAT_PAN_LEFT = -0.6;
 /** 座位落在右边的声像（规格 +0.6；上边与我居中 0） */
 export const SEAT_PAN_RIGHT = 0.6;
-
-/** 一条待播音效（输出项） */
-export interface PendingSound {
-  /** 音效标识（音效表 soundCatalog.ts 的条目） */
-  id: SoundId;
-  /** 距调用时刻的延迟（毫秒） */
-  delayMs: number;
-  /** 变体下标（音效表 variants 数组内；#39 起随机选） */
-  variantIndex: number;
-  /** 音高偏移（半音数，0 为不变；#39 起随机抖动 ±4%） */
-  pitchSemitones: number;
-  /** 声像：−1 左 … 0 居中 … +1 右（#39 起按座位边产生） */
-  pan: number;
-  /**
-   * 声像扫动的起点与终点（#41 清单 15 手牌轮换）：两个都给出时，播放器在
-   * 整条音效的时长内把立体声声像从 panFrom 线性扫到 panTo（
-   * StereoPannerNode.pan 的线性斜坡），pan 字段不再参与（留给不支持扫动
-   * 的场合作静态回退值）；缺省时声像恒为 pan 不扫动。两个成对使用，
-   * 只给其一按不扫处理。
-   */
-  panFrom?: number;
-  panTo?: number;
-  /** 音量偏移（dB；#39 起含视角基准与随机抖动 ±1.5dB） */
-  volumeDb: number;
-  /** 出牌者是不是我（播放器据此决定要不要低通；开局发牌按「我」处理） */
-  fromMe: boolean;
-  /** 响起时是否压低背景音乐（#46 消费） */
-  duckMusic: boolean;
-}
 
 /** 对局座位与出牌方向：声像换算的输入（match 视图的 players 与 direction） */
 export interface MatchSeats {
@@ -248,7 +216,12 @@ function eventBatchSounds(
   // 含开局事件的那一批只响发牌声，首张的效果事件不另响；发牌不是谁的
   // 动作，视角按「我」处理（不低通、音量取我的基准）
   if (batch.some((event) => event.type === "match_started")) {
-    return [applyRichness(pendingSound("cardDeal", 0, true, 0), random)];
+    return [
+      applyRichness(
+        pendingSound({ id: "cardDeal", delayMs: 0, fromMe: true, pan: 0 }),
+        random,
+      ),
+    ];
   }
   const sounds: PendingSound[] = [];
   /** 最后一条出牌的结束时刻（延迟 + 时长）：胜负的锚点（B3，清单 #20） */
@@ -268,24 +241,23 @@ function eventBatchSounds(
         : undefined;
     const playedSound =
       rotationDirection === undefined
-        ? pendingSound(
-            playedSoundId(event.card, {
+        ? pendingSound({
+            id: playedSoundId(event.card, {
               jumpedIn: event.jumpedIn === true,
               stacked: event.stacked === true,
             }),
-            PLAYED_LAND_DELAY_MS,
+            delayMs: PLAYED_LAND_DELAY_MS,
             fromMe,
             pan,
-            stackedPitchSemitones(event.card, event.drawCount),
-          )
-        : pendingSound(
-            "cardPlayRotate",
-            PLAYED_LAND_DELAY_MS,
+            pitchSemitones: stackedPitchSemitones(event.card, event.drawCount),
+          })
+        : pendingSound({
+            id: "cardPlayRotate",
+            delayMs: PLAYED_LAND_DELAY_MS,
             fromMe,
-            0,
-            0,
-            rotationSweep(rotationDirection),
-          );
+            pan: 0,
+            sweep: rotationSweep(rotationDirection),
+          });
     sounds.push(applyRichness(playedSound, random));
     lastPlayedEndMs =
       playedSound.delayMs + soundById(playedSound.id).durationMs;
@@ -322,7 +294,10 @@ function eventBatchSounds(
             (scheduledClicks + n) * DRAW_CLICK_GAP_MS
           : n * DRAW_CLICK_GAP_MS;
       sounds.push(
-        applyRichness(pendingSound("cardDraw", delayMs, fromMe, pan), random),
+        applyRichness(
+          pendingSound({ id: "cardDraw", delayMs, fromMe, pan }),
+          random,
+        ),
       );
     }
     scheduledClicks += clicks;
@@ -386,13 +361,13 @@ function colorUnoSounds(
       const pan = fromMe ? 0 : seatPanFor(matchSeats, meId, event.playerId);
       sounds.push(
         applyRichness(
-          pendingSound(
-            "colorChosen",
-            0,
+          pendingSound({
+            id: "colorChosen",
+            delayMs: 0,
             fromMe,
             pan,
-            COLOR_PITCH_SEMITONES[event.color],
-          ),
+            pitchSemitones: COLOR_PITCH_SEMITONES[event.color],
+          }),
           random,
         ),
       );
@@ -403,12 +378,12 @@ function colorUnoSounds(
       const pan = seatPanFor(matchSeats, meId, event.challengerId);
       sounds.push(
         applyRichness(
-          pendingSound(
-            event.success ? "challengeSuccess" : "challengeFailed",
-            0,
+          pendingSound({
+            id: event.success ? "challengeSuccess" : "challengeFailed",
+            delayMs: 0,
             fromMe,
             pan,
-          ),
+          }),
           random,
         ),
       );
@@ -418,7 +393,10 @@ function colorUnoSounds(
       const fromMe = event.playerId === meId;
       const pan = fromMe ? 0 : seatPanFor(matchSeats, meId, event.playerId);
       sounds.push(
-        applyRichness(pendingSound("unoCalled", 0, fromMe, pan), random),
+        applyRichness(
+          pendingSound({ id: "unoCalled", delayMs: 0, fromMe, pan }),
+          random,
+        ),
       );
       continue;
     }
@@ -430,13 +408,13 @@ function colorUnoSounds(
         : seatPanFor(matchSeats, meId, event.playerId);
       sounds.push(
         applyRichness(
-          pendingSound(
-            "unoCaught",
-            0,
+          pendingSound({
+            id: "unoCaught",
+            delayMs: 0,
             fromMe,
             pan,
-            punishedIsMe ? UNO_CAUGHT_HARSH_PITCH_SEMITONES : 0,
-          ),
+            pitchSemitones: punishedIsMe ? UNO_CAUGHT_HARSH_PITCH_SEMITONES : 0,
+          }),
           random,
         ),
       );
@@ -446,7 +424,10 @@ function colorUnoSounds(
       const fromMe = event.byPlayerId === meId;
       const pan = fromMe ? 0 : seatPanFor(matchSeats, meId, event.byPlayerId);
       sounds.push(
-        applyRichness(pendingSound("unoCatchFailed", 0, fromMe, pan), random),
+        applyRichness(
+          pendingSound({ id: "unoCatchFailed", delayMs: 0, fromMe, pan }),
+          random,
+        ),
       );
     }
   }
@@ -477,12 +458,12 @@ function resultSounds(
   const anchorEndMs = lastPlayedEndMs ?? eventBatchEndMs(eventSounds);
   return [
     applyRichness(
-      pendingSound(
-        finished.winnerId === meId ? "matchWon" : "matchLost",
-        anchorEndMs + RESULT_DELAY_MS,
-        true,
-        0,
-      ),
+      pendingSound({
+        id: finished.winnerId === meId ? "matchWon" : "matchLost",
+        delayMs: anchorEndMs + RESULT_DELAY_MS,
+        fromMe: true,
+        pan: 0,
+      }),
       random,
     ),
   ];
@@ -594,7 +575,10 @@ function drawSkipSwapSounds(
       const fromMe = event.playerId === meId;
       const pan = fromMe ? 0 : seatPanFor(matchSeats, meId, event.playerId);
       sounds.push(
-        applyRichness(pendingSound("cardDrawEmpty", 0, fromMe, pan), random),
+        applyRichness(
+          pendingSound({ id: "cardDrawEmpty", delayMs: 0, fromMe, pan }),
+          random,
+        ),
       );
       continue;
     }
@@ -606,7 +590,10 @@ function drawSkipSwapSounds(
       const fromMe = event.playerId === meId;
       const pan = fromMe ? 0 : seatPanFor(matchSeats, meId, event.playerId);
       sounds.push(
-        applyRichness(pendingSound("playerSkipped", 0, fromMe, pan), random),
+        applyRichness(
+          pendingSound({ id: "playerSkipped", delayMs: 0, fromMe, pan }),
+          random,
+        ),
       );
       continue;
     }
@@ -615,7 +602,10 @@ function drawSkipSwapSounds(
       // 声像取打出 7 的人的座位边（我就是打出者时 seatPanFor 给居中）
       const pan = seatPanFor(matchSeats, meId, event.playerId);
       sounds.push(
-        applyRichness(pendingSound("handsSwapped", 0, fromMe, pan), random),
+        applyRichness(
+          pendingSound({ id: "handsSwapped", delayMs: 0, fromMe, pan }),
+          random,
+        ),
       );
       continue;
     }
@@ -627,14 +617,13 @@ function drawSkipSwapSounds(
       }
       sounds.push(
         applyRichness(
-          pendingSound(
-            "handsRotated",
-            0,
-            true,
-            0,
-            0,
-            rotationSweep(event.direction),
-          ),
+          pendingSound({
+            id: "handsRotated",
+            delayMs: 0,
+            fromMe: true,
+            pan: 0,
+            sweep: rotationSweep(event.direction),
+          }),
           random,
         ),
       );
@@ -809,13 +798,13 @@ function reminderSounds(
   const base = eventBatchEndMs(eventSounds);
   return prompts.map((prompt, index) =>
     applyRichness(
-      pendingSound(
-        prompt.id,
-        base + index * REMINDER_GAP_MS,
-        true,
-        0,
-        prompt.pitchSemitones,
-      ),
+      pendingSound({
+        id: prompt.id,
+        delayMs: base + index * REMINDER_GAP_MS,
+        fromMe: true,
+        pan: 0,
+        pitchSemitones: prompt.pitchSemitones,
+      }),
       input.random,
     ),
   );
@@ -900,32 +889,5 @@ export function applyRichness(
     variantIndex,
     pitchSemitones: sound.pitchSemitones + pitchJitter,
     volumeDb: sound.volumeDb + volumeJitter,
-  };
-}
-
-/** 待播项基准：延迟、声像、视角由规则给定；规则自己定的音高偏移（#40 的
- * 叠加升半音）从 pitchSemitones 进，applyRichness 在它之上再叠 ±4% 抖动；
- * 扫声像（#41 清单 15）由 sweep 成对给出（panFrom/panTo，播放器按条目时长
- * 排线性斜坡）；变体、音量抖动交给 applyRichness */
-function pendingSound(
-  id: SoundId,
-  delayMs: number,
-  fromMe: boolean,
-  pan: number,
-  pitchSemitones = 0,
-  sweep?: { panFrom: number; panTo: number },
-): PendingSound {
-  const entry = soundById(id);
-  return {
-    id,
-    delayMs,
-    variantIndex: 0,
-    pitchSemitones,
-    pan,
-    panFrom: sweep?.panFrom,
-    panTo: sweep?.panTo,
-    volumeDb: fromMe ? ME_VOLUME_DB : OPPONENT_VOLUME_DB,
-    fromMe,
-    duckMusic: entry.duckMusic,
   };
 }

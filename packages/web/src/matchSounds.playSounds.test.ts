@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Card, MatchEvent, RoomLinkState } from "@uno/client-core";
-import { matchSounds, type PendingSound } from "./matchSounds";
+import { matchSounds } from "./matchSounds";
+import type { PendingSound } from "./pendingSound";
 import { batchShiftMs, shiftBatch } from "./soundPlayer";
 
 // #40 出牌复合音与同一批事件合成规则的接缝：清单 #3–#8、#11 在对应事件下

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Card, Color, MatchEvent, RoomLinkState } from "@uno/client-core";
-import { matchSounds, type PendingSound } from "./matchSounds";
+import { matchSounds } from "./matchSounds";
+import type { PendingSound } from "./pendingSound";
 import { soundById } from "./soundCatalog";
 
 // #42 指定颜色、质疑、报抓 UNO 与胜负的接缝：清单 #10、#16–#20 在对应事件

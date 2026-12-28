@@ -1,4 +1,5 @@
-import { applyRichness, type PendingSound } from "./matchSounds";
+import { applyRichness } from "./matchSounds";
+import { type PendingSound } from "./pendingSound";
 import { SOUND_CATALOG, soundById, type SoundId } from "./soundCatalog";
 import { SILENCE_THRESHOLD, trimLeadingSilence } from "./trimLeadingSilence";
 
