@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  seatSideForPlayer,
   seatSlotIndexForPlayer,
   tableLayout,
   type TableRect,
@@ -439,6 +440,7 @@ describe("tableLayout", () => {
             ["操作区", layout.actionArea],
             ["菜单", layout.menu],
             ["最近动作", layout.recentActions],
+            ["开关组", layout.soundToggles],
           ];
           layout.seatSlots.forEach((slot, i) => {
             regions.push([`座位块${i}`, slot.rect]);
@@ -468,6 +470,81 @@ describe("tableLayout", () => {
             }
           }
           expect(overlaps).toEqual([]);
+        }
+      }
+    }
+  });
+
+  it("开关组（#45）：不挡座位时默认右上角，两个按钮与菜单按钮同尺寸", () => {
+    // 组宽 = 菜单按钮 × 2 + 间距 4；顶边距 = 桌边距 edge
+    for (const frame of BASE_FRAMES) {
+      const layout = tableLayout(frame, 1, "forward");
+      const { edge, menuSize } = layout.metrics;
+      const groupW = menuSize * 2 + 4;
+      expectRectClose(
+        layout.soundToggles,
+        frame.width - edge - groupW,
+        edge,
+        groupW,
+        menuSize,
+      );
+    }
+    expectRectClose(
+      tableLayout(PHONE, 7, "forward").soundToggles,
+      782,
+      2,
+      60,
+      28,
+    );
+    expectRectClose(
+      tableLayout(SMALL, 7, "forward").soundToggles,
+      678,
+      2,
+      60,
+      28,
+    );
+    expectRectClose(
+      tableLayout(DESKTOP, 7, "forward").soundToggles,
+      1188,
+      8,
+      84,
+      40,
+    );
+  });
+
+  it("开关组（#45）：右上角与任何座位槽相交就落到菜单按钮旁", () => {
+    // 窄框（440×390）对手 7：顶部第三槽右缘 380 已越过右上角开关组左缘 378
+    const narrow = tableLayout({ width: 440, height: 390 }, 7, "forward");
+    const { edge, menuSize } = narrow.metrics;
+    // 回退位：菜单按钮右侧留 4px，尺寸不变
+    expectRectClose(
+      narrow.soundToggles,
+      edge + menuSize + 4,
+      edge,
+      menuSize * 2 + 4,
+      menuSize,
+    );
+    // 回退后仍不压菜单按钮和最近动作区
+    expect(rectsIntersect(narrow.soundToggles, narrow.menu)).toBe(false);
+    expect(rectsIntersect(narrow.soundToggles, narrow.recentActions)).toBe(
+      false,
+    );
+    // 没有相交威胁时留在右上角：基准视口 × 对手 1–7 × 正反向全部如此
+    for (const frame of BASE_FRAMES) {
+      for (let count = 1; count <= 7; count += 1) {
+        for (const direction of ["forward", "backward"] as const) {
+          const layout = tableLayout(frame, count, direction);
+          const { edge: e, menuSize: size } = layout.metrics;
+          expectRectClose(
+            layout.soundToggles,
+            frame.width - e - (size * 2 + 4),
+            e,
+            size * 2 + 4,
+            size,
+          );
+          for (const slot of layout.seatSlots) {
+            expect(rectsIntersect(layout.soundToggles, slot.rect)).toBe(false);
+          }
         }
       }
     }
@@ -573,6 +650,50 @@ describe("tableLayout", () => {
           }
         }
       }
+    });
+  });
+
+  // 玩家下标 → 座位落在哪条边（不出矩形、不量框）：对局音效的声像与出牌
+  // 滑入动画的来向用它，不必为读座位边拼退化框
+  describe("seatSideForPlayer（玩家下标 → 座位落边）", () => {
+    it("与 tableLayout 的 seatSlots 落边一致：2–8 人、双向、我在每个座位，出牌顺序第 k 个对手的边相同", () => {
+      for (const frame of BASE_FRAMES) {
+        for (let playerCount = 2; playerCount <= 8; playerCount += 1) {
+          for (const direction of ["forward", "backward"] as const) {
+            const layout = tableLayout(frame, playerCount - 1, direction);
+            for (let meIndex = 0; meIndex < playerCount; meIndex += 1) {
+              for (let order = 0; order < playerCount - 1; order += 1) {
+                const playerIndex = (meIndex + 1 + order) % playerCount;
+                expect(
+                  seatSideForPlayer(
+                    playerCount - 1,
+                    meIndex,
+                    playerIndex,
+                    direction,
+                  ),
+                ).toBe(layout.seatSlots[order].side);
+              }
+            }
+          }
+        }
+      }
+    });
+
+    it("我自己返回 undefined（我没有座位槽）", () => {
+      expect(seatSideForPlayer(2, 0, 0, "forward")).toBeUndefined();
+      expect(seatSideForPlayer(4, 2, 2, "backward")).toBeUndefined();
+    });
+
+    it("三人局我在 0：下家落左、上家落右；反向镜像后下家落右、上家落左（规格 ±0.6 声像的落边）", () => {
+      expect(seatSideForPlayer(2, 0, 1, "forward")).toBe("left");
+      expect(seatSideForPlayer(2, 0, 2, "forward")).toBe("right");
+      expect(seatSideForPlayer(2, 0, 1, "backward")).toBe("right");
+      expect(seatSideForPlayer(2, 0, 2, "backward")).toBe("left");
+    });
+
+    it("两人局：唯一的对手在对面（上边，居中）", () => {
+      expect(seatSideForPlayer(1, 0, 1, "forward")).toBe("top");
+      expect(seatSideForPlayer(1, 0, 1, "backward")).toBe("top");
     });
   });
 });

@@ -154,6 +154,8 @@ export interface TableLayout {
   actionArea: TableRect;
   menu: TableRect;
   recentActions: TableRect;
+  /** 音乐 / 音效开关组（#45）：默认右上角，挡到座位槽就改放菜单按钮旁 */
+  soundToggles: TableRect;
   metrics: TableLayoutMetrics;
 }
 
@@ -212,6 +214,47 @@ function topSlotOf(total: number, order: number): number {
   return order;
 }
 
+/**
+ * 对手数与出牌方向 → 出牌顺序第 k 个对手（0 = 我的下家）落在哪条边的哪个
+ * 边内槽：正向（屏幕顺时针）「左边自下而上 → 顶边自左而右 → 右边自上而下」，
+ * 反向整体镜像。座位落边与框尺寸无关，seatSideForPlayer 与 tableLayout
+ * 共用这一份分配。
+ */
+function seatPlacements(
+  opponentCount: number,
+  direction: PlayDirection,
+): Array<{ side: TableSeatSide; index: number }> {
+  const [leftCount, topCount, rightCount] = SPLIT[opponentCount] ?? [2, 3, 2];
+  const placements: Array<{ side: TableSeatSide; index: number }> = [];
+  if (direction === "forward") {
+    // 屏幕顺时针：左边自下而上 → 顶边自左而右 → 右边自上而下
+    for (let order = 0; order < leftCount; order += 1) {
+      placements.push({ side: "left", index: leftCount - 1 - order });
+    }
+    for (let order = 0; order < topCount; order += 1) {
+      placements.push({ side: "top", index: topSlotOf(topCount, order) });
+    }
+    for (let order = 0; order < rightCount; order += 1) {
+      placements.push({ side: "right", index: order });
+    }
+  } else {
+    // 反向镜像：右边自下而上 → 顶边自右而左 → 左边自上而下
+    for (let order = 0; order < leftCount; order += 1) {
+      placements.push({ side: "right", index: leftCount - 1 - order });
+    }
+    for (let order = 0; order < topCount; order += 1) {
+      placements.push({
+        side: "top",
+        index: topSlotOf(topCount, topCount - 1 - order),
+      });
+    }
+    for (let order = 0; order < rightCount; order += 1) {
+      placements.push({ side: "left", index: order });
+    }
+  }
+  return placements;
+}
+
 /** 区域矩形 → 绝对定位的内联样式（left/top/width/height 四字段） */
 export function rectStyle(rect: TableRect): {
   left: number;
@@ -225,6 +268,16 @@ export function rectStyle(rect: TableRect): {
     width: rect.width,
     height: rect.height,
   };
+}
+
+/** 两个矩形是否相交（共享一条边不算相交；tableLayout.test.ts 用同一语义） */
+function rectsIntersect(a: TableRect, b: TableRect): boolean {
+  return (
+    a.left < b.left + b.width &&
+    b.left < a.left + a.width &&
+    a.top < b.top + b.height &&
+    b.top < a.top + a.height
+  );
 }
 
 /** 是否紧凑视口（没到桌面基准 720 的档：座位块只容三行、「点击摸牌」提示
@@ -247,6 +300,31 @@ export function seatSlotIndexForPlayer(
   return (
     (((playerIndex - meIndex - 1) % playerCount) + playerCount) % playerCount
   );
+}
+
+/**
+ * 玩家下标 → 座位落在哪条边（不出矩形、不量框）：按对手数与出牌方向查
+ * 槽位分配（seatPlacements），座位下标 → 槽下标仍走 seatSlotIndexForPlayer。
+ * 座位落边只跟对手数与方向有关、与框尺寸无关——牌桌之外的消费方（对局
+ * 音效的声像、出牌滑入动画的来向）用它，不必为读座位边拼一个退化框。
+ * playerIndex 是我自己时返回 undefined（我没有座位槽）；其余下标沿出牌
+ * 顺序按模数落槽（与 seatSlotIndexForPlayer 同一语义）。
+ */
+export function seatSideForPlayer(
+  opponentCount: number,
+  meIndex: number,
+  playerIndex: number,
+  direction: PlayDirection,
+): TableSeatSide | undefined {
+  if (playerIndex === meIndex) {
+    return undefined;
+  }
+  const slotIndex = seatSlotIndexForPlayer(
+    opponentCount + 1,
+    meIndex,
+    playerIndex,
+  );
+  return seatPlacements(opponentCount, direction)[slotIndex]?.side;
 }
 
 /** 取这个框尺寸、对手数与出牌方向下的整张牌桌布局 */
@@ -372,34 +450,7 @@ export function tableLayout(
   const pileRegionW = Math.max(pileBackW + 9, lerp(height, tall(104, 140)));
 
   // ===== 座位槽分配 =====
-  const [leftCount, topCount, rightCount] = SPLIT[opponentCount] ?? [2, 3, 2];
-  const placements: Array<{ side: TableSeatSide; index: number }> = [];
-  if (direction === "forward") {
-    // 屏幕顺时针：左边自下而上 → 顶边自左而右 → 右边自上而下
-    for (let order = 0; order < leftCount; order += 1) {
-      placements.push({ side: "left", index: leftCount - 1 - order });
-    }
-    for (let order = 0; order < topCount; order += 1) {
-      placements.push({ side: "top", index: topSlotOf(topCount, order) });
-    }
-    for (let order = 0; order < rightCount; order += 1) {
-      placements.push({ side: "right", index: order });
-    }
-  } else {
-    // 反向镜像：右边自下而上 → 顶边自右而左 → 左边自上而下
-    for (let order = 0; order < leftCount; order += 1) {
-      placements.push({ side: "right", index: leftCount - 1 - order });
-    }
-    for (let order = 0; order < topCount; order += 1) {
-      placements.push({
-        side: "top",
-        index: topSlotOf(topCount, topCount - 1 - order),
-      });
-    }
-    for (let order = 0; order < rightCount; order += 1) {
-      placements.push({ side: "left", index: order });
-    }
-  }
+  const placements = seatPlacements(opponentCount, direction);
 
   const slotRect = (side: TableSeatSide, index: number): TableRect => {
     if (side === "top") {
@@ -499,6 +550,32 @@ export function tableLayout(
     height: (smallFont + 4) * 2 + 2,
   };
 
+  // ===== 开关组（#45：音乐 / 音效两个开关） =====
+  // 两个按钮与菜单按钮同尺寸、间距 4px（组件侧 SoundToggles.module.css 的
+  // gap 与此一致，矩形宽已含间距）；默认贴右上角（与菜单按钮同边距），
+  // 与任何座位槽相交就改放菜单按钮右侧（规格「挡到座位块就改放左上角
+  // 菜单按钮旁」）。回退位与最近动作区在竖直方向错开（按钮底 ≤ edge +
+  // menuSize < recentActions 顶），不会压到提示与最近动作。
+  const togglesGap = 4;
+  const togglesGroupW = menuSize * 2 + togglesGap;
+  const togglesAtTopRight: TableRect = {
+    left: width - edge - togglesGroupW,
+    top: edge,
+    width: togglesGroupW,
+    height: menuSize,
+  };
+  const togglesByMenu: TableRect = {
+    left: edge + menuSize + togglesGap,
+    top: edge,
+    width: togglesGroupW,
+    height: menuSize,
+  };
+  const soundToggles = seatSlots.some((slot) =>
+    rectsIntersect(togglesAtTopRight, slot.rect),
+  )
+    ? togglesByMenu
+    : togglesAtTopRight;
+
   return {
     seatSlots,
     mySeat,
@@ -508,6 +585,7 @@ export function tableLayout(
     actionArea,
     menu,
     recentActions,
+    soundToggles,
     metrics: {
       width,
       height,

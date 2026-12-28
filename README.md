@@ -83,6 +83,56 @@ Vite 开发服务器把 `/api` 和 `/ws` 请求代理到 `http://127.0.0.1:$PORT
 - 同一座位在别处连入：旧页面收到提示并回首页。
 - 刷新或短暂断网：自动重连，回到原座位。
 
+## 音效与背景音乐
+
+对局里每件有意义的事都有一声短音，共 28 项，清单与触发条件在 `packages/web/src/soundCatalog.ts`：出牌按牌种各有音色，出牌、摸牌各有 4 个变体并随机微调音高，每次略有不同；我的动作和对手的听起来不同，对手的按座位方位偏向左或右声道；叠加时音调随累计罚摸张数升高。轮到自己做有时限的决定时另有只对自己响的提醒音效：轮到我出牌、+2/+4 指到我、该报 UNO、可以抓 UNO、可以跳牌，以及回合计时最后十秒的滴答（最后 3 秒变尖）。点按钮和点了不能出的牌有界面音。大厅里的一切与房间事务（有人进出、断线、重连）不配音。
+
+行为要点：
+
+- 音乐 / 音效两个开关都默认开启，选择存在 localStorage，刷新、换对局后保留；大厅一组在顶部居中一行，牌桌一组默认右上角，挡到座位块时挪到左上角菜单按钮旁。
+- 声音要等浏览器的第一次点击之后才有：建房、单机、加入三个按钮点击即解锁；刷新后直接落回房间页时，页面上第一次点击（任意位置）也解锁。
+- 页面切到后台立刻停，回前台自动恢复；音乐从暂停的位置继续，不从头播。
+- 音效还没解码完时该响的音直接跳过，不排队补播；任何音频出错（加载、解码、被浏览器拦截）都静默，不影响对局。
+- 长而响的音效（胜负、发牌、质疑、报 UNO、抓 UNO、提醒音效）响起时音乐短暂压低到约 60%；出牌、摸牌这类短音不压。
+
+## 音效试听（开发模式）
+
+`pnpm dev` 后打开 <http://localhost:5173/#/sounds>：音效表 28 项逐个播放（首次点击等音效预加载完成）；「试听条件」分区切换「我的 / 对手」与座位边听声像差别，0 轮换的「呼」可切正向 / 反向；「音乐」分区播放、暂停曲表选定曲与候选曲目，手动设循环起止，播放中改数值反复听接缝。这条路由只在开发模式挂载，线上构建不包含（直接访问回落首页）。
+
+候选曲目文件不进仓库（`packages/web/public/sounds/candidates/` 被 `.gitignore` 忽略）：本机没有时，按 `packages/web/public/sounds/CREDITS.md` 里的 curl 命令下载到该目录，刷新试听页即可。
+
+## 换音效与换曲
+
+素材来源与许可证记在 `packages/web/public/sounds/CREDITS.md`（全部 CC0，可自由使用、无需署名）。曲目按场景配置在 `packages/web/src/musicCatalog.ts`——大厅、对局、结算各一个槽位（结算现在是空槽），循环点是数据（`loopStart` / `loopEnd`，秒；0 表示自动——解码后实测首尾非静音区间），换曲或调循环点只改这个文件。
+
+换曲步骤（只收 CC0，曲表选定的一首进仓库、不超过 1MB）：
+
+1. 转成立体声 128kbps MP3（整段不超过 60 秒）：
+
+   ```sh
+   ffmpeg -i 源.ogg -ac 2 -ar 44100 -b:a 128k 输出.mp3
+   ```
+
+2. 源曲超过 60 秒时先截一段循环段：把「循环段自己的末尾几秒」与「源曲里循环段起点之前的那几秒」做交叉淡化，首尾才接得上（直接硬截的循环点几乎一定有跳变）：
+
+   ```sh
+   ffmpeg -i 源.ogg -filter_complex "[0:a]atrim=start=循环起点前4秒:end=循环起点,asetpts=PTS-STARTPTS[pre];[0:a]atrim=start=循环终点-4:end=循环终点,asetpts=PTS-STARTPTS[tail];[0:a]atrim=start=循环起点:end=循环终点-4,asetpts=PTS-STARTPTS[body];[tail][pre]acrossfade=d=4:c1=tri:c2=tri[xf];[body][xf]concat=n=2:v=0:a=1[out]" -map "[out]" -ac 2 -ar 44100 -b:a 128k 输出.mp3
+   ```
+
+3. 文件放进 `packages/web/public/sounds/music/`，在 `musicCatalog.ts` 填路径与循环点，在 `CREDITS.md` 记一行来源（曲目页、作者、许可证、原始文件名、截取与转码参数）。
+
+换一条音效（只收 CC0，音效合计不超过 300KB、不超过 60 个文件；转成单声道 96kbps MP3）：
+
+1. 裁剪与转码（裁剪用 `-ss` / `-t`，淡入淡出用 `afade`，多段叠合用 `amix`）：
+
+   ```sh
+   ffmpeg -i 源.ogg -ac 1 -ar 44100 -b:a 96k 输出.mp3
+   ```
+
+2. 文件放进 `packages/web/public/sounds/`，在 `packages/web/src/soundCatalog.ts` 的音效表里加（或改）条目——变体的层与起点偏移、时长（毫秒）、是否压低音乐；在 `CREDITS.md` 记一行来源（来源页、许可证、原始文件名、裁剪与转码参数）。MP3 开头的编码静音交给播放器裁，不用预裁。
+
+循环点不必一次剪准：开发模式打开 `#/sounds` 的音乐分区，播放中直接改循环起止的秒数反复听接缝，把听好的数值抄回 `musicCatalog.ts`（页面上有同样的提示）。MP3 编码会在首尾各带十几毫秒的静音，接缝仍不满意时微调 `loopStart` 跳过它，或加大交叉淡化窗口重新转码。
+
 ## 构建与运行
 
 ```sh
@@ -128,6 +178,7 @@ curl http://localhost:1357/
 - `packages/client-core/src/`：连接与重连（`client.ts`）、房间与对局状态（`room.ts`）。
 - `packages/server/src/`：入口（`index.ts`）、HTTP 路由（`app.ts`）、WebSocket（`ws.ts`）、房间与连接管理（`rooms.ts`、`connection.ts`）、AI 策略（`ai.ts`）。
 - `packages/web/src/`：页面组件（`HomePage.tsx`、`RoomPage.tsx` 等）与界面状态。
+- `packages/web/src/` 的音频：规则收在 `matchSounds.ts`（入口；事件音 `matchSounds.eventSounds.ts`、提醒音 `matchSounds.prompts.ts`、变体与声像 `matchSounds.variety.ts`），「什么时刻播什么」只改这里；数据在 `soundCatalog.ts`（音效表）、`musicCatalog.ts`（曲表与循环点）、`musicCandidates.ts`（候选清单）；播放通路在 `audioContext.ts`（上下文、增益线、解锁、下载与解码）与 `soundPlayer.ts` / `musicPlayer.ts` / `musicTarget.ts`（音效、音乐、音乐目标音量）；接入是 `useMatchSounds.ts`、`useMusic.ts` 两个 hook 与 `soundSettingsStore.ts`、`SoundToggles.tsx` 开关；试听页 `SoundsPage.tsx` 只在开发模式挂载。
 
 测试和被测文件放在同一目录（如 `rooms.ts` 旁边是 `rooms.test.ts`）。依赖只能向下（`web → client-core → shared`、`server → shared`），由 `pnpm check:runtime-deps` 保证。
 
@@ -136,7 +187,7 @@ curl http://localhost:1357/
 - `packages/server/src/testing.ts`：`createTestServer` 在进程内启动服务器，`FakeClient` 代替真实连接，`createFakeClock` 与 `createFakeRandomSource` 注入时间和随机数——测试不占端口、不等真实时间，直接断言每个假客户端收到了什么。
 - `packages/client-core/src/testing.ts`：`FakeTransport` 与 `createFakeClock`，在不连真实服务器的情况下测客户端核心。
 
-新行为优先在服务器协议这一层测。界面层的牌桌布局（`tableLayout`）、手牌扇形（`handFan`）、头像推导（`avatarTraits`）、牌背扇（`opponentFan`）、弃牌偏转（`discardScatter`）也是纯函数、各有单测；React 组件、CSS 与动画不做自动化，按「横屏检查」的要点人工检查。
+新行为优先在服务器协议这一层测。界面层的牌桌布局（`tableLayout`）、手牌扇形（`handFan`）、头像推导（`avatarTraits`）、牌背扇（`opponentFan`）、弃牌偏转（`discardScatter`）也是纯函数、各有单测；React 组件、CSS 与动画不做自动化，按「横屏检查」的要点人工检查。音效与音乐的触发规则都在纯函数 `matchSounds`（音乐目标在 `musicTarget`）里测；播放器、组件与声音本身不做自动化。
 
 ## 协议
 

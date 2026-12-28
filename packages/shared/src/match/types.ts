@@ -61,6 +61,11 @@ export type MatchEvent =
        * 加 4，+4 选色前的文案与选色后的累计一致）；普通打出没有这个字段
        */
       drawCount?: number;
+      /**
+       * 跳牌房规：这张牌是响应窗口里跳牌（出牌者不是当时轮到的座位）打出的；
+       * 普通打出和叠加动作都没有这个字段（叠加与跳牌同开时跳入的 +2 两者都带）
+       */
+      jumpedIn?: boolean;
     }
   | { type: "drew"; playerId: string; count: number } // 摸到了 count 张牌（不含牌的内容）
   | { type: "no_draw"; playerId: string } // 摸牌堆和弃牌堆都空，没有摸到牌，回合结束

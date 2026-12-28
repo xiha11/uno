@@ -14,11 +14,15 @@ import { addAiBlocker, startMatchBlocker } from "./lobbyActions";
 import { houseRuleSwitches } from "./houseRuleSwitches";
 import { linkHint } from "./linkHint";
 import MatchResult from "./MatchResult";
+import { playUiSound } from "./soundPlayer";
+import SoundToggles from "./SoundToggles";
 import { canRemoveSeat } from "./seatActions";
 import { seatBadges } from "./seatBadges";
 import { emptyRoomView, roomPageView } from "./roomPageView";
 import { useRoomStore } from "./roomStore";
 import { credentialStorage, roomClient, roomStorage } from "./unoClient";
+import { useMatchSounds } from "./useMatchSounds";
+import { useMusic } from "./useMusic";
 import { useSubmit } from "./useSubmit";
 import ErrorText from "./ErrorText";
 import MatchTable from "./MatchTable";
@@ -47,6 +51,7 @@ export default function RoomPage() {
   const room = useRoomStore((state) => state.room);
   const matchEvents = useRoomStore((state) => state.matchEvents);
   const linkState = useRoomStore((state) => state.linkState);
+  const turnRemainingMs = useRoomStore((state) => state.turnRemainingMs);
   const clearError = useRoomStore((state) => state.clearError);
   const pendingSubmit = useRoomStore((state) => state.pendingSubmit);
   // 链路就绪（已连接且不在「回到座位」途中）才允许对服务器操作
@@ -62,6 +67,22 @@ export default function RoomPage() {
     const timer = window.setTimeout(() => setCopyState("idle"), 2000);
     return () => window.clearTimeout(timer);
   }, [copyState]);
+
+  // 对局音效：必须在提前返回之前调用（结算时牌桌卸载也不漏胜负同批的声音）。
+  // 我的 id 取自己房间的座位；对局视图与回合计时剩余毫秒（#43 提醒音的
+  // 判定输入，上一份值由 hook 自己保存）都取对局数据，座位与方向由纯函数
+  // 从视图推出；对局数据未到时视图是 undefined（提醒音不产生，出牌声按
+  // 对手居中处理）
+  useMatchSounds({
+    events: matchEvents,
+    linkState,
+    meId: room?.you.playerId ?? "",
+    match: room?.match,
+    turnRemainingMs,
+  });
+  // 背景音乐（#46）：同样在提前返回之前；还没有房间时形态是 undefined（目标 0），
+  // 大厅 / 对局形态进来后才开始下载音乐、淡入
+  useMusic(room === undefined ? undefined : roomPageView(room));
 
   if (room === undefined) {
     // 刷新后、凭据重连有结果之前：持久化里还有房间和凭据时按「正在回到座位」
@@ -101,8 +122,11 @@ export default function RoomPage() {
     navigateToHash(HOME_HASH);
   }
 
-  // 在途保护：发出后禁用，收到快照或错误、或连接断开时由 unoClient.ts 桥接处解除
+  // 在途保护：发出后禁用，收到快照或错误、或连接断开时由 unoClient.ts 桥接处解除。
+  // 按钮按下的轻「嗒」（清单 #27）在点击时立刻响（受音效开关约束），
+  // 结果音仍由结算事件触发
   function handleRematch() {
+    playUiSound("uiClick");
     submit(() => roomClient.rematch());
   }
 
@@ -236,6 +260,10 @@ export default function RoomPage() {
     <section className={`${appStyles.panel} ${styles.lobby}`}>
       <ConnectionStatusText />
       {hintLine}
+      {/* 音乐 / 音效开关（#45）：大厅一组，状态存 localStorage、刷新保留 */}
+      <div className={styles.soundToggles}>
+        <SoundToggles />
+      </div>
       <p className={styles.roomCodeLabel}>{gameName}房间码</p>
       <p className={styles.roomCode}>{room.roomCode}</p>
       <div className={styles.joinLinkRow}>

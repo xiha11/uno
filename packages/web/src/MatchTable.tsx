@@ -6,7 +6,9 @@ import CenterTable from "./CenterTable";
 import HandRow from "./HandRow";
 import RecentActions from "./RecentActions";
 import SeatLayer from "./SeatLayer";
+import SoundToggles from "./SoundToggles";
 import type { NicknameEntry } from "./describeEvent";
+import { playUiSound } from "./soundPlayer";
 import { rectStyle, tableLayout, type TableFrame } from "./tableLayout";
 import { useMatchAnimations } from "./useMatchAnimations";
 import { useMatchControls } from "./useMatchControls";
@@ -65,9 +67,6 @@ interface MatchTableProps {
 
 /** 框尺寸量不到（首帧）或极小时只渲染空壳：0×0 的框摆不出任何区域 */
 const MIN_FRAME = 50;
-
-/** 量不到尺寸时用来算布局的退化框：座位落哪条边与框尺寸无关，动画要用 */
-const DEGENERATE_FRAME: TableFrame = { width: 0, height: 0 };
 
 export default function MatchTable({
   match,
@@ -132,9 +131,10 @@ export default function MatchTable({
   const frameReady = frame.width >= MIN_FRAME && frame.height >= MIN_FRAME;
 
   // 布局只由框尺寸、对手数与出牌方向决定；座位落哪条边与框尺寸无关，
-  // 量不到尺寸的帧用 0×0 的退化框算（空壳帧也要给动画正确的座位边）
+  // 动画的来向由 useMatchAnimations 用 tableLayout.seatSideForPlayer 的
+  // 纯换算取（不依赖布局），量不到尺寸的帧不需要为它算退化布局
   const layout = tableLayout(
-    frameReady ? frame : DEGENERATE_FRAME,
+    frame,
     Math.max(0, match.players.length - 1),
     match.direction,
   );
@@ -144,7 +144,7 @@ export default function MatchTable({
   // 都在 useMatchAnimations（拆分第一段）；hook 内部事件分发的 effect 仍声明
   // 在「记上一份手牌」的 effect 之前（那边要用旧的这份手牌）
   const { dealing, playedEpoch, playedFrom, flipEpoch, leavingCard, drawnFly } =
-    useMatchAnimations(match, events, meId, layout);
+    useMatchAnimations(match, events, meId);
 
   // 菜单浮层：点按钮开合，点外面或 Esc 关掉
   const [menuOpen, setMenuOpen] = useState(false);
@@ -205,9 +205,13 @@ export default function MatchTable({
       return;
     }
     if (match.currentPlayerId !== meId) {
+      // 本机提示的界面音（清单 #28）：低沉的「嗡」，不发消息给服务器；
+      // 出牌相关的声音仍一律等服务器事件（出牌提交处不加任何声音）
+      playUiSound("uiDenied");
       showHint("还没轮到你");
       return;
     }
+    playUiSound("uiDenied");
     showHint("这张牌现在不能出");
   }
 
@@ -264,6 +268,11 @@ export default function MatchTable({
         {menuOpen && menu !== undefined && (
           <div className={styles.menuPopup}>{menu}</div>
         )}
+      </div>
+      {/* 音乐 / 音效开关组（#45）：位置和大小 = layout.soundToggles——默认
+          贴右上角，挡到座位槽时 tableLayout 已把它改到菜单按钮右侧 */}
+      <div className={styles.toggles} style={rectStyle(layout.soundToggles)}>
+        <SoundToggles />
       </div>
       {/* 菜单按钮下方（= layout.recentActions 区域）：断线提示不用点开菜单
           就能看到，有提示时占一行、最近动作让出一行；无提示时最近动作两行 */}

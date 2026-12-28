@@ -6,6 +6,7 @@ import { HOME_HASH } from "./router";
 import { useProfileStore } from "./profileStore";
 import { normalizeRoomCode } from "./roomCode";
 import { useRoomStore } from "./roomStore";
+import { unlockSounds } from "./audioContext";
 import ConnectionStatusText from "./ConnectionStatusText";
 import ErrorText from "./ErrorText";
 import { roomClient } from "./unoClient";
@@ -32,6 +33,8 @@ export default function JoinPage({ roomCode }: { roomCode: string }) {
     if (code.length !== ROOM_CODE_LENGTH) {
       return;
     }
+    // 解锁音频：必须在这次点击的调用栈里同步调用（Safari 要求手势内解锁）
+    unlockSounds();
     clearError();
     // 走加入，取消可能残留的「单机」流程，避免快照到达时误加 AI 或误开局
     setSoloStep("idle");

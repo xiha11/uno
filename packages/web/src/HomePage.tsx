@@ -7,6 +7,7 @@ import { useProfileStore } from "./profileStore";
 import { normalizeRoomCode } from "./roomCode";
 import { useRoomStore } from "./roomStore";
 import { advanceSoloFlow } from "./soloFlow";
+import { unlockSounds } from "./audioContext";
 import ConnectionStatusText from "./ConnectionStatusText";
 import ErrorText from "./ErrorText";
 import { roomClient } from "./unoClient";
@@ -33,6 +34,8 @@ export default function HomePage() {
   const roomCodeReady = roomCode.length === ROOM_CODE_LENGTH;
 
   function handleCreateRoom() {
+    // 解锁音频：必须在这次点击的调用栈里同步调用（Safari 要求手势内解锁）
+    unlockSounds();
     // 走普通建房（玩家自己调整 AI 数量与开局时机），取消可能残留的「单机」流程
     setSoloStep("idle");
     // 昵称原样发出：服务器会剔除危险字符并去首尾空白，全空白时用随机昵称
@@ -43,6 +46,8 @@ export default function HomePage() {
   // 连续完成建房、加 1 个 AI、开始对局。三步由 unoClient.ts 的桥接按
   // soloFlow 状态机推进——每步等上一步的快照再发下一条；在途保护覆盖全程。
   function handleSolo() {
+    // 解锁音频：单机也是建房（开局就要播发牌声），必须在这次点击的调用栈里同步调用
+    unlockSounds();
     const { step, action } = advanceSoloFlow("idle", { kind: "start" });
     setSoloStep(step);
     submit(() => {

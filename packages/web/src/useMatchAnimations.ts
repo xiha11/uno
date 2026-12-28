@@ -1,11 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Card, MatchEvent, MatchView } from "@uno/client-core";
 import { consumeEvents, drawnCardIds } from "./matchAnimations";
-import {
-  seatSlotIndexForPlayer,
-  type TableLayout,
-  type TableSeatSide,
-} from "./tableLayout";
+import { seatSideForPlayer, type TableSeatSide } from "./tableLayout";
 
 // 发牌动画的总时长（每张错开 70ms + 单张 0.45s，见样式），播完后由定时器摘掉动画类，
 // 之后摸进手牌的牌不再播飞入动画；上限 1.5 秒（issue #19）
@@ -35,9 +31,6 @@ export function useMatchAnimations(
   match: MatchView,
   events: ReadonlyArray<MatchEvent> | undefined,
   meId: string,
-  // 牌桌布局（MatchTable 量框后算出）：出牌者落在哪条边由 seatSlots 给出
-  // （座位落边只跟对手数与方向有关、与框尺寸无关，量不到尺寸的空壳帧同样正确）
-  layout: TableLayout,
 ) {
   // 发牌：对局开始（match_started）时我的手牌从摸牌堆方向依次飞入；播完由
   // 定时器摘掉动画类，之后摸进手牌的牌不再重播
@@ -123,8 +116,9 @@ export function useMatchAnimations(
     if (lastPlayed === undefined) {
       return;
     }
-    // 出牌者座位的边决定新顶牌滑入的来向（issue #25）：座位下标 → seatSlots
-    // 对应项的边（换算见 tableLayout.seatSlotIndexForPlayer）；我自己出牌记作 "my"
+    // 出牌者座位的边决定新顶牌滑入的来向（issue #25）：座位落边与框尺寸
+    // 无关，用 tableLayout.seatSideForPlayer 的纯换算（不出矩形、不量框）；
+    // 我自己出牌记作 "my"
     const seatIndex = match.players.findIndex(
       (seat) => seat.playerId === lastPlayed.playerId,
     );
@@ -132,12 +126,14 @@ export function useMatchAnimations(
       if (seatIndex === myIndex) {
         setPlayedFrom("my");
       } else {
-        const slot =
-          layout.seatSlots[
-            seatSlotIndexForPlayer(match.players.length, myIndex, seatIndex)
-          ];
-        if (slot !== undefined) {
-          setPlayedFrom(slot.side);
+        const side = seatSideForPlayer(
+          match.players.length - 1,
+          myIndex,
+          seatIndex,
+          match.direction,
+        );
+        if (side !== undefined) {
+          setPlayedFrom(side);
         }
       }
     }
@@ -151,7 +147,7 @@ export function useMatchAnimations(
         setLeavingCard({ card: mine.card, index });
       }
     }
-  }, [events, meId, myIndex, match.players, match.hand, layout]);
+  }, [events, meId, myIndex, match.players, match.hand, match.direction]);
 
   // 发牌动画播完摘掉动画类
   useEffect(() => {

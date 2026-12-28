@@ -22,6 +22,10 @@ import { nextRandomInt } from "./random.js";
 const HOUSE_RULES = { stacking: false, sevenZero: false, jumpIn: false };
 /** 房规「跳牌」开启 */
 const JUMP_IN_ON = { stacking: false, sevenZero: false, jumpIn: true };
+/** 房规「7/0 换牌」和「跳牌」都开启 */
+const SEVEN_ZERO_JUMP_IN = { stacking: false, sevenZero: true, jumpIn: true };
+/** 房规「叠加」和「跳牌」都开启 */
+const STACKING_JUMP_IN = { stacking: true, sevenZero: false, jumpIn: true };
 
 function twoPlayerMatch(
   seed: number,
@@ -59,10 +63,11 @@ function sameAsTop(card: Card, top: Card): boolean {
   return top.kind === card.kind && card.color === top.color;
 }
 
-/** 窗口里谁手里有与弃牌堆顶完全相同的牌（返回第一个这样的玩家和他的牌） */
+/** 窗口里谁手里有「可跳的牌」（默认：与弃牌堆顶完全相同；返回第一个这样的玩家和他的牌） */
 function findJumper(
   match: Match,
   view: MatchView,
+  jumpable: (card: Card, top: Card) => boolean = sameAsTop,
 ): {
   playerId: string;
   cardId: string;
@@ -76,7 +81,7 @@ function findJumper(
       continue;
     }
     const card = getView(match, seat.playerId).hand.find((candidate) =>
-      sameAsTop(candidate, view.discardTop),
+      jumpable(candidate, view.discardTop),
     );
     if (card !== undefined) {
       return { playerId: seat.playerId, cardId: card.id };
@@ -86,12 +91,15 @@ function findJumper(
 }
 
 /**
- * 驱动对局（轮次动作按「能出就出」；keepWild 为真时不出万能牌/+4，把它们留在手里；
- * 窗口内没人能跳时报 UNO、报过就到期）直到第一个「有人能跳」的响应窗口。
+ * 驱动对局（轮次动作按「能出就出」；窗口内没人能跳时报 UNO、报过就到期）
+ * 直到第一个「有人能跳」的响应窗口。房规与「可跳」的判定由调用方给定
+ * （默认：跳牌房规、与弃牌堆顶完全相同）——普通窗口、跳入 7（7/0 房规）
+ * 与跳入 +2（叠加房规）共用这一个驱动循环。
  */
 function driveToJumpableWindow(
   seed: number,
-  keepWild = false,
+  rules: HouseRules = JUMP_IN_ON,
+  jumpable: (card: Card, top: Card) => boolean = sameAsTop,
 ): {
   match: Match;
   view: MatchView;
@@ -99,13 +107,13 @@ function driveToJumpableWindow(
   jumperId: string;
   cardId: string;
 } {
-  let current = twoPlayerMatch(seed);
+  let current = twoPlayerMatch(seed, rules);
   for (let step = 0; step < MAX_STEPS; step += 1) {
     const view = getView(current, "p1");
     if (view.phase === "finished") {
       throw new Error(`种子 ${seed}：对局在等到可跳窗口之前就结束了`);
     }
-    const jumper = findJumper(current, view);
+    const jumper = findJumper(current, view, jumpable);
     if (jumper !== null) {
       return {
         match: current,
@@ -115,7 +123,7 @@ function driveToJumpableWindow(
         cardId: jumper.cardId,
       };
     }
-    const result = stepMatch(current, keepWild);
+    const result = stepMatch(current);
     if (!result.ok) {
       throw new Error("策略提交了非法动作");
     }
@@ -426,6 +434,8 @@ describe("跳牌的合法性", () => {
         type: "played",
         playerId: "p1",
         card: { id: "blue-3-2", kind: "number", color: "blue", value: 3 },
+        // 跳牌落地：出牌者不是当时轮到的座位（#44）
+        jumpedIn: true,
       },
     ]);
     const view = getView(result.match, "p1");
@@ -468,6 +478,8 @@ describe("跳牌的合法性", () => {
         type: "played",
         playerId: "p1",
         card: { id: "red-skip-1", kind: "skip", color: "red" },
+        // 跳牌落地：功能牌同样带标记（#44）
+        jumpedIn: true,
       },
     ]);
     const view = getView(result.match, "p1");
@@ -1336,5 +1348,113 @@ describe("整局回归：跳牌开启", () => {
         expect(text).not.toContain(card.id);
       }
     }
+  });
+});
+
+// 跳牌标记（#44）：跳牌落地时出牌者的座位不是当时轮到的座位，played 事件
+// 带 jumpedIn: true；普通出牌（轮到自己）不带这个字段，叠加出牌仍只带
+// stacked（见 match-actions.test.ts），「跳入 +2」两个字段同时成立。
+
+/** 跳入数字 7 的「可跳」判定：与顶牌同名的 7（7/0 房规的换牌跳） */
+const jumpableSeven = (card: Card, top: Card): boolean =>
+  card.kind === "number" && card.value === 7 && sameAsTop(card, top);
+
+/** 跳入 +2 的「可跳」判定：与顶牌同名的 +2（叠加房规的罚摸跳） */
+const jumpableDrawTwo = (card: Card, top: Card): boolean =>
+  card.kind === "draw_two" && sameAsTop(card, top);
+
+describe("跳牌标记（#44）", () => {
+  it("跳牌落地的出牌事件带 jumpedIn: true", () => {
+    // 种子 6：窗口顶 blue-3-1（p2 打出，backward），p1 跳入 blue-3-2——
+    // 出牌者是 p1，当时轮到的座位是窗口出牌者 p2
+    const { match, jumperId, cardId } = driveToJumpableWindow(6);
+    expect(jumperId).toBe("p1");
+    const result = submitAction(match, jumperId, { type: "play", cardId });
+    if (!result.ok) {
+      throw new Error(`合法动作被拒：${result.reason}`);
+    }
+    expect(result.events).toEqual([
+      {
+        type: "played",
+        playerId: "p1",
+        card: { id: "blue-3-2", kind: "number", color: "blue", value: 3 },
+        jumpedIn: true,
+      },
+    ]);
+  });
+
+  it("普通出牌（轮到自己）不带 jumpedIn 字段", () => {
+    // 种子 226：p1 先手出 green-8-2（跳牌开启，非倒数第二张），出牌者就是
+    // 当时轮到的座位——played 事件没有 jumpedIn 这个键
+    const result = submitAction(twoPlayerMatch(226), "p1", {
+      type: "play",
+      cardId: "green-8-2",
+    });
+    if (!result.ok) {
+      throw new Error(`合法动作被拒：${result.reason}`);
+    }
+    expect(result.events).toEqual([
+      {
+        type: "played",
+        playerId: "p1",
+        card: { id: "green-8-2", kind: "number", color: "green", value: 8 },
+      },
+    ]);
+  });
+
+  it("跳牌打出 7 时同样带标记（换牌等后续分支不吞掉它）", () => {
+    // 种子 9：窗口顶 blue-7-2（p2 打出，forward），p1 手里
+    // [green-skip-2, blue-7-1, blue-9-1]，跳入 blue-7-1 后剩 2 张，
+    // 7/0 开启时 7 落地进等待选对象——played 事件在落地处产生，带标记
+    const { match, jumperId, cardId } = driveToJumpableWindow(
+      9,
+      SEVEN_ZERO_JUMP_IN,
+      jumpableSeven,
+    );
+    expect(jumperId).toBe("p1");
+    expect(cardId).toBe("blue-7-1");
+    const result = submitAction(match, jumperId, { type: "play", cardId });
+    if (!result.ok) {
+      throw new Error(`合法动作被拒：${result.reason}`);
+    }
+    expect(result.events).toEqual([
+      {
+        type: "played",
+        playerId: "p1",
+        card: { id: "blue-7-1", kind: "number", color: "blue", value: 7 },
+        jumpedIn: true,
+      },
+    ]);
+    const view = getView(result.match, "p1");
+    expect(view.phase).toBe("awaiting_choice");
+    // 视图不泄露换牌对象的选择细节，只给种类
+    expect(view.pendingChoice).toEqual({ kind: "swap_target" });
+  });
+
+  it("跳入 +2（叠加开启）：played 事件同时带 stacked、drawCount 和 jumpedIn", () => {
+    // 种子 3：窗口顶 yellow-draw_two-1 是 p1 普通打出的（窗口累计 0，forward），
+    // p2 跳入同面的 yellow-draw_two-2——跳入带上窗口累计 0 + 跳入这张的 2，
+    // 落地后累计 2 + 2 = 4；跳牌与叠加两个标记同时成立，不互斥
+    const { match, jumperId, cardId } = driveToJumpableWindow(
+      3,
+      STACKING_JUMP_IN,
+      jumpableDrawTwo,
+    );
+    expect(jumperId).toBe("p2");
+    expect(cardId).toBe("yellow-draw_two-2");
+    const result = submitAction(match, jumperId, { type: "play", cardId });
+    if (!result.ok) {
+      throw new Error(`合法动作被拒：${result.reason}`);
+    }
+    expect(result.events).toEqual([
+      {
+        type: "played",
+        playerId: "p2",
+        card: { id: "yellow-draw_two-2", kind: "draw_two", color: "yellow" },
+        stacked: true,
+        drawCount: 4,
+        jumpedIn: true,
+      },
+    ]);
   });
 });

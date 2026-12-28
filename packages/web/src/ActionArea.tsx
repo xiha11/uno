@@ -14,6 +14,7 @@ import type {
   SwapTargetControl,
 } from "./matchControls";
 import { rectStyle, type TableLayout } from "./tableLayout";
+import { playUiSound } from "./soundPlayer";
 import { useRoomStore } from "./roomStore";
 import { roomClient } from "./unoClient";
 import appStyles from "./App.module.css";
@@ -33,9 +34,13 @@ const CHOICE_COLORS: ReadonlyArray<Color> = ["red", "yellow", "green", "blue"];
 // （issue #14）不挡手牌。「摸一张」已删（issue #25：轮到我等待出牌时直接点
 // 牌桌上的摸牌堆摸牌，见 CenterTable）。
 // 服务器拒绝的提示（前端修复五）在这里自己订阅 store：几秒自动消失
-// （MatchErrorHint）；开始新对局/进入结算时 store 清掉错误，不再渲染。
+// （MatchErrorHint）；开始新对局/进入结算时 store 层清掉错误，不再渲染。
 // 没有服务器拒绝时占位让给本地操作提示（hint，状态在父级 MatchTable）。
 // 各按钮点击后先清本地提示再发动作。
+// 界面音（#45 清单 #27）：报 UNO、质疑、保留、换牌对象四个按钮点击时立刻
+// 响一声轻「嗒」（playUiSound，受音效开关约束）；结果音（质疑成败、抓 UNO
+// 成败等）仍由对局事件触发。选色按钮不响按下音——指定颜色音本身就是回应；
+// 打出这张牌、摸 N 张、抓 UNO 不在清单 #27 里，不配音。
 
 interface ActionAreaProps {
   /** 牌桌布局（MatchTable 量框后算出）：操作区矩形、方向环中心（弹层对准用） */
@@ -153,6 +158,7 @@ export default function ActionArea({
                 disabled={!connected}
                 onClick={() => {
                   onClearHint();
+                  playUiSound("uiClick");
                   roomClient.submit({
                     type: "choose_swap_target",
                     targetPlayerId: choice.playerId,
@@ -194,6 +200,7 @@ export default function ActionArea({
                 disabled={!connected}
                 onClick={() => {
                   onClearHint();
+                  playUiSound("uiClick");
                   roomClient.submit({ type: "keep_drawn" });
                 }}
               >
@@ -226,6 +233,7 @@ export default function ActionArea({
                 disabled={!connected}
                 onClick={() => {
                   onClearHint();
+                  playUiSound("uiClick");
                   roomClient.submit({ type: "challenge" });
                 }}
               >
@@ -248,6 +256,7 @@ export default function ActionArea({
             disabled={!connected}
             onClick={() => {
               onClearHint();
+              playUiSound("uiClick");
               roomClient.submit({ type: "call_uno" });
             }}
           >

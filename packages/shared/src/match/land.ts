@@ -130,13 +130,20 @@ export function landCard(
   // 此刻视图里有没有待摸数（跳牌开启时叠加的 +2 先开响应窗口，视图里没有）；
   // 普通打出不带这两个字段（累计 2 的链头 +2 按普通出牌展示）。
   // 叠加只能出 +2/+4（见 canStackCard），其它牌种不会走到叠加路径。
-  const playedEvent: MatchEvent =
-    stackDrawCount > 0
+  // 跳牌（出牌者不是当时轮到的座位）带跳牌标记：openResponseWindow 把轮次
+  // 转到窗口出牌者（跳牌时不是跳入者），所以执行到这里时 actorIndex 与
+  // currentPlayerIndex 不同即为跳牌——普通出牌、出刚摸到的牌与叠加动作的
+  // 出牌者都是当时轮到的座位，只有跳牌经 jumpInPlay 传入别人的座位；
+  // 跳入的 +2 带上窗口累计（见 jumpInPlay），叠加与跳牌两个标记同时成立。
+  // 回合超时、保留、接受摸牌不产生 played 事件，天然不带任何标记。
+  const jumpedIn = actorIndex !== state.currentPlayerIndex;
+  const playedEvent: MatchEvent = {
+    type: "played",
+    playerId,
+    card: { ...card },
+    ...(stackDrawCount > 0 ? { stacked: true as const } : {}),
+    ...(stackDrawCount > 0
       ? {
-          type: "played",
-          playerId,
-          card: { ...card },
-          stacked: true,
           drawCount:
             card.kind === "draw_two"
               ? stackDrawCount + 2
@@ -144,7 +151,9 @@ export function landCard(
                 ? stackDrawCount + 4
                 : stackDrawCount,
         }
-      : { type: "played", playerId, card: { ...card } };
+      : {}),
+    ...(jumpedIn ? { jumpedIn: true as const } : {}),
+  };
   const events: MatchEvent[] = [playedEvent];
   const actorHand = hands[actorIndex] ?? [];
   const handIsEmpty = actorHand.length === 0;
