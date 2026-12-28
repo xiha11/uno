@@ -3953,6 +3953,13 @@ function driveWholeMatch(seed: number): WholeMatchDrive {
   const views: (MatchView | undefined)[] = [room.hostView, room.guestView];
   let winnerId = "";
   let initialTopSeen = false;
+  // 开局快照人人一份：弃牌堆顶和最近打出的牌（含被盖掉的开局首张）都是公开信息
+  for (const openingView of views) {
+    publicIds.add(openingView?.discardTop.id ?? "");
+    for (const card of openingView?.recentDiscards ?? []) {
+      publicIds.add(card.id);
+    }
+  }
 
   /** 收走全部挂着的消息，记录并逐条检查；返回各自最新一份对局视图 */
   const record = (): (MatchView | undefined)[] => {
@@ -3971,10 +3978,11 @@ function driveWholeMatch(seed: number): WholeMatchDrive {
         if (match === undefined) {
           continue;
         }
-        // 视图部分只允许出现自己的手牌、刚摸到的牌和弃牌堆顶
+        // 视图部分只允许出现自己的手牌、刚摸到的牌、弃牌堆顶和最近打出的牌
         const allowed = new Set([
           ...match.hand.map((card) => card.id),
           match.discardTop.id,
+          ...(match.recentDiscards ?? []).map((card) => card.id),
           ...(match.drawnCard !== undefined ? [match.drawnCard.id] : []),
         ]);
         const roomIds = cardIdsInText(JSON.stringify(message.room));

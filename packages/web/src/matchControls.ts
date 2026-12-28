@@ -92,8 +92,9 @@ export type MatchControls =
   { kind: "draw" } | { kind: "play_drawn"; drawnCard: Card } | { kind: "none" };
 
 /**
- * 此刻该显示哪些操作：轮到我且等待出牌时显示「摸一张」；
- * 轮到我且等待出摸到的牌时显示「打出这张牌」「保留」；其它情况什么都不显示。
+ * 此刻该显示哪些操作：轮到我且等待出牌时返回 draw（摸牌堆可点，CenterTable
+ * 提示「点击摸牌」）；轮到我且等待出摸到的牌时显示「打出这张牌」「保留」；
+ * 其它情况什么都不显示。
  */
 export function matchControls(match: MatchView, meId: string): MatchControls {
   const myTurn = match.currentPlayerId === meId;
@@ -185,7 +186,7 @@ export function challengeHint(
 }
 
 /**
- * 当前玩家座位牌上的回合标记；不显示时是 undefined。
+ * 当前玩家座位块上的回合标记；不显示时是 undefined。
  * 当前玩家是这个座位：轮到我是「轮到你出牌」（催促文案），轮到别人是「出牌中」。
  * 连接状态不是「已连接」（connected 为 false）时不显示——断线期间快照可能
  * 已过期（服务器可能已把回合交给托管 AI），催促文案让位给房间页顶部的

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { turnTimer } from "./turnTimer";
 
-// 剩余毫秒数 → 座位牌上的回合计时文案；null（不计时）→ undefined（不显示）。
+// 剩余毫秒数 → 座位块上的回合计时文案；null（不计时）→ undefined（不显示）。
 
 describe("回合剩余秒数的格式", () => {
   it("null（该房间不计时）返回 undefined，界面据此不显示回合计时", () => {

@@ -1,97 +1,232 @@
+import type { CSSProperties } from "react";
 import type { MatchView } from "@uno/client-core";
-import CardFace, { ColorShape } from "./CardFace";
-import DirectionArrow from "./DirectionArrow";
+import CardBack from "./CardBack";
+import CardFace from "./CardFace";
+import DirectionRing from "./DirectionRing";
 import { COLOR_NAMES } from "./cardFaceLabel";
-import type { DealInDirection } from "./matchAnimations";
-import styles from "./MatchTable.module.css";
+import { discardScatter } from "./discardScatter";
+import {
+  isCompact,
+  rectStyle,
+  type TableLayout,
+  type TableSeatSide,
+} from "./tableLayout";
+import styles from "./CenterTable.module.css";
 
-// 中央信息区（MatchTable 拆分第二段）：摸牌堆、弃牌堆、当前颜色、方向箭头、
-// 待摸张数。出牌滑入与方向翻转的动画状态（playedEpoch / playedFrom /
-// flipEpoch，见 useMatchAnimations）由父级传入，这里只管渲染：
-// played 每来一次换 key 重挂载重播、从出牌者的方向滑入；
-// direction_reversed 让箭头翻转一次（同样换 key 重播）。
+// 中央区（issue #25 / ticket #29）：方向环 + 弃牌堆 + 摸牌堆，位置和大小由
+// tableLayout 算出（layout 由父级传入），照原型变体 A 重做样子：
+// 方向环铺满 layout.ring（外径 = ring 宽、线粗 = ringStroke），颜色 = 当前颜色
+// （还没选色时中性色），箭头指出牌方向，方向名称给读屏（装饰 SVG 隐藏）；
+// 弃牌堆画最近打出的 5 张（视图 recentDiscards，服务端已按 RECENT_DISCARDS_MAX
+// 截断、末尾是顶张；升级前的旧缓存快照没有这个字段，退回只画顶张），水平居中
+// 在环心上，每张的偏转由牌 id 算出（discardScatter，刷新、重连后不变），顶张
+// 沿用出牌滑入动画（换 key 重播）；摸牌堆是按钮（canDraw 且已连接时可点，
+// 点了摸一张牌），3–4 张错位牌背叠出厚度 + 剩余张数 + 当前颜色文字，轮到我且
+// 没有能打出的牌时上方显示「点击摸牌」和向下的橙色箭头（上下轻跳）。
+// 出牌滑入与方向翻转的动画状态（playedEpoch / playedFrom / flipEpoch，见
+// useMatchAnimations）由父级传入，这里只管渲染：played 每来一次换 key 重播、
+// 从出牌者座位的边滑入；direction_reversed 让环翻转一次（同样换 key 重播）。
+// 摸牌堆中心坐标在 layout.drawPile 里，摸牌飞入动画（#30）从同一处取起点。
+
+/** 牌背堆每张的错位距离（px）：叠出厚度（照原型 CardBackStack） */
+const PILE_STACK_OFFSET = 3;
 
 interface CenterTableProps {
   /** 我的对局视图，即房间快照里的 room.match */
   match: MatchView;
+  /** 牌桌布局（MatchTable 量框后算出）：环的外接框、摸牌堆区域与尺寸数值 */
+  layout: TableLayout;
   /** 出牌动画的纪元数（played 事件每来一次加一）：换 key 重播 */
   playedEpoch: number;
-  /** 最近一次出牌者坐的方位：新顶牌滑入的来向 */
-  playedFrom: DealInDirection;
+  /** 最近一次出牌者座位的边（我自己出牌记作 "my"，映射成从下方滑入）：
+   *  新顶牌滑入的来向 */
+  playedFrom: TableSeatSide | "my";
   /** 方向翻转动画的纪元数（direction_reversed 每来一次加一）：换 key 重播 */
   flipEpoch: number;
+  /** 轮到我、等待出牌阶段且已连接：摸牌堆可点，点了提交 draw */
+  canDraw: boolean;
+  /** 轮到我且手里没有能打出的牌：摸牌堆上方显示「点击摸牌」 */
+  showDrawHint: boolean;
+  /** 点摸牌堆摸一张牌（父级清本地提示后提交 draw） */
+  onDraw: () => void;
 }
 
 export default function CenterTable({
   match,
+  layout,
   playedEpoch,
   playedFrom,
   flipEpoch,
+  canDraw,
+  showDrawHint,
+  onDraw,
 }: CenterTableProps) {
-  // 当前颜色是 null 表示有人在选颜色（万能牌/+4 已打出、颜色未定），界面显示「待选择」
+  // 当前颜色是 null 表示有人在选颜色（万能牌/+4 已打出、颜色未定），环和
+  // 文字都用中性色、文字显示「待选择」
   const currentColor = match.currentColor;
+  const { ring, drawPile, metrics } = layout;
+  // 环线粗细换算成 viewBox 单位（viewBox 100 = 环外径）
+  const ringStrokeUnits = (metrics.ringStroke * 100) / metrics.ringSize;
+  // 弃牌堆：最近打出的牌，末尾是顶张；旧缓存快照没有这份字段时退回只画顶张
+  const discards = match.recentDiscards ?? [match.discardTop];
+  // 摸牌堆牌背张数：规格「由 3 到 4 张错位的牌背叠出厚度」——始终 3–4 张，
+  // 剩余越多越厚（每 15 张加一张）；只剩 0 张时画 1 张表示摸空
+  const stackCount =
+    match.drawPileCount === 0
+      ? 1
+      : Math.min(4, Math.max(3, Math.ceil(match.drawPileCount / 15)));
+  const stackExtra = (stackCount - 1) * PILE_STACK_OFFSET;
+  const colorText =
+    currentColor === null ? "待选择" : COLOR_NAMES[currentColor];
+  const compact = isCompact(metrics);
+  // 出牌滑入的来向 = 出牌者座位的边；我自己出牌（"my"）从下方滑入
+  const playedFromClass =
+    playedFrom === "my"
+      ? styles.playedCardFrom_bottom
+      : styles[`playedCardFrom_${playedFrom}`];
   return (
-    <div className={styles.center}>
-      <div className={styles.pile}>
-        {/* 出牌到位动画的包装层：played 事件每来一次换一次 key 重挂载重播，
-            从出牌者的方向滑入（方向 class 只有四种，见样式 playedCardFrom_*） */}
+    <>
+      {/* 方向环的外接框（= layout.ring）：环 SVG 铺满框（装饰，读屏读外层的
+          方向名称），direction_reversed 换 key 重挂载重播翻转动画；弃牌堆
+          居中盖在环心上，内沿与环保持间隙（环外径由布局定，见 tableLayout） */}
+      <div className={styles.ringBox} style={rectStyle(ring)}>
         <div
-          key={playedEpoch}
-          className={[
-            styles.playedCard,
-            playedEpoch > 0 ? styles[`playedCardFrom_${playedFrom}`] : "",
-          ]
-            .filter(Boolean)
-            .join(" ")}
+          key={flipEpoch}
+          className={styles.ringFlip}
+          role="img"
+          aria-label={`出牌方向：${match.direction === "forward" ? "正向" : "反向"}`}
         >
-          <CardFace
-            card={match.discardTop}
-            size="discard"
-            chosenColor={currentColor ?? undefined}
+          <DirectionRing
+            color={currentColor}
+            direction={match.direction}
+            strokeWidth={ringStrokeUnits}
+            className={styles.ringSvg}
           />
         </div>
-        <p className={styles.pileLabel}>弃牌堆</p>
-      </div>
-      <div className={styles.pile}>
-        <div className={styles.drawPileBack} aria-hidden="true" />
-        <p className={styles.pileLabel}>
-          摸牌堆 <strong>{match.drawPileCount}</strong> 张
-        </p>
-      </div>
-      <div className={styles.centerInfo}>
-        {currentColor === null ? (
-          <p className={styles.infoText}>当前颜色：待选择</p>
-        ) : (
-          <>
+        {discards.map((card, index) => {
+          // 偏转由牌 id 哈希算出、固定不变；幅度上限 = 本视口的布局值
+          const scatter = discardScatter(
+            card.id,
+            metrics.scatterDeg,
+            metrics.scatterShift,
+          );
+          const isTop = index === discards.length - 1;
+          return (
             <div
-              className={[
-                styles.currentColor,
-                styles[`currentColor_${currentColor}`],
-              ].join(" ")}
+              key={card.id}
+              className={styles.discardCard}
+              style={{
+                transform: `translate(-50%, -50%) rotate(${scatter.rotateDeg}deg) translate(${scatter.dx}px, ${scatter.dy}px)`,
+              }}
             >
-              <ColorShape color={currentColor} />
+              {/* 顶张沿用出牌到位的滑入动画：played 每来一次换 key 重播 */}
+              {isTop ? (
+                <div
+                  key={playedEpoch}
+                  className={[
+                    styles.playedCard,
+                    playedEpoch > 0 ? playedFromClass : "",
+                  ]
+                    .filter(Boolean)
+                    .join(" ")}
+                >
+                  <CardFace
+                    card={card}
+                    size="discard"
+                    chosenColor={currentColor ?? undefined}
+                  />
+                </div>
+              ) : (
+                <CardFace card={card} size="discard" />
+              )}
             </div>
-            <p className={styles.infoText}>
-              当前颜色：{COLOR_NAMES[currentColor]}
-            </p>
-          </>
-        )}
-        <DirectionArrow
-          key={flipEpoch}
-          forward={match.direction === "forward"}
-          flip={flipEpoch > 0}
-        />
-        <p className={styles.infoText}>
-          出牌方向：
-          {match.direction === "forward" ? "正向" : "反向"}
-        </p>
-        {/* 被迫摸牌（+2/+4 结算中），所有人可见；与座位牌上的徽章一致 */}
+          );
+        })}
+      </div>
+      {/* 摸牌堆区域（= layout.drawPile）：「点击摸牌」提示 + 牌背堆按钮 +
+          剩余张数 + 当前颜色，纵向居中排；牌背宽覆盖成摸牌堆自己的 */}
+      <div
+        className={styles.drawPileZone}
+        style={
+          {
+            ...rectStyle(drawPile),
+            // 摸牌堆的牌背宽（CardBack 吃 --uno-back-width）：覆盖牌桌根下发的对手牌背宽
+            "--uno-back-width": `${metrics.pileBackW}px`,
+          } as CSSProperties
+        }
+      >
+        <div className={styles.pileGroup}>
+          {showDrawHint && (
+            <div
+              className={[styles.drawHint, compact ? styles.drawHintRow : ""]
+                .filter(Boolean)
+                .join(" ")}
+              style={{ bottom: `calc(100% + ${metrics.hintGap}px)` }}
+            >
+              点击摸牌
+              <svg
+                className={styles.hintArrow}
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path
+                  d="M12 3v14M6 11l6 7 6-7"
+                  stroke="currentColor"
+                  strokeWidth="3"
+                  fill="none"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            </div>
+          )}
+          {/* 摸牌堆按钮：轮到我、等待出牌阶段且已连接时可点（点了提交 draw）；
+              剩余张数与当前颜色进无障碍名称（可见文本对读屏重复则省略） */}
+          <button
+            type="button"
+            className={styles.drawPileButton}
+            disabled={!canDraw}
+            aria-label={`摸牌堆，剩余 ${match.drawPileCount} 张，当前颜色：${colorText}`}
+            onClick={onDraw}
+          >
+            <span
+              className={styles.pileStack}
+              aria-hidden="true"
+              style={{
+                width: metrics.pileBackW + stackExtra,
+                height: metrics.pileBackH + stackExtra,
+              }}
+            >
+              {Array.from({ length: stackCount }, (_, index) => (
+                <CardBack
+                  key={index}
+                  className={styles.pileStackBack}
+                  style={{
+                    left: (stackCount - 1 - index) * PILE_STACK_OFFSET,
+                    top: (stackCount - 1 - index) * PILE_STACK_OFFSET,
+                  }}
+                />
+              ))}
+            </span>
+            <span className={styles.pileText}>
+              剩余 {match.drawPileCount} 张
+            </span>
+            {/* 当前颜色文字用正常文字色（给色弱玩家读的，规格用户故事 19；
+                蓝 / 红在深色面板上对比度不够），颜色名加粗 */}
+            <span className={styles.pileText}>
+              当前颜色：<strong>{colorText}</strong>
+            </span>
+          </button>
+        </div>
+        {/* 被迫摸牌（+2/+4 结算中），所有人可见；操作区的「摸 N 张」按钮只在
+            轮到我回应时出现，这里是给全桌的进度提示，两者不互替 */}
         {match.pendingDraw !== undefined && (
           <p className={styles.pendingDrawText}>
             待摸 <strong>{match.pendingDraw.count}</strong> 张
           </p>
         )}
       </div>
-    </div>
+    </>
   );
 }

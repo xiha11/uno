@@ -1,0 +1,227 @@
+/* 座位层（ticket #28，照原型分支的 SeatBlock.module.css 重写）：座位块放进
+   tableLayout 算出的固定矩形（内联下发），这里只管块的样子与内部排版。
+   块的宽高按视口固定、不随内容变：昵称超长省略；徽章一行放不下换行，
+   放不下的部分裁掉——紧凑视口（块高三行）的徽章字号随行高变小、三个
+   徽章必须在一行放下，桌面（块高多一行）容得下第二行徽章。
+   层级：座位块 1（DOM 序在牌桌根元素里先于中央区与手牌），我的座位块 3
+   （与手牌同级）；牌背扇是块的兄弟节点、DOM 序在块之前，根部被块的底色
+   盖住（不盖徽章行），自由端伸向桌心、画在中央区之下。 */
+
+.seatLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  /* 对局开始（牌桌随快照挂载）时座位层整体淡入；只播一次，无延迟。
+     动画放在层上而不是块上：块上跑透明度动画会临时创建堆叠上下文，
+     牌背扇（DOM 序在块前）会在动画期间跳到块的底色之上。 */
+  animation: seat-in 0.35s ease-out backwards;
+}
+
+@keyframes seat-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* 座位块：固定矩形（内联下发）；竖排（column）头像在上、横排（row）
+   头像在左。上下不留内边距（紧凑视口三行加头像正好装满），竖排的
+   头像与文字只留 1px 间距（块的可用高度按它算） */
+.block {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  gap: 2px;
+  padding: 0 6px;
+  overflow: hidden;
+  color: var(--uno-color-text);
+  font-size: var(--uno-table-font-small);
+  line-height: var(--uno-seat-line);
+  background-color: var(--uno-color-panel);
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 8px;
+}
+
+.row {
+  flex-direction: row;
+  align-items: center;
+}
+
+.column {
+  flex-direction: column;
+  align-items: center;
+  row-gap: 1px;
+  padding: 0 2px;
+}
+
+/* 我的座位块：左下角固定矩形，层级抬到手牌同级（3） */
+.mySeat {
+  z-index: 3;
+}
+
+/* 轮到的玩家：实线亮色描边 + 光环，不加宽边框以免位移 */
+.currentSeat {
+  border-color: var(--uno-color-text);
+  box-shadow: 0 0 0 2px var(--uno-color-text);
+}
+
+.avatarWrap {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+
+/* 回合计时（issue #9）：红底白字圆徽章，挂在头像左上角（贴块内上沿，
+   往里收一点免得被块的裁剪削掉）；醒目档换橙色，且读屏文案带「仅剩」
+   （见 turnTimer.ts），不只靠颜色区分 */
+.turnTimerBadge {
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  display: grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  background-color: #e53935;
+  border: 2px solid #fff;
+  border-radius: 999px;
+  box-shadow: 0 2px 4px rgb(0 0 0 / 45%);
+}
+
+.turnTimerUrgent {
+  background-color: #ff6d00;
+}
+
+/* 我的回合计时秒数：第三行里的红色胶囊（我的块不挂头像徽章） */
+.timerInline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: calc(var(--uno-seat-line) - 2px);
+  padding: 0 4px;
+  color: #fff;
+  font-size: calc(var(--uno-seat-line) - 3px);
+  font-weight: 700;
+  line-height: 1;
+  background-color: #e53935;
+  border-radius: 999px;
+}
+
+.timerInlineUrgent {
+  background-color: #ff6d00;
+}
+
+/* 三行文字：昵称 / 手牌数 / 徽章。横排占头像右侧剩余宽度，竖排占满块宽 */
+.text {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+}
+
+.row .text {
+  flex: 1 1 0;
+  align-items: flex-start;
+}
+
+.column .text {
+  width: 100%;
+  align-items: center;
+}
+
+/* 每一行固定行高（块的高度不随内容变）；徽章放不下换行，第二行在
+   桌面视口露出（块多留了一行），紧凑视口裁掉 */
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  height: var(--uno-seat-line);
+  max-width: 100%;
+}
+
+/* 昵称超长省略（min-width: 0 让 flex 子项能缩到比内容窄） */
+.name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.count {
+  opacity: 0.85;
+}
+
+/* 徽章的公共样子：字号随行高（紧凑视口 10px、桌面 12px），一行里
+   三个徽章并排放得下 */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0.2em;
+  overflow: hidden;
+  font-size: calc(var(--uno-seat-line) - 3px);
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  border-radius: 0.25em;
+}
+
+/* 房主标记：和大厅座位列表一致的描边胶囊，对局中房主转移后跟最新快照走
+   （判定见 seatBadges.hostBadge） */
+.hostBadge {
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  opacity: 0.9;
+}
+
+/* 托管中（issue #17）与被迫摸牌（+2/+4 结算中）都用醒目的警示底色 */
+.takeoverBadge,
+.drawBadge {
+  color: var(--uno-color-bg);
+  background-color: var(--uno-color-error);
+}
+
+/* 只剩一张牌玩家的 UNO 标记（issue #13 展示项）：文字加感叹号（灰度/读屏
+    都不靠颜色），UNO 经典的琥珀底色与卡面黄色一致，配深色字保证对比 */
+.unoBadge {
+  color: var(--uno-color-bg);
+  background-color: var(--uno-card-yellow);
+}
+
+/* 牌背扇：座位块的兄弟节点、DOM 序在块之前（块的底色盖住根部），
+   正方形容器绕中心转到来座内侧（见 opponentFan.SIDE_ROTATION），
+   位置由 SeatLayer 按块的矩形内联下发 */
+.fan {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+}
+
+/* 扇里的每张牌背：底部中心为轴，先转开再沿自身方向抬起（内联下发） */
+.fanCard {
+  position: absolute;
+  transform-origin: 50% 100%;
+}
+
+/* 无障碍名称专用的视觉隐藏（回合文字、回合计时文案）：
+   七条声明共用 App.module.css 的 .srOnly */
+.srOnly {
+  composes: srOnly from "./App.module.css";
+}
+
+/* 减少动态效果：座位层直接以最终状态出现 */
+@media (prefers-reduced-motion: reduce) {
+  .seatLayer {
+    animation: none;
+  }
+}

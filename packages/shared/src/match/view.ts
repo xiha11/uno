@@ -7,7 +7,7 @@ import { sortHand } from "../hand.js";
 import type { MatchEvent, MatchView } from "./types.js";
 import { isWildCard, windowOpenToJumpIn } from "./cardRules.js";
 import { getLegalActions } from "./legalActions.js";
-import { stateKey, type Match } from "./state.js";
+import { RECENT_DISCARDS_MAX, stateKey, type Match } from "./state.js";
 import { copyEvent, seatIndexOf, topOf } from "./stateOps.js";
 
 /**
@@ -30,6 +30,9 @@ export function getView(match: Match, playerId: string): MatchView {
     direction: state.direction,
     currentColor: state.currentColor,
     discardTop: { ...discardTop },
+    recentDiscards: state.discardPile
+      .slice(-RECENT_DISCARDS_MAX)
+      .map((card) => ({ ...card })),
     drawPileCount: state.drawPile.length,
     hand: sortHand(state.hands[index] ?? []).map((card) => ({ ...card })),
     players: state.players.map((player, seat) => ({

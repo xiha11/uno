@@ -16,6 +16,7 @@ export {
   type PlayDirection,
   type ResponseWindow,
   MAX_PLAYERS,
+  RECENT_DISCARDS_MAX,
   createMatch,
   expireResponseWindow,
   getLegalActions,

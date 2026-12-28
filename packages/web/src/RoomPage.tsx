@@ -29,7 +29,9 @@ import styles from "./Room.module.css";
 // 大厅：房间码、加入链接与复制、座位列表（按加入顺序，空位补齐到 8，托管中的
 // 座位带「托管中」徽章）、三条房规的开关（各带一句话说明；只有房主能改，
 // 非房主禁用，对局中不显示）、房主的「添加 AI」「开始对局」、离开；连接状态一直可见。
-// 对局中：大厅信息收起，渲染牌桌（出牌、摸牌等操作在牌桌内），连接状态和「离开」保留。
+// 对局中：大厅信息收起，牌桌占满视口（issue #25 横屏专属）；连接状态标签与
+// 「离开」收进牌桌左上角的菜单浮层（内容在这里组装），断线提示不经菜单、
+// 直接显示在菜单按钮下方。
 // 结算：渲染结算页（获胜者与名次）；房主点「再来一局」回到大厅（在途保护与
 // 连接判定沿用现有机制），非房主显示等待提示；两种身份都能离开。
 // 连接不在「已连接」时三个形态都显示一条状态提示（重连中 / 回到座位中），
@@ -114,19 +116,16 @@ export default function RoomPage() {
       </p>
     ) : undefined;
 
-  // 对局中：大厅信息收起，只留连接状态、牌桌和离开。服务器拒绝的提示由
-  // 牌桌操作区显示（前端修复五：几秒自动消失，不再挂在「离开」按钮下方、
-  // 不把页面顶出滚动条）；「对局数据尚未到达」时还没有操作区，错误照旧
-  // 显示在底部错误区块。
+  // 对局中：大厅信息收起，牌桌占满视口（issue #25 横屏专属）。连接状态标签
+  // 和「离开」收进牌桌左上角的菜单浮层（内容在这里组装、摆位归牌桌），
+  // 断线提示不经菜单、直接显示在菜单按钮下方（linkHint 传入牌桌）。
+  // 服务器拒绝的提示由牌桌操作区显示（前端修复五：几秒自动消失）；
+  // 「对局数据尚未到达」时还没有牌桌和菜单，状态、错误与「离开」照旧
+  // 显示在舞台中央。
   // 结算状态但结算数据还没到（roomPageView 兜底成对局中）时，同样显示等待提示。
   if (view === "match") {
     return (
       <section className={styles.matchView}>
-        {/* 对局形态的状态行只保留一行（前端修复六）：断线时的提示（连接已断开，
-            正在重连…/正在回到座位…）与状态标签（重连中/回到座位中）语义重复，
-            两行并存会多出约 22px——桌区已收在 16.5rem 下限不能再让，
-            「离开」会被顶出 720 的视口。提示存在时取代状态标签，行数不变 */}
-        {hint !== undefined ? hintLine : <ConnectionStatusText />}
         {room.match !== undefined ? (
           <MatchTable
             match={room.match}
@@ -134,20 +133,34 @@ export default function RoomPage() {
             hostPlayerId={room.hostPlayerId}
             nicknames={room.seats}
             events={matchEvents}
+            menu={
+              <>
+                <ConnectionStatusText />
+                <button
+                  type="button"
+                  className={appStyles.button}
+                  onClick={handleLeave}
+                >
+                  离开
+                </button>
+              </>
+            }
+            linkHint={hint}
           />
         ) : (
           <>
+            {hint !== undefined ? hintLine : <ConnectionStatusText />}
             <p className={appStyles.note}>对局数据尚未到达，请稍候。</p>
             <ErrorText />
+            <button
+              type="button"
+              className={appStyles.button}
+              onClick={handleLeave}
+            >
+              离开
+            </button>
           </>
         )}
-        <button
-          type="button"
-          className={appStyles.button}
-          onClick={handleLeave}
-        >
-          离开
-        </button>
       </section>
     );
   }
@@ -157,7 +170,7 @@ export default function RoomPage() {
   // （leave_room 在结算里等同离开，座位立即释放）。
   if (view === "result" && room.match?.result !== undefined) {
     return (
-      <section className={styles.matchView}>
+      <section className={styles.resultView}>
         <ConnectionStatusText />
         {hintLine}
         <MatchResult

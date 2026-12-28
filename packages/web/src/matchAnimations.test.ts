@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Card, MatchEvent } from "@uno/client-core";
 import {
-  dealInDirection,
+  drawnCardIds,
   incomingEvents,
   startsNewMatch,
   startsNewMatchSince,
@@ -132,25 +132,73 @@ describe("换成新一份累积列表后，刚到的批次是否开始新对局"
   });
 });
 
-describe("出牌者方位（出牌动画滑入的方向）", () => {
-  it("桌心左侧的座位：从左", () => {
-    expect(dealInDirection({ xPercent: 12, yPercent: 50 })).toBe("left");
+// 摸牌飞入该飞哪几张：摸到的牌不能出时引擎直接结束回合，视图里的
+// drawnCard 从不出现，飞入改由「我摸了牌」的事实触发——批次里有我摸牌
+// （drew）的事件时，当前手牌相对上一份新进的牌就是刚摸进来的
+describe("我刚摸进手牌的牌 id", () => {
+  const myId = "me";
+  const handBefore = [red5, blue7];
+  const drawn1: Card = {
+    id: "green-2-1",
+    kind: "number",
+    color: "green",
+    value: 2,
+  };
+  const drawn2: Card = {
+    id: "yellow-3-1",
+    kind: "number",
+    color: "yellow",
+    value: 3,
+  };
+  const drewMine: MatchEvent = { type: "drew", playerId: myId, count: 1 };
+  const drewMineTwo: MatchEvent = { type: "drew", playerId: myId, count: 2 };
+  const drewOther: MatchEvent = { type: "drew", playerId: "p2", count: 1 };
+
+  it("批次里有我摸牌、手牌多一张：返回新进的那张", () => {
+    const after = [...handBefore, drawn1];
+    expect(drawnCardIds([drewMine], myId, handBefore, after)).toEqual([
+      "green-2-1",
+    ]);
   });
 
-  it("桌心右侧的座位：从右", () => {
-    expect(dealInDirection({ xPercent: 88, yPercent: 50 })).toBe("right");
+  it("摸 N 张（accept_draw 的 count > 1）：按当前手牌顺序返回新进的几张", () => {
+    const after = [red5, drawn1, blue7, drawn2];
+    expect(drawnCardIds([drewMineTwo], myId, handBefore, after)).toEqual([
+      "green-2-1",
+      "yellow-3-1",
+    ]);
   });
 
-  it("桌心上方的座位：从上", () => {
-    expect(dealInDirection({ xPercent: 50, yPercent: 16 })).toBe("top");
+  it("批次里摸牌的是别人：空", () => {
+    const after = [...handBefore, drawn1];
+    expect(drawnCardIds([drewOther], myId, handBefore, after)).toEqual([]);
   });
 
-  it("桌心下方（我的座位）：从下", () => {
-    expect(dealInDirection({ xPercent: 50, yPercent: 90 })).toBe("bottom");
+  it("批次里没有摸牌事件：空", () => {
+    const after = [blue7];
+    expect(
+      drawnCardIds([playedRed5, reversed], myId, handBefore, after),
+    ).toEqual([]);
   });
 
-  it("斜方向取偏移更大的轴", () => {
-    expect(dealInDirection({ xPercent: 20, yPercent: 16 })).toBe("top");
-    expect(dealInDirection({ xPercent: 80, yPercent: 70 })).toBe("right");
+  it("批次里有我摸的牌但手牌没有多出新牌：空", () => {
+    expect(drawnCardIds([drewMine], myId, handBefore, handBefore)).toEqual([]);
+  });
+
+  it("批次里混着别人的出牌事件也不影响", () => {
+    const after = [...handBefore, drawn1];
+    expect(
+      drawnCardIds([playedRed5, drewOther, drewMine], myId, handBefore, after),
+    ).toEqual(["green-2-1"]);
+  });
+
+  it("不修改三份入参", () => {
+    const batch = [drewMineTwo];
+    const previous = [...handBefore];
+    const current = [red5, drawn1, blue7, drawn2];
+    drawnCardIds(batch, myId, previous, current);
+    expect(batch).toEqual([drewMineTwo]);
+    expect(previous).toEqual(handBefore);
+    expect(current).toEqual([red5, drawn1, blue7, drawn2]);
   });
 });
