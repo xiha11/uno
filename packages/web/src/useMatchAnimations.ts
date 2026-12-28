@@ -6,7 +6,7 @@ import {
   drawnCardIds,
 } from "./matchAnimations";
 import type { DealInDirection } from "./matchAnimations";
-import type { TableLayout } from "./tableLayout";
+import { seatSlotIndexForPlayer, type TableLayout } from "./tableLayout";
 
 // 发牌动画的总时长（每张错开 70ms + 单张 0.45s，见样式），播完后由定时器摘掉动画类，
 // 之后摸进手牌的牌不再播飞入动画；上限 1.5 秒（issue #19）
@@ -123,8 +123,9 @@ export function useMatchAnimations(
     if (lastPlayed === undefined) {
       return;
     }
-    // 出牌者座位的边决定新顶牌滑入的来向（issue #25）：出牌者是我的下家第
-    // 几个 → seatSlots 对应项的边；我自己出牌时固定从下方滑入
+    // 出牌者座位的边决定新顶牌滑入的来向（issue #25）：座位下标 → seatSlots
+    // 对应项的边（换算见 tableLayout.seatSlotIndexForPlayer）；我自己出牌时
+    // 固定从下方滑入
     const seatIndex = match.players.findIndex(
       (seat) => seat.playerId === lastPlayed.playerId,
     );
@@ -132,11 +133,10 @@ export function useMatchAnimations(
       if (seatIndex === myIndex) {
         setPlayedFrom(dealInDirection("my"));
       } else {
-        const playerCount = match.players.length;
-        const order =
-          (((seatIndex - myIndex - 1) % playerCount) + playerCount) %
-          playerCount;
-        const slot = layout.seatSlots[order];
+        const slot =
+          layout.seatSlots[
+            seatSlotIndexForPlayer(match.players.length, myIndex, seatIndex)
+          ];
         if (slot !== undefined) {
           setPlayedFrom(dealInDirection(slot.side));
         }

@@ -9,6 +9,7 @@ import { turnBadge } from "./matchControls";
 import { computeOpponentFan, FAN_TUCK, SIDE_ROTATION } from "./opponentFan";
 import {
   rectStyle,
+  seatSlotIndexForPlayer,
   type TableLayout,
   type TableRect,
   type TableSeatSlot,
@@ -311,11 +312,10 @@ export default function SeatLayer({
     <div className={styles.seatLayer}>
       {match.players.map((seat, index) => {
         const isMe = seat.playerId === meId;
-        // 对手按出牌顺序落固定槽位：座位下标 → 出牌顺序（我的下家是第 0 个）
-        // → seatSlots 对应项；我自己的块用左下角的固定矩形
-        const order =
-          (((index - myIndex - 1) % playerCount) + playerCount) % playerCount;
-        const slot = layout.seatSlots[order];
+        // 对手按出牌顺序落固定槽位：座位下标 → seatSlots 对应项（换算见
+        // tableLayout.seatSlotIndexForPlayer）；我自己的块用左下角的固定矩形
+        const slot =
+          layout.seatSlots[seatSlotIndexForPlayer(playerCount, myIndex, index)];
         let rect: TableRect;
         let fanSlot: TableSeatSlot | undefined;
         if (isMe) {

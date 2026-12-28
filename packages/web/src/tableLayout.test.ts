@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { tableLayout, type TableRect, type TableSeatSide } from "./tableLayout";
+import {
+  seatSlotIndexForPlayer,
+  tableLayout,
+  type TableRect,
+  type TableSeatSide,
+} from "./tableLayout";
 
 // 牌桌固定布局纯函数的单测（issue #25 数值表 + ticket #27 定死的取值）。
 // 期望值全部按规格手算得到，不用被测函数的输出反推。
@@ -524,5 +529,50 @@ describe("tableLayout", () => {
         }
       }
     }
+  });
+
+  // 出牌者是我的下家第几个 → seatSlots 下标（SeatLayer 摆座位块、
+  // useMatchAnimations 认出牌者坐哪条边共用这一个换算）
+  describe("seatSlotIndexForPlayer（座位下标 → seatSlots 下标）", () => {
+    it("2–8 人、我在每个座位：我的下家是 0，出牌顺序第 k 个对手映射到下标 k", () => {
+      for (let playerCount = 2; playerCount <= 8; playerCount += 1) {
+        for (let meIndex = 0; meIndex < playerCount; meIndex += 1) {
+          for (let order = 0; order < playerCount - 1; order += 1) {
+            const playerIndex = (meIndex + 1 + order) % playerCount;
+            expect(
+              seatSlotIndexForPlayer(playerCount, meIndex, playerIndex),
+            ).toBe(order);
+          }
+        }
+      }
+    });
+
+    it("2–8 人、我在每个座位：上家（出牌顺序最后一个）映射到最后一个下标", () => {
+      for (let playerCount = 2; playerCount <= 8; playerCount += 1) {
+        for (let meIndex = 0; meIndex < playerCount; meIndex += 1) {
+          const previous = (meIndex - 1 + playerCount) % playerCount;
+          expect(seatSlotIndexForPlayer(playerCount, meIndex, previous)).toBe(
+            playerCount - 2,
+          );
+        }
+      }
+    });
+
+    it("座位顺序换算与落槽规则对上：seatSlots[换算值] 正是那个玩家", () => {
+      // 反推一遍完整链路：把 seatSlots 的下标当成出牌顺序，玩家 k 坐在
+      // seatSlots[seatSlotIndexForPlayer(人数, 我, k)]
+      for (const frame of BASE_FRAMES) {
+        for (const direction of ["forward", "backward"] as const) {
+          const layout = tableLayout(frame, 5, direction);
+          const meIndex = 2;
+          for (let order = 0; order < 4; order += 1) {
+            const playerIndex = (meIndex + 1 + order) % 5;
+            expect(
+              layout.seatSlots[seatSlotIndexForPlayer(5, meIndex, playerIndex)],
+            ).toBe(layout.seatSlots[order]);
+          }
+        }
+      }
+    });
   });
 });

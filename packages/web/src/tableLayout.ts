@@ -233,6 +233,22 @@ export function isCompact(metrics: TableLayoutMetrics): boolean {
   return metrics.height < FRAME_DESKTOP;
 }
 
+/**
+ * 座位下标 → seatSlots 下标：对手按出牌顺序落槽（我的下家是第 0 个，再沿
+ * 出牌方向数），playerIndex 的出牌顺序号 = 相对我在出牌方向上的第几个对手。
+ * SeatLayer 摆座位块、useMatchAnimations 认出牌者坐哪条边都用这一个换算。
+ * 我自己（playerIndex = meIndex）不在 seatSlots 里，调用方自行处理。
+ */
+export function seatSlotIndexForPlayer(
+  playerCount: number,
+  meIndex: number,
+  playerIndex: number,
+): number {
+  return (
+    (((playerIndex - meIndex - 1) % playerCount) + playerCount) % playerCount
+  );
+}
+
 /** 取这个框尺寸、对手数与出牌方向下的整张牌桌布局 */
 export function tableLayout(
   frame: TableFrame,
