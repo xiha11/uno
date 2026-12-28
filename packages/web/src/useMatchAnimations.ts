@@ -14,6 +14,18 @@ const DEAL_ANIMATION_MS = 1200;
 // 我出的那张牌在手牌区保留退出占位的时长（动画 0.35s，稍长留出余量）
 const LEAVING_CARD_MS = 400;
 
+/** 我刚出的那张牌：按它在上一份手牌里的位置留一个淡出占位 */
+export interface LeavingCard {
+  card: Card;
+  index: number;
+}
+
+/** 我刚摸进手牌的牌（摸牌飞入动画）：这一轮新进的牌 id 与纪元数（每摸一次加一） */
+export interface DrawnFly {
+  cardIds: ReadonlyArray<string>;
+  epoch: number;
+}
+
 // 对局的四个动画（MatchTable 拆分第一段）：动画状态、两个 ref 和动画计时都
 // 在 hook 里，返回动画状态给调用处渲染。都由快照附带的对局事件触发，本身只用
 // CSS（样式见 MatchTable.module.css）；初始值按挂载时事件列表里已有的动画事件
@@ -43,9 +55,9 @@ export function useMatchAnimations(
     events?.some((event) => event.type === "direction_reversed") ? 1 : 0,
   );
   // 我出的那张牌：按它原来的位置在手牌区留一个淡出占位，播完移除
-  const [leavingCard, setLeavingCard] = useState<
-    { card: Card; index: number } | undefined
-  >(undefined);
+  const [leavingCard, setLeavingCard] = useState<LeavingCard | undefined>(
+    undefined,
+  );
   // 我刚摸进手牌的牌（ticket #30 摸牌飞入）：批次里有我摸牌（drew）的事件
   // 时，与上一份手牌比较，把这一轮新进的牌 id 记下并加纪元数（每摸一次加一），
   // HandRow 让这几张牌从摸牌堆中心飞进手牌（约 0.3s，见 HandRow.module.css
@@ -53,9 +65,7 @@ export function useMatchAnimations(
   // 所以触发靠「我摸了牌」的事件事实，不靠 drawnCard。重连、重挂载不重播：
   // 挂载时 consumedEventsRef 初始就指向挂载时的事件列表，之前发生的摸牌
   // 不算新到的批次；开局挂载也不播（发牌动画管开局的手牌飞入）。
-  const [drawnFly, setDrawnFly] = useState<
-    { cardIds: ReadonlyArray<string>; epoch: number } | undefined
-  >(undefined);
+  const [drawnFly, setDrawnFly] = useState<DrawnFly | undefined>(undefined);
   // 已处理完的事件列表：事件到达时用它算「刚到的」部分；挂载时的触发由上面的
   // 初始值负责，这里从空比起会重复触发，所以初始就指向挂载时的事件列表
   const consumedEventsRef = useRef<ReadonlyArray<MatchEvent> | undefined>(

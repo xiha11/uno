@@ -1,5 +1,5 @@
 // 对手牌背扇的几何（ticket #28，照原型分支的 opponentFan 重写）：
-// 以座位为轴朝牌桌中心展开，像真人持牌——根部在靠座位块的一侧、自由端
+// 以座位为轴朝牌桌中心展开，像真人把手牌展成扇——根部在靠座位块的一侧、自由端
 // 指向桌心，与「我」的手牌（根部在下沿、向上展开）互为镜像：
 //   top    根部在上沿，牌身倒置，向下展开（rotate 180°）
 //   left   根部在左沿，牌顶朝右，向右展开（rotate 90°）
@@ -22,8 +22,6 @@ const RADIUS_RATIO = 0.55;
 const STEP_DEG = 7;
 /** 扇形总角度上限的一半（度）：到了就只压紧不再摊开 */
 const MAX_HALF_DEG = 20;
-/** 最多画这么多张（再多只露边，没有可辨认的差别） */
-const MAX_COUNT = 30;
 
 /** 一张牌背在正方形里的摆位：先摆好盒子，再绕底部中心转开、抬起 radius */
 export interface OpponentFanCard {
@@ -69,7 +67,7 @@ export function computeOpponentFan(
   count: number,
   backWidth: number,
 ): OpponentFanGeometry {
-  const n = Math.max(0, Math.min(MAX_COUNT, Math.round(count)));
+  const n = Math.max(0, Math.round(count));
   const backHeight = backWidth * 1.5;
   if (n === 0) {
     return { size: 0, reach: 0, halfSpan: 0, radius: 0, cards: [] };

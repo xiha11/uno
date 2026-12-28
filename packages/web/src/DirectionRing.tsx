@@ -16,12 +16,6 @@ export interface DirectionRingProps {
   direction: PlayDirection;
   /** 环线粗细（viewBox 单位；像素粗细 × 100 ÷ 环径） */
   strokeWidth: number;
-  /** 环线中心线的半径（viewBox 单位，viewBox 半径 50） */
-  arcRadius?: number;
-  /** 箭头三角沿半径方向的半高（viewBox 单位） */
-  headHalfWidth?: number;
-  /** 整个环（弧 + 箭头）绕中心顺时针转过的角度 */
-  rotateDeg?: number;
   className?: string;
 }
 
@@ -33,9 +27,12 @@ const COLOR_VAR: Record<Color, string> = {
   blue: "var(--uno-card-blue)",
 };
 
-const DEFAULT_ARC_RADIUS = 47;
-const DEFAULT_HEAD_RATIO = 1.1;
-const DEFAULT_ROTATE_DEG = 6;
+/** 环线中心线的半径（viewBox 单位，viewBox 半径 50） */
+const ARC_RADIUS = 47;
+/** 箭头三角沿半径方向的半高 = 环线粗细 × 这个比例（viewBox 单位） */
+const HEAD_RATIO = 1.1;
+/** 整个环（弧 + 箭头）绕中心顺时针转过的角度（度） */
+const ROTATE_DEG = 6;
 
 /** SVG 角度：0° 在右、90° 在下（顺时针递增） */
 function polar(degrees: number, radius: number): [number, number] {
@@ -68,23 +65,21 @@ export default function DirectionRing({
   color,
   direction,
   strokeWidth,
-  arcRadius = DEFAULT_ARC_RADIUS,
-  headHalfWidth = DEFAULT_HEAD_RATIO * strokeWidth,
-  rotateDeg = DEFAULT_ROTATE_DEG,
   className,
 }: DirectionRingProps) {
   const ringColor = color === null ? "var(--uno-color-text)" : COLOR_VAR[color];
+  const headHalfWidth = HEAD_RATIO * strokeWidth;
   const pieces = ARCS.map((piece) => (
     <g key={piece.tip}>
       <path
-        d={arc(piece.from, piece.to, arcRadius)}
+        d={arc(piece.from, piece.to, ARC_RADIUS)}
         fill="none"
         stroke="currentColor"
         strokeWidth={strokeWidth}
         strokeLinecap="round"
       />
       <polygon
-        points={head(piece.tip, arcRadius, headHalfWidth)}
+        points={head(piece.tip, ARC_RADIUS, headHalfWidth)}
         fill="currentColor"
       />
     </g>
@@ -103,11 +98,8 @@ export default function DirectionRing({
       aria-hidden="true"
       focusable="false"
     >
-      {rotateDeg === 0 ? (
-        pieces
-      ) : (
-        <g transform={`rotate(${rotateDeg} 50 50)`}>{pieces}</g>
-      )}
+      {/* 整组绕中心转过 ROTATE_DEG（恒非 0，不再判空转） */}
+      <g transform={`rotate(${ROTATE_DEG} 50 50)`}>{pieces}</g>
     </svg>
   );
 }

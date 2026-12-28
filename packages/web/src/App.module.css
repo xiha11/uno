@@ -136,7 +136,7 @@ body {
   color: var(--uno-color-bg);
   background-color: var(--uno-color-text);
   /* 透明边框占住 .button 的 1px 边框位（前端修复五）：首页「单机」与
-     「建房」「加入」三个按钮同为 82×38（竖屏 82×44），不再差 2px */
+     「建房」「加入」三个按钮同为 82×38，不再差 2px */
   border: 1px solid transparent;
   border-radius: 0.375rem;
 }
@@ -150,6 +150,19 @@ body {
   margin: 0;
   font-size: 1rem;
   color: var(--uno-color-error);
+}
+
+/* ===== 全桌共用的视觉隐藏（读屏专用，不占布局）：座位层的回合文字与
+   回合计时文案（SeatLayer.module.css）、最近动作的朗读区
+   （RecentActions.module.css）都由 composes 共享这一份声明 */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* ===== 竖屏提示（issue #25）：应用只按横屏设计（ADR-0005），视口高大于宽时

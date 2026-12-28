@@ -23,19 +23,18 @@
   letter-spacing: 0.02em;
 }
 
-/* 每条动作一行；行与行之间在 DOM 里有空白分隔，读屏把新增的几行连成一句朗读 */
+/* 每条动作一行；行与行之间在 DOM 里有空白分隔，读屏把新增的几行连成一句朗读。
+   长句单行省略（规格：「最近动作」最多 2 行）：区域宽度按顶部座位槽定死，
+   超出的文字裁掉、不出第二行 */
 .recentActionLine {
   display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 读屏朗读区（aria-live="polite"）：内容是每批新增的行；
-   视觉上完全隐藏（裁剪到零尺寸），不占牌桌布局 */
+   视觉上完全隐藏（共用 App.module.css 的 .srOnly），不占牌桌布局 */
 .recentActionLive {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+  composes: srOnly from "./App.module.css";
 }

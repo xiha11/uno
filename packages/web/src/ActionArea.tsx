@@ -13,7 +13,7 @@ import type {
   MatchControls,
   SwapTargetControl,
 } from "./matchControls";
-import type { TableLayout } from "./tableLayout";
+import { rectStyle, type TableLayout } from "./tableLayout";
 import { useRoomStore } from "./roomStore";
 import { roomClient } from "./unoClient";
 import appStyles from "./App.module.css";
@@ -99,15 +99,7 @@ export default function ActionArea({
     top: ring.top + ring.height / 2 - actionArea.top,
   } satisfies CSSProperties;
   return (
-    <div
-      className={styles.actionArea}
-      style={{
-        left: actionArea.left,
-        top: actionArea.top,
-        width: actionArea.width,
-        height: actionArea.height,
-      }}
-    >
+    <div className={styles.actionArea} style={rectStyle(actionArea)}>
       {choosingColor && (
         <div
           className={`${styles.colorChoice} ${styles.overlay}`}
