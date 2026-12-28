@@ -153,13 +153,18 @@ body {
 }
 
 /* ===== 竖屏提示（issue #25）：应用只按横屏设计（ADR-0005），视口高大于宽时
-   这个整页元素盖住其余内容、只显示「请横屏」，让下面的界面不可见也不可点；
-   转成横向后隐藏。纯 CSS 断点判断，不引入 JS 监听 */
+   只显示「请横屏」；其余内容 display: none——不只是被盖住，还要离开无障碍树和
+   Tab 顺序，键盘和读屏也操作不到牌桌。转成横向后恢复。纯 CSS 断点判断，
+   不引入 JS 监听 */
 .portraitHint {
   display: none;
 }
 
 @media (orientation: portrait) {
+  .app > :not(.portraitHint) {
+    display: none;
+  }
+
   .portraitHint {
     position: fixed;
     inset: 0;

@@ -153,7 +153,7 @@ export default function MatchTable({
   // 动画（issue #19）：发牌、出牌滑入、方向翻转、离场占位的状态和 effect
   // 都在 useMatchAnimations（拆分第一段）；hook 内部事件分发的 effect 仍声明
   // 在「记上一份手牌」的 effect 之前（那边要用旧的这份手牌）
-  const { dealing, playedEpoch, playedFrom, flipEpoch, leavingCard } =
+  const { dealing, playedEpoch, playedFrom, flipEpoch, leavingCard, drawnFly } =
     useMatchAnimations(match, events, meId, layout);
 
   // 菜单浮层：点按钮开合，点外面或 Esc 关掉
@@ -301,14 +301,25 @@ export default function MatchTable({
         connected={connected}
         layout={layout}
       />
-      {/* 中央区：方向环外接框（现有箭头，#29 换方向环）+ 居中的弃牌顶张 +
-          摸牌堆区域（静态牌背 + 剩余张数 + 当前颜色） */}
+      {/* 中央区：方向环 + 居中的弃牌堆（最近 5 张）+ 可点摸牌堆（#29）。
+          能不能摸、要不要提示「点击摸牌」的判定与摸一张的提交都在这里，
+          CenterTable 只管渲染 */}
       <CenterTable
         match={match}
         layout={layout}
         playedEpoch={playedEpoch}
         playedFrom={playedFrom}
         flipEpoch={flipEpoch}
+        canDraw={controls.kind === "draw" && connected}
+        showDrawHint={
+          controls.kind === "draw" &&
+          connected &&
+          ![...cardStates.values()].some((state) => state === "playable")
+        }
+        onDraw={() => {
+          clearHint();
+          roomClient.submit({ type: "draw" });
+        }}
       />
       {/* 操作区（浮在手牌上方）：弹层与各阶段按钮的 JSX 归 ActionArea，
           服务器错误自己订阅 store；本地提示（hint）与清提示的回调传下去 */}
@@ -329,8 +340,9 @@ export default function MatchTable({
         hint={hint}
         onClearHint={clearHint}
       />
-      {/* 我的手牌：放进手牌区域（中心 x = metrics.handCx，底边伸出牌桌底边
-          metrics.handCut × 牌高，被牌桌框裁掉）；点牌的处理留在父级 */}
+      {/* 我的手牌：弧形大扇形（摆位由 handFan 按 metrics 与可出性算出），
+          底边伸出牌桌底边 metrics.handCut × 牌高，被牌桌框裁掉；可出的牌抬起
+          发光、点牌即出（处理留在父级）；摸到的牌从摸牌堆飞进手牌 */}
       <HandRow
         match={match}
         layout={layout}
@@ -338,6 +350,7 @@ export default function MatchTable({
         disabled={choosingColor || choosingSwap || !connected}
         dealing={dealing}
         leavingCard={leavingCard}
+        drawnFly={drawnFly}
         onCardClick={handleCardClick}
       />
     </section>

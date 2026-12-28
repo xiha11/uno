@@ -42,6 +42,16 @@ export function useMatchAnimations(
   const [leavingCard, setLeavingCard] = useState<
     { card: Card; index: number } | undefined
   >(undefined);
+  // 我刚摸到的牌（ticket #30 摸牌飞入）：drawnCard 出现时记下牌 id 与纪元数
+  // （每摸一次加一），HandRow 让那张牌从摸牌堆中心飞进手牌（约 0.3s，见
+  // HandRow.module.css 的 fly-in）。用 ref 记上一份 drawnCard 的 id：只在
+  // 「没有 → 有、且是新牌」时触发——打出后阶段离开、再摸是新纪元；重连
+  // 重挂载时 drawnCard 还是同一张，不重播。初始值按挂载时的 drawnCard 取，
+  // 开局挂载不播（发牌动画管开局的手牌飞入）。
+  const [drawnFly, setDrawnFly] = useState<
+    { cardId: string; epoch: number } | undefined
+  >(undefined);
+  const previousDrawnIdRef = useRef<string | undefined>(match.drawnCard?.id);
   // 已处理完的事件列表：事件到达时用它算「刚到的」部分；挂载时的触发由上面的
   // 初始值负责，这里从空比起会重复触发，所以初始就指向挂载时的事件列表
   const consumedEventsRef = useRef<ReadonlyArray<MatchEvent> | undefined>(
@@ -142,5 +152,25 @@ export function useMatchAnimations(
     previousHandRef.current = match.hand;
   }, [match.hand]);
 
-  return { dealing, playedEpoch, playedFrom, flipEpoch, leavingCard };
+  // 摸到的牌出现（摸牌动作后进入「等待出摸到的牌」阶段）时触发飞入动画：
+  // 纪元数每次摸牌加一，HandRow 用它换 key 重播
+  useEffect(() => {
+    const drawnId = match.drawnCard?.id;
+    if (drawnId !== undefined && drawnId !== previousDrawnIdRef.current) {
+      setDrawnFly((previous) => ({
+        cardId: drawnId,
+        epoch: (previous?.epoch ?? 0) + 1,
+      }));
+    }
+    previousDrawnIdRef.current = drawnId;
+  }, [match.drawnCard]);
+
+  return {
+    dealing,
+    playedEpoch,
+    playedFrom,
+    flipEpoch,
+    leavingCard,
+    drawnFly,
+  };
 }

@@ -28,9 +28,10 @@ const CHOICE_COLORS: ReadonlyArray<Color> = ["red", "yellow", "green", "blue"];
 // 选色弹层和换牌对象弹层改成绝对定位、中心对准方向环的中心（居中盖在弃牌
 // 堆上）：left/top 按布局换算成操作区坐标系内联下发（.overlay 负责回正中心
 // 与最高层级），出现期间手牌禁用。
-// 按钮：摸一张 / 打出这张牌 + 保留 / 摸 N 张 + 质疑 / UNO! / 抓 UNO，按阶段
-// 出现，未连接时禁用；响应窗口的等待提示（issue #16）与叠加接不上的原因提示
-// （issue #14）不挡手牌。「摸一张」按钮先留着（#29 删，换成点摸牌堆）。
+// 按钮：打出这张牌 + 保留 / 摸 N 张 + 质疑 / UNO! / 抓 UNO，按阶段出现，
+// 未连接时禁用；响应窗口的等待提示（issue #16）与叠加接不上的原因提示
+// （issue #14）不挡手牌。「摸一张」已删（issue #25：轮到我等待出牌时直接点
+// 牌桌上的摸牌堆摸牌，见 CenterTable）。
 // 服务器拒绝的提示（前端修复五）在这里自己订阅 store：几秒自动消失
 // （MatchErrorHint）；开始新对局/进入结算时 store 清掉错误，不再渲染。
 // 没有服务器拒绝时占位让给本地操作提示（hint，状态在父级 MatchTable）。
@@ -173,24 +174,11 @@ export default function ActionArea({
           </div>
         </div>
       )}
-      {/* 阶段按钮：摸一张 / 打出这张牌 + 保留 / 摸 N 张 + 质疑，未连接时禁用 */}
-      {(controls.kind !== "none" ||
+      {/* 阶段按钮：打出这张牌 + 保留 / 摸 N 张 + 质疑，未连接时禁用 */}
+      {(controls.kind === "play_drawn" ||
         drawControl.kind === "accept_draw" ||
         challenge.kind === "challenge") && (
         <div className={styles.actionRow}>
-          {controls.kind === "draw" && (
-            <button
-              type="button"
-              className={appStyles.primaryButton}
-              disabled={!connected}
-              onClick={() => {
-                onClearHint();
-                roomClient.submit({ type: "draw" });
-              }}
-            >
-              摸一张
-            </button>
-          )}
           {controls.kind === "play_drawn" && (
             <>
               <span className={styles.actionLabel}>刚摸到的牌能出</span>

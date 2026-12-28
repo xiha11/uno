@@ -118,8 +118,9 @@ export default function App() {
         <JoinPage key={route.roomCode} roomCode={route.roomCode} />
       )}
       {route.page === "room" && <RoomPage />}
-      {/* 竖屏提示（issue #25）：应用只按横屏设计，视口高大于宽时这个整页元素
-          盖住其余内容、只显示「请横屏」；横过来后由 CSS 断点隐藏，不引入 JS 监听 */}
+      {/* 竖屏提示（issue #25）：应用只按横屏设计，视口高大于宽时只显示「请横屏」，
+          其余内容被 App.module.css 的竖屏断点隐藏（不可见、不可聚焦、不在无障碍树里）；
+          横过来后恢复，不引入 JS 监听 */}
       <div className={styles.portraitHint}>请横屏</div>
     </main>
   );

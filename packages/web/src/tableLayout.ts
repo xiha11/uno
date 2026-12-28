@@ -246,7 +246,10 @@ export function tableLayout(
   ]);
   const discardH = discardW * 1.5;
   const scatterDeg = lerp(height, tall(16, 20));
-  const scatterShift = lerp(height, tall(3, 4));
+  // 位移上限 2 / 3：规格表自己的环外径（126 / 281）和弃牌尺寸算下来，环内沿到
+  // 散开弃牌的几何间隙只有 1.5–3px（原型同样紧），达不到规格说的 8–12px；
+  // 各减 1px 换一点余量，保证「环不压弃牌堆」
+  const scatterShift = lerp(height, tall(2, 3));
 
   const pileBackW = lerp(height, [
     [FRAME_SMALL, 35],
