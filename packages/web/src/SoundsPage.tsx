@@ -8,7 +8,7 @@ import { useRef, useState } from "react";
 import type { SoundEntry } from "./soundCatalog";
 import { SOUND_CATALOG } from "./soundCatalog";
 import { navigateToHash } from "./hashNavigate";
-import { applyRichness } from "./matchSounds";
+import { applyRichness } from "./matchSounds.variety";
 import { auditionSound } from "./soundAudition";
 import { MUSIC_CATALOG, type MusicTrack } from "./musicCatalog";
 import { MUSIC_CANDIDATES } from "./musicCandidates";

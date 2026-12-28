@@ -78,3 +78,14 @@ export function pendingSound(spec: PendingSoundSpec): PendingSound {
     duckMusic: entry.duckMusic,
   };
 }
+
+/** 这一批事件音里最晚结束的时刻（延迟 + 时长的最大值）：提醒音的排程基准 */
+export function eventBatchEndMs(
+  eventSounds: ReadonlyArray<PendingSound>,
+): number {
+  return eventSounds.reduce(
+    (latest, sound) =>
+      Math.max(latest, sound.delayMs + soundById(sound.id).durationMs),
+    0,
+  );
+}

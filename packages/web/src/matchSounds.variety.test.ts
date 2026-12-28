@@ -1,10 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Card, MatchEvent, RoomLinkState } from "@uno/client-core";
-import {
-  applyRichness,
-  matchSounds,
-  type MatchSoundsInput,
-} from "./matchSounds";
+import { matchSounds, type MatchSoundsInput } from "./matchSounds";
+import { applyRichness } from "./matchSounds.variety";
 import type { PendingSound } from "./pendingSound";
 
 // #39 丰富度机制的接缝：变体随机、音高/音量抖动、我的/对手视角、座位声像。

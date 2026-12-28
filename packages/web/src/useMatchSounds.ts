@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { MatchEvent, MatchView, RoomLinkState } from "@uno/client-core";
-import { matchSounds, type MatchSeats } from "./matchSounds";
+import { matchSounds } from "./matchSounds";
+import type { MatchSeats } from "./matchSounds.eventSounds";
 import { useSoundSettingsStore } from "./soundSettingsStore";
 import { playSounds } from "./soundPlayer";
 
