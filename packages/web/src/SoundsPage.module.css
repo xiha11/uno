@@ -72,3 +72,18 @@
   border: 1px solid currentColor;
   border-radius: 0.375rem;
 }
+
+/* 「试听条件」分区的按钮排（视角、座位边） */
+.choiceRow {
+  display: flex;
+  align-items: center;
+  gap: var(--uno-space-sm);
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+/* 选中态：反色填充 */
+.buttonActive {
+  background-color: var(--uno-color-text);
+  color: var(--uno-color-bg);
+}

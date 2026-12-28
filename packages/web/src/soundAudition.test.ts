@@ -10,9 +10,11 @@ describe("auditionSound", () => {
     expect(auditionSound(soundById("cardDeal"))).toEqual({
       id: "cardDeal",
       delayMs: 0,
+      variantIndex: 0,
       pitchSemitones: 0,
       pan: 0,
       volumeDb: 0,
+      fromMe: true,
       duckMusic: true,
     });
   });

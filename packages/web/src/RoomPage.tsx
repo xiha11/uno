@@ -64,8 +64,20 @@ export default function RoomPage() {
     return () => window.clearTimeout(timer);
   }, [copyState]);
 
-  // 对局音效：必须在提前返回之前调用（结算时牌桌卸载也不漏胜负同批的声音）
-  useMatchSounds(matchEvents, linkState);
+  // 对局音效：必须在提前返回之前调用（结算时牌桌卸载也不漏胜负同批的声音）。
+  // 我的 id 取自己房间的座位；座位与方向取对局视图（对局数据未到时 undefined，
+  // 出牌声按对手居中处理）
+  useMatchSounds(
+    matchEvents,
+    linkState,
+    room?.you.playerId ?? "",
+    room?.match === undefined
+      ? undefined
+      : {
+          players: room.match.players,
+          direction: room.match.direction,
+        },
+  );
 
   if (room === undefined) {
     // 刷新后、凭据重连有结果之前：持久化里还有房间和凭据时按「正在回到座位」

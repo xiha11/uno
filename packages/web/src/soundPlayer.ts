@@ -35,6 +35,9 @@ const buffers = new Map<string, AudioBuffer>();
 /** 加载失败的文件：本次会话不再试（下载失败本次会话安静） */
 const failedFiles = new Set<string>();
 
+/** 对手出牌的低通截止频率：「闷一点」用低通实现，不为对手另存一套文件 */
+const OPPONENT_LOWPASS_HZ = 2000;
+
 type AudioContextConstructor = typeof AudioContext;
 
 /** AudioContext 构造器：新标准优先，老 Safari 用带前缀的 webkitAudioContext；
@@ -110,15 +113,16 @@ export function playSounds(sounds: ReadonlyArray<PendingSound>): void {
   }
 }
 
-/** 排一条待播：整条音效的各层按各自偏移叠在同一时刻起（复合音） */
+/** 排一条待播：整条音效的各层按各自偏移叠在同一时刻起（复合音），共享
+ * 一条「声像 → 视角滤波 → 音量」的链进音效增益线 */
 function playOne(sound: PendingSound): void {
   try {
     const entry = soundById(sound.id);
-    const variant = entry.variants[0];
+    // 按待播项的变体下标取；下标越界（表被改小等）回第一个变体
+    const variant = entry.variants[sound.variantIndex] ?? entry.variants[0];
     if (variant === undefined) {
       return;
     }
-    // 变体选择、音高、声像、音量在 #39 落地；现在取第一个变体、原样播
     const layers: { buffer: AudioBuffer; offsetMs: number }[] = [];
     for (const layer of variant.layers) {
       const buffer = buffers.get(layer.file);
@@ -134,10 +138,33 @@ function playOne(sound: PendingSound): void {
       return;
     }
     const startAt = ctx.currentTime + sound.delayMs / 1000;
+    // 音量偏移（dB → 线性增益）：我的基准 +1.5、对手 −1.5，再叠随机抖动
+    const voiceGain = ctx.createGain();
+    voiceGain.gain.value = 10 ** (sound.volumeDb / 20);
+    voiceGain.connect(gain);
+    // 链的入口（各层 source 接到这一头）
+    let head: AudioNode = voiceGain;
+    // 对手闷一点：低通滤掉高频（#39，不为对手另存文件）；我的不清淡
+    if (!sound.fromMe) {
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = "lowpass";
+      lowpass.frequency.value = OPPONENT_LOWPASS_HZ;
+      lowpass.connect(head);
+      head = lowpass;
+    }
+    // 声像：没有立体声声像节点（老 Safari）就居中，不另写兜底
+    if (typeof ctx.createStereoPanner === "function") {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = sound.pan;
+      panner.connect(head);
+      head = panner;
+    }
     for (const layer of layers) {
       const source = ctx.createBufferSource();
       source.buffer = layer.buffer;
-      source.connect(gain);
+      // 音高偏移（半音数 → 播放速率倍率）：±4% 以内，时长随之略变，可忽略
+      source.playbackRate.value = 2 ** (sound.pitchSemitones / 12);
+      source.connect(head);
       source.start(startAt + layer.offsetMs / 1000);
     }
   } catch {
@@ -145,13 +172,15 @@ function playOne(sound: PendingSound): void {
   }
 }
 
-/** 按音效表顺序预加载（表序即优先级：发牌声、高频出牌声在表头） */
+/** 按音效表顺序预加载（表序即优先级：发牌声、高频出牌声在表头；每条音效
+ * 的全部变体都预加载，出牌声四个变体随机选） */
 function startPreload(): void {
   let chain: Promise<void> = Promise.resolve();
   for (const entry of SOUND_CATALOG) {
-    const layers = entry.variants[0]?.layers ?? [];
-    for (const layer of layers) {
-      chain = chain.then(() => loadFile(layer.file));
+    for (const variant of entry.variants) {
+      for (const layer of variant.layers) {
+        chain = chain.then(() => loadFile(layer.file));
+      }
     }
   }
   // chain 不被 await：预加载是后台活动，链上每个文件各自吞错。

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { MatchEvent, RoomLinkState } from "@uno/client-core";
-import { matchSounds } from "./matchSounds";
+import { matchSounds, type MatchSeats } from "./matchSounds";
 import { playSounds } from "./soundPlayer";
 
 // 对局音效 hook：挂在房间页、所有提前返回之前（结算时牌桌会卸载，挂在
@@ -15,6 +15,8 @@ import { playSounds } from "./soundPlayer";
 export function useMatchSounds(
   events: ReadonlyArray<MatchEvent>,
   linkState: RoomLinkState,
+  meId: string,
+  matchSeats: MatchSeats | undefined,
 ): void {
   // 已处理完的事件列表（累积）：算「刚到的批次」用；初始就指向挂载时的
   // 事件列表，从空比起会重播之前发生的对局
@@ -25,10 +27,13 @@ export function useMatchSounds(
       processedEvents: processedEventsRef.current,
       latestEvents: events,
       linkState,
+      meId,
+      matchSeats,
+      random: Math.random,
     });
     processedEventsRef.current = events;
     if (sounds.length > 0) {
       playSounds(sounds);
     }
-  }, [events, linkState]);
+  }, [events, linkState, meId, matchSeats]);
 }
