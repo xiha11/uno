@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 import type { MatchView } from "@uno/client-core";
 import { cardFaceLabel } from "./cardFaceLabel";
 import HandCardFace from "./HandCardFace";
-import { computeHandFan } from "./handFan";
+import { computeHandFan, GLYPH_RATIO } from "./handFan";
 import type { HandFanLayout } from "./handFan";
 import type { HandCardState } from "./matchControls";
 import type { TableLayout } from "./tableLayout";
@@ -123,6 +123,9 @@ export default function HandRow({
           // 牌心内容在露出段里的水平位置（占牌宽比例，见 handFan.centerRatio）：
           // 新牌面按它把牌心挤到每张露出的那一段里
           "--uno-hand-center-x": `${fan.centerRatio.toFixed(3)}`,
+          // 牌心内容的边长按牌宽换算成 px（= 2.3em，与牌面 .glyph 的 em 取值
+          // 相等）：扇形几何与牌面用同一个比例，见 handFan.GLYPH_RATIO
+          "--uno-hand-glyph-size": `${(GLYPH_RATIO * fan.cardWidth).toFixed(3)}px`,
         } as CSSProperties
       }
     >

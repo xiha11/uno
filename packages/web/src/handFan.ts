@@ -78,14 +78,22 @@ export interface HandFanLayout {
 const TIGHT_RADIUS = 0.55;
 /** 牌的宽高比 */
 const ASPECT = 2 / 3;
-/** 牌心内容（跳过 / 反转 / 万能的符号，2.3em 见方 = 0.414 牌宽）：中心离牌底边的距离、
- *  半边长（牌高为单位） */
+/** 牌心内容（跳过 / 反转 / 万能的符号）的边长（占牌宽）：牌面
+ *  HandCardFace.module.css 的牌心符号是 2.3em 见方、font-size = 牌宽 × 0.18
+ *  （.card），见方 = 2.3 × 0.18 = 0.414 牌宽。这个比例经 HandRow 的
+ *  --uno-hand-glyph-size 按牌宽下发回牌面（.glyph），两边同一来源 */
+export const GLYPH_RATIO = 2.3 * 0.18;
+/** 牌心内容中心离牌底边的距离（牌高为单位）：牌面 .face 的上下内边距
+ *  0.7em / 0.3em（1em = 牌宽 × 0.18 = 牌高 × 0.12）让内容竖直居中在约 52%
+ *  牌高，即离牌底边 0.476 牌高。HandCardFace.module.css 改那边时同步这里 */
 const CENTER_MID = 0.476;
-const CENTER_HALF = 0.138;
+/** 牌心内容的半边长（牌高为单位）：见方 GLYPH_RATIO 牌宽 = 0.276 牌高 */
+const CENTER_HALF = (GLYPH_RATIO * ASPECT) / 2;
 /** 牌心内容中心离牌左缘的最小比例（占牌宽）：再靠左 +2 / +4（最宽的内容）就越过
  *  牌的左边缘、盖到左边的牌上 */
 const CENTER_X_MIN = 0.23;
-/** 牌面内容盒的宽度 / 牌宽（去掉 0.12em × 2 的白边） */
+/** 牌面内容盒的宽度 / 牌宽（去掉 .card 的 0.12em × 2 白边，0.12em = 0.0216
+ *  牌宽）。HandCardFace.module.css 改那边时同步这里 */
 const FACE_WIDTH = 0.9568;
 /** 间距比例的下限：再多张也至少露出这么宽一条边，点得中 */
 const MIN_STEP_RATIO = 0.06;
