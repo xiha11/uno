@@ -154,6 +154,8 @@ export interface TableLayout {
   actionArea: TableRect;
   menu: TableRect;
   recentActions: TableRect;
+  /** 音乐 / 音效开关组（#45）：默认右上角，挡到座位槽就改放菜单按钮旁 */
+  soundToggles: TableRect;
   metrics: TableLayoutMetrics;
 }
 
@@ -225,6 +227,16 @@ export function rectStyle(rect: TableRect): {
     width: rect.width,
     height: rect.height,
   };
+}
+
+/** 两个矩形是否相交（共享一条边不算相交；tableLayout.test.ts 用同一语义） */
+function rectsIntersect(a: TableRect, b: TableRect): boolean {
+  return (
+    a.left < b.left + b.width &&
+    b.left < a.left + a.width &&
+    a.top < b.top + b.height &&
+    b.top < a.top + a.height
+  );
 }
 
 /** 是否紧凑视口（没到桌面基准 720 的档：座位块只容三行、「点击摸牌」提示
@@ -499,6 +511,32 @@ export function tableLayout(
     height: (smallFont + 4) * 2 + 2,
   };
 
+  // ===== 开关组（#45：音乐 / 音效两个开关） =====
+  // 两个按钮与菜单按钮同尺寸、间距 4px（组件侧 SoundToggles.module.css 的
+  // gap 与此一致，矩形宽已含间距）；默认贴右上角（与菜单按钮同边距），
+  // 与任何座位槽相交就改放菜单按钮右侧（规格「挡到座位块就改放左上角
+  // 菜单按钮旁」）。回退位与最近动作区在竖直方向错开（按钮底 ≤ edge +
+  // menuSize < recentActions 顶），不会压到提示与最近动作。
+  const togglesGap = 4;
+  const togglesGroupW = menuSize * 2 + togglesGap;
+  const togglesAtTopRight: TableRect = {
+    left: width - edge - togglesGroupW,
+    top: edge,
+    width: togglesGroupW,
+    height: menuSize,
+  };
+  const togglesByMenu: TableRect = {
+    left: edge + menuSize + togglesGap,
+    top: edge,
+    width: togglesGroupW,
+    height: menuSize,
+  };
+  const soundToggles = seatSlots.some((slot) =>
+    rectsIntersect(togglesAtTopRight, slot.rect),
+  )
+    ? togglesByMenu
+    : togglesAtTopRight;
+
   return {
     seatSlots,
     mySeat,
@@ -508,6 +546,7 @@ export function tableLayout(
     actionArea,
     menu,
     recentActions,
+    soundToggles,
     metrics: {
       width,
       height,

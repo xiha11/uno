@@ -4,6 +4,8 @@
 
 - card-deal.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-shuffle.ogg`（取开头约 0.75 秒）叠 `card-slide-1.ogg`（延迟 0.6 秒混入、收尾淡出），合成约 1.2 秒的发牌声
 - card-play.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-place-1.ogg`（整段）
+- ui-click.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`click_001.ogg`（整段，按钮按下音）
+- ui-denied.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`error_005.ogg`（整段，点了不能出的牌的提示音）
 
 ## 转码做法
 

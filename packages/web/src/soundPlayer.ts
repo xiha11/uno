@@ -1,5 +1,5 @@
 import type { PendingSound } from "./matchSounds";
-import { SOUND_CATALOG, soundById } from "./soundCatalog";
+import { SOUND_CATALOG, soundById, type SoundId } from "./soundCatalog";
 import { SILENCE_THRESHOLD, trimLeadingSilence } from "./trimLeadingSilence";
 
 // 页面级音频单例（照 unoClient.ts 的模块导出写法）：持有唯一的 AudioContext、
@@ -21,16 +21,25 @@ import { SILENCE_THRESHOLD, trimLeadingSilence } from "./trimLeadingSilence";
 //
 // 页面不可见时不播新的音；回到前台（以及 iOS 恢复不了时的下一次点击）若
 // 上下文挂起就恢复，不主动挂起。
+//
+// 音效开关（#45）：setSfxEnabled 关闭时立刻停掉全部在播 / 已排程的音效源、
+// 门闸落下的（playSounds、playUiSound 都不再出声）；打开时播一声确认
+// （复用按钮按下音）。开关的持久化与界面在 soundSettingsStore / SoundToggles。
 
 let context: AudioContext | undefined;
 let sfxGain: GainNode | undefined;
 let masterGain: GainNode | undefined;
 let preloadStarted = false;
 let visibilityHooked = false;
+/** 音效开关（#45）：关闭时立刻停掉在播的音效、之后不再播；初值开，
+ *  真实状态由开关 store 在模块加载时用 setSfxEnabled 对齐 */
+let sfxEnabled = true;
 /** 解码好的音频缓冲，按文件路径索引 */
 const buffers = new Map<string, AudioBuffer>();
 /** 加载失败的文件：本次会话不再试（下载失败本次会话安静） */
 const failedFiles = new Set<string>();
+/** 已排程 / 正在播的音效源：关音效时全部停掉（#45） */
+const activeSources = new Set<AudioBufferSourceNode>();
 
 type AudioContextConstructor = typeof AudioContext;
 
@@ -78,10 +87,14 @@ export function unlockSounds(): void {
 
 /**
  * 播放一批待播音效（matchSounds 的输出）：逐条按各自的延迟排程。
- * 上下文没解锁、页面不可见、音还没解码完：直接跳过，不排队补播。
+ * 上下文没解锁、页面不可见、音效开关关闭、音还没解码完：直接跳过，
+ * 不排队补播。
  */
 export function playSounds(sounds: ReadonlyArray<PendingSound>): void {
   try {
+    if (!sfxEnabled) {
+      return;
+    }
     if (context === undefined || sfxGain === undefined) {
       return;
     }
@@ -95,6 +108,66 @@ export function playSounds(sounds: ReadonlyArray<PendingSound>): void {
   } catch {
     // 播放层的任何异常都吞掉
   }
+}
+
+/**
+ * 播一声界面音（#45 清单 27、28：按钮按下、点了不能出的牌）：由界面动作
+ * 直接触发，不经过「对局状态 → 待播音效列表」。受音效开关约束，开关关闭
+ * 时不播；上下文没解锁、音没解码完就跳过，任何异常吞掉。
+ */
+export function playUiSound(id: SoundId): void {
+  if (!sfxEnabled) {
+    return;
+  }
+  try {
+    playOne({
+      id,
+      delayMs: 0,
+      pitchSemitones: 0,
+      pan: 0,
+      volumeDb: 0,
+      duckMusic: false,
+    });
+  } catch {
+    // 界面音同样绝不影响界面流程
+  }
+}
+
+/**
+ * 切换音效开关（#45）：关闭——立刻停掉正在播（含已排程未起）的音效，之后
+ * playSounds / playUiSound 都不再出声；打开——播一声确认（复用按钮按下音，
+ * 不必加文件）。重复设置同值时不动（幂等，不重复播确认音）。
+ */
+export function setSfxEnabled(enabled: boolean): void {
+  if (enabled === sfxEnabled) {
+    return;
+  }
+  sfxEnabled = enabled;
+  if (!enabled) {
+    stopAllSfx();
+    return;
+  }
+  playUiSound("uiClick");
+}
+
+/** 停掉全部已排程 / 正在播的音效源（stop 对未起声的排程同样取消它） */
+function stopAllSfx(): void {
+  for (const source of activeSources) {
+    try {
+      source.stop();
+    } catch {
+      // 已停止等：吞掉
+    }
+  }
+  activeSources.clear();
+}
+
+/** 记录一个音效源；播完（含被停掉）自动移出追踪集合 */
+function trackSource(source: AudioBufferSourceNode): void {
+  activeSources.add(source);
+  source.onended = () => {
+    activeSources.delete(source);
+  };
 }
 
 /** 排一条待播：整条音效的各层按各自偏移叠在同一时刻起（复合音） */
@@ -126,6 +199,7 @@ function playOne(sound: PendingSound): void {
       source.buffer = layer.buffer;
       source.connect(gain);
       source.start(startAt + layer.offsetMs / 1000);
+      trackSource(source);
     }
   } catch {
     // 排程抛错（上下文已关闭等）：吞掉

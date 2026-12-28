@@ -14,6 +14,8 @@ import { addAiBlocker, startMatchBlocker } from "./lobbyActions";
 import { houseRuleSwitches } from "./houseRuleSwitches";
 import { linkHint } from "./linkHint";
 import MatchResult from "./MatchResult";
+import { playUiSound } from "./soundPlayer";
+import SoundToggles from "./SoundToggles";
 import { canRemoveSeat } from "./seatActions";
 import { seatBadges } from "./seatBadges";
 import { emptyRoomView, roomPageView } from "./roomPageView";
@@ -105,8 +107,11 @@ export default function RoomPage() {
     navigateToHash(HOME_HASH);
   }
 
-  // 在途保护：发出后禁用，收到快照或错误、或连接断开时由 unoClient.ts 桥接处解除
+  // 在途保护：发出后禁用，收到快照或错误、或连接断开时由 unoClient.ts 桥接处解除。
+  // 按钮按下的轻「嗒」（清单 #27）在点击时立刻响（受音效开关约束），
+  // 结果音仍由结算事件触发
   function handleRematch() {
+    playUiSound("uiClick");
     submit(() => roomClient.rematch());
   }
 
@@ -240,6 +245,10 @@ export default function RoomPage() {
     <section className={`${appStyles.panel} ${styles.lobby}`}>
       <ConnectionStatusText />
       {hintLine}
+      {/* 音乐 / 音效开关（#45）：大厅一组，状态存 localStorage、刷新保留 */}
+      <div className={styles.soundToggles}>
+        <SoundToggles />
+      </div>
       <p className={styles.roomCodeLabel}>{gameName}房间码</p>
       <p className={styles.roomCode}>{room.roomCode}</p>
       <div className={styles.joinLinkRow}>

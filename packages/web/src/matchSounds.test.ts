@@ -48,13 +48,18 @@ const finished: MatchEvent = {
 
 const CONNECTED: RoomLinkState = "connected";
 
-/** 便捷入口：已处理列表 → 最新列表，连接状态默认已连接 */
+/** 便捷入口：已处理列表 → 最新列表，连接状态默认已连接，音效开关默认开 */
 function sounds(
   processedEvents: ReadonlyArray<MatchEvent>,
   latestEvents: ReadonlyArray<MatchEvent>,
   linkState: RoomLinkState = CONNECTED,
 ) {
-  return matchSounds({ processedEvents, latestEvents, linkState });
+  return matchSounds({
+    processedEvents,
+    latestEvents,
+    linkState,
+    sfxEnabled: true,
+  });
 }
 
 describe("开局发牌（清单 #1）", () => {
@@ -175,6 +180,7 @@ describe("纯函数边界", () => {
       processedEvents,
       latestEvents,
       linkState: CONNECTED,
+      sfxEnabled: true,
     });
     expect(processedEvents).toEqual([started]);
     expect(latestEvents).toEqual([started, playedRed5]);
