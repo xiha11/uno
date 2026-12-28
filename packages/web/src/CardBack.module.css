@@ -1,0 +1,9 @@
+/* 牌背样式（issue #25 横屏牌桌）：宽度吃 --uno-back-width（牌桌根按布局下发，
+   摸牌堆等使用处可覆盖），高按 SVG 的 2:3 比例跟随 */
+.back {
+  display: block;
+  flex: none;
+  width: var(--uno-back-width, 3rem);
+  aspect-ratio: 2 / 3;
+  filter: drop-shadow(0 2px 2px rgb(0 0 0 / 50%));
+}

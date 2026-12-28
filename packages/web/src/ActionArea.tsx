@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import type { Color } from "@uno/client-core";
 import type { NicknameEntry } from "./describeEvent";
 import { nicknameOf } from "./describeEvent";
@@ -12,28 +13,32 @@ import type {
   MatchControls,
   SwapTargetControl,
 } from "./matchControls";
+import type { TableLayout } from "./tableLayout";
 import { useRoomStore } from "./roomStore";
 import { roomClient } from "./unoClient";
 import appStyles from "./App.module.css";
-import styles from "./MatchTable.module.css";
+import styles from "./ActionArea.module.css";
 
 // 选色弹层的四个颜色按钮，按引擎列出 choose_color 的固定顺序（红黄绿蓝）
 const CHOICE_COLORS: ReadonlyArray<Color> = ["red", "yellow", "green", "blue"];
 
-// 操作区（MatchTable 拆分第二段；issue #19 布局整理）：中央牌桌与手牌之间，
-// 固定最小高度占位（见样式 .actionArea），按钮按阶段出现不把手牌顶得跳动。
-// 选色弹层也在这里（不再放牌桌顶部，出牌后不用滚动就能看到）：万能牌/+4
-// 落地后轮到我选当前颜色，四个按钮用该颜色的底色 + 卡面同款形状标记（灰度下
-// 靠形状可辨），出现期间手牌禁用（见 handRow）；换牌对象弹层（issue #15 7/0
-// 换牌）用同一套弹层样式。按钮：摸一张 / 打出这张牌 + 保留 / 摸 N 张 + 质疑 /
-// UNO! / 抓 UNO，按阶段出现，未连接时禁用；响应窗口的等待提示（issue #16）与
-// 叠加接不上的原因提示（issue #14）不挡手牌。
-// 服务器拒绝的提示（前端修复五）在这里自己订阅 store：显示在手牌和按钮附近
-// 的固定占位，几秒自动消失（MatchErrorHint）；开始新对局/进入结算时 store 清掉
-// 错误，不再渲染。没有服务器拒绝时占位让给本地操作提示（hint，状态在父级
-// MatchTable：手牌和操作区共用）。各按钮点击后先清本地提示再发动作。
+// 操作区（issue #25 横屏牌桌骨架）：绝对定位在 tableLayout 的操作区矩形里
+// （水平中心 = metrics.handCx，浮在手牌上方、层级高于手牌），矩形由布局内联
+// 下发，按钮按阶段出现不占额外高度。
+// 选色弹层和换牌对象弹层改成绝对定位、中心对准方向环的中心（居中盖在弃牌
+// 堆上）：left/top 按布局换算成操作区坐标系内联下发（.overlay 负责回正中心
+// 与最高层级），出现期间手牌禁用。
+// 按钮：摸一张 / 打出这张牌 + 保留 / 摸 N 张 + 质疑 / UNO! / 抓 UNO，按阶段
+// 出现，未连接时禁用；响应窗口的等待提示（issue #16）与叠加接不上的原因提示
+// （issue #14）不挡手牌。「摸一张」按钮先留着（#29 删，换成点摸牌堆）。
+// 服务器拒绝的提示（前端修复五）在这里自己订阅 store：几秒自动消失
+// （MatchErrorHint）；开始新对局/进入结算时 store 清掉错误，不再渲染。
+// 没有服务器拒绝时占位让给本地操作提示（hint，状态在父级 MatchTable）。
+// 各按钮点击后先清本地提示再发动作。
 
 interface ActionAreaProps {
+  /** 牌桌布局（MatchTable 量框后算出）：操作区矩形、方向环中心（弹层对准用） */
+  layout: TableLayout;
   /** 来自房间快照的 seats：换牌对象按钮与抓 UNO 按钮上显示昵称 */
   nicknames: ReadonlyArray<NicknameEntry>;
   /** 链路就绪（已连接且不在「回到座位」途中）：未连接时全部按钮禁用 */
@@ -64,6 +69,7 @@ interface ActionAreaProps {
 }
 
 export default function ActionArea({
+  layout,
   nicknames,
   connected,
   controls,
@@ -84,11 +90,27 @@ export default function ActionArea({
   // 错误（unoClient.ts 桥接），提示随之不再渲染。key 用文案：新错误（哪怕
   // 文案相同之后又来一条不同的）重挂载、重新计时
   const serverError = useRoomStore((state) => state.error);
+  const { actionArea, ring } = layout;
+  // 弹层中心（方向环中心）换算成操作区坐标系里的 left/top：
+  // .overlay 用 translate(-50%, -50%) 回正中心
+  const overlayStyle = {
+    left: ring.left + ring.width / 2 - actionArea.left,
+    top: ring.top + ring.height / 2 - actionArea.top,
+  } satisfies CSSProperties;
   return (
-    <div className={styles.actionArea}>
+    <div
+      className={styles.actionArea}
+      style={{
+        left: actionArea.left,
+        top: actionArea.top,
+        width: actionArea.width,
+        height: actionArea.height,
+      }}
+    >
       {choosingColor && (
         <div
-          className={styles.colorChoice}
+          className={`${styles.colorChoice} ${styles.overlay}`}
+          style={overlayStyle}
           role="group"
           aria-label="选择当前颜色"
         >
@@ -121,7 +143,8 @@ export default function ActionArea({
           按钮上带昵称和手牌张数。出现期间手牌禁用（见 handRow） */}
       {swapTargets.kind === "swap_target" && (
         <div
-          className={styles.colorChoice}
+          className={`${styles.colorChoice} ${styles.overlay}`}
+          style={overlayStyle}
           role="group"
           aria-label="选择交换手牌的对象"
         >

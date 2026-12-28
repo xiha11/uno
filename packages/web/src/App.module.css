@@ -54,11 +54,11 @@ body {
   letter-spacing: 0.1em;
 }
 
-/* 房间页（大厅/对局/结算）的紧凑框架：标题缩小、留白收窄（issue #19 布局整理）。
-   第二轮浏览器测试修复（牌桌页比视口高 27px）：不再用「min-height + 写死的
-   框架高度 calc」算牌桌可用高度——房间页整体就是占满视口高度的纵向 flex
-   容器，标题与留白占自然高度，牌桌视图（Room.module.css 的 .matchView）
-   flex: 1 吃掉剩余高度；内容放不下（更矮的窗口）时照旧整页滚动。
+/* 房间页（大厅/结算）的紧凑框架：标题缩小、留白收窄（issue #19 布局整理）。
+   大厅与结算仍是占满视口高度的纵向 flex 容器，标题与留白占自然高度，
+   内容放不下（更矮的窗口）时照旧整页滚动；对局形态的牌桌舞台固定铺满
+   视口（Room.module.css 的 .matchView），标题被舞台盖住、不占布局
+   （issue #25 横屏专属，仍留在无障碍树里）。
    首页与加入页保持原排版（min-height + 垂直居中） */
 .appInRoom {
   height: 100vh;
@@ -152,25 +152,33 @@ body {
   color: var(--uno-color-error);
 }
 
-/* ===== 手机竖屏适配（issue #20）。断点取 max-width 480px：375–430 宽的竖屏
-   手机都命中，1280×720 桌面与横屏手机不命中；竖屏平板（768 宽）空间够，
-   沿用桌面布局。全部规则只写在这个断点里，桌面像素不动 */
-@media (max-width: 480px) {
-  /* 面板宽度含内边距（第二轮浏览器测试第 2 条）：原 width: min(24rem, 100%) 是
-     内容盒，加上自身左右 padding 每侧溢出 8px——首页、加入页、大厅是同一元素 */
-  .panel {
-    box-sizing: border-box;
-  }
+/* ===== 竖屏提示（issue #25）：应用只按横屏设计（ADR-0005），视口高大于宽时
+   这个整页元素盖住其余内容、只显示「请横屏」，让下面的界面不可见也不可点；
+   转成横向后隐藏。纯 CSS 断点判断，不引入 JS 监听 */
+.portraitHint {
+  display: none;
+}
 
-  /* 房间页内容高于视口时改为从顶部排起（第二轮浏览器测试第 6 条）：沿用桌面
-     的垂直居中，超高内容上下两头顶各被裁掉约 6px，标题正好在裁掉的那一头。
-     桌面内容不超高，保持居中不变 */
-  .appInRoom {
-    justify-content: flex-start;
+@media (orientation: portrait) {
+  .portraitHint {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.5rem;
+    letter-spacing: 0.2em;
+    background-color: var(--uno-color-bg);
+    color: var(--uno-color-text);
   }
+}
 
-  /* 触屏可点区域至少 44×44（操作区阶段按钮、大厅与结算的按钮同用这两个类；
-     文字随 min-height 撑高，不截断） */
+/* ===== 横屏矮视口（issue #25）：窄屏（max-width 480px）布局已随横屏专属移除；
+   触屏可点区域至少 44×44 对横屏手机仍然有意义，改按视口高度断点生效
+   （操作区阶段按钮、大厅与结算的按钮同用这两个类；文字随 min-height 撑高，
+   不截断） */
+@media (max-height: 480px) {
   .button,
   .primaryButton {
     min-height: 2.75rem;

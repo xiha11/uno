@@ -41,14 +41,27 @@
   font-size: 0.875rem;
 }
 
-/* 对局中的容器（issue #19 布局整理；第二轮浏览器测试重做高度）：
-   App 壳（.appInRoom）是占满视口高度的纵向 flex，这里 flex: 1 吃掉标题等
-   框架内容之外的全部高度；min-height: 0 允许收缩，内容放不下（更矮的窗口、
-   内部各段的最小高度之和超出）时超出部分照旧整页滚动。
-   之前用 min-height: calc(100vh - var(--uno-room-chrome))，写死的框架高度
-   比实际矮 27px，1280×720 整页出滚动条、「离开」按钮下沿被裁。
-   宽度上限 72rem，8 个座位沿桌沿摆得更开、互不重叠 */
+/* 对局中的牌桌舞台（issue #25 横屏专属）：占满视口、页面不滚动——固定
+   铺满视口，标题（h1）留在无障碍树里但被舞台盖住、不占布局。牌桌框的
+   位置与大小只由 tableLayout（纯函数）决定，组件量框后摆位；牌桌背景
+   沿用面板底色。竖屏时被整页「请横屏」提示盖住（App.module.css） */
 .matchView {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--uno-color-panel);
+}
+
+/* 结算的容器（沿用原对局容器的限宽排版，issue #19 布局整理）：
+   居中限宽、内容放不下时整页滚动 */
+.resultView {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -172,14 +185,4 @@
 .ruleDescription {
   font-size: 0.6875rem;
   opacity: 0.8;
-}
-
-/* ===== 手机竖屏适配（issue #20）。断点与桌面豁免见 App.module.css 末尾；
-   各文件的断点内规则都追加在自己文件末尾 ===== */
-@media (max-width: 480px) {
-  /* 对局/结算容器宽度含内边距（第二轮浏览器测试第 2 条）：原 width: 100%
-     是内容盒，加左右 0.75rem padding 后每侧溢出 8px */
-  .matchView {
-    box-sizing: border-box;
-  }
 }

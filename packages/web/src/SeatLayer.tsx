@@ -1,29 +1,24 @@
 import type { MatchView } from "@uno/client-core";
 import type { NicknameEntry } from "./describeEvent";
 import { turnBadge } from "./matchControls";
+import type { TableLayout, TableRect } from "./tableLayout";
 import { useRoomStore } from "./roomStore";
 import { hostBadge } from "./seatBadges";
 import { unoBadgeSeats } from "./unoBadge";
-import type { SeatPosition } from "./tableSeats";
-import { computeSeatPositions, narrowSeatOrder } from "./tableSeats";
 import type { TurnTimer } from "./turnTimer";
 import { turnTimer } from "./turnTimer";
-import styles from "./MatchTable.module.css";
+import styles from "./SeatLayer.module.css";
 
-// 座位层（MatchTable 拆分第二段）：围桌的座位牌（issue #19 布局整理：
-// 其他玩家 + 标「我」的桌边位置），牌上带房主标记、只剩一张牌的 UNO 标记
-// （issue #13）、托管中（issue #17）、「轮到你出牌 / 出牌中」的回合标记、
-// 回合剩余秒数（issue #9）与 +2/+4 的待摸张数。
-// 位置和徽章都在这里自算：座位位置以我的座位为正下方（computeSeatPositions），
-// 昵称与托管标记来自房间快照的 seats；UNO 标记自算（拆分第一段时随
-// useMatchControls 给出，拆出后归座位层）；回合计时自己订阅 store——只有
-// 座位牌用这份 client-core 每秒更新的剩余毫秒数，不计时（turnDeadline 为
-// null）或未连接时（没有新快照，继续倒数会误导）不显示。
-// 手机竖屏（≤480px 断点，样式见 MatchTable.module.css）：窄视口里沿椭圆
-// 摆开的座位牌会压住中央区文字，其他玩家的牌子改由 SeatStrip 渲染到
-// 牌桌上方的条里按行排列（顺序 narrowSeatOrder，一行放不下 flex-wrap 换行，
-// 断点内椭圆层里他们的牌子用 CSS 隐藏）；「我」的座位牌不动，仍在正下方。
-// 两处渲染共用 SeatPlaque，牌子内容完全一致。
+// 座位层（issue #25 横屏牌桌骨架）：座位牌放进 tableLayout 算出的固定槽位，
+// 位置和大小只由牌桌框尺寸决定、对局中不变：对手按出牌顺序落到三条边的
+// 固定槽位（seatSlots 按出牌顺序排列，第一项是我的下家；换向后槽位分配
+// 随 direction 变，座位直接换位、不加动画），我的座位块固定左下角。
+// 牌上带房主标记、只剩一张牌的 UNO 标记（issue #13）、托管中（issue #17）、
+// 「轮到你出牌 / 出牌中」的回合标记、回合剩余秒数（issue #9）与 +2/+4 的
+// 待摸张数——内容沿用旧版座位牌。
+// 昵称与托管标记来自房间快照的 seats；UNO 标记自算；回合计时自己订阅
+// store——只有座位牌用这份 client-core 每秒更新的剩余毫秒数，不计时
+// （turnDeadline 为 null）或未连接时（没有新快照，继续倒数会误导）不显示。
 
 interface SeatLayerProps {
   /** 我的对局视图，即房间快照里的 room.match */
@@ -36,13 +31,17 @@ interface SeatLayerProps {
   nicknames: ReadonlyArray<NicknameEntry>;
   /** 链路就绪（已连接且不在「回到座位」途中）：未连接时回合标记与回合计时不显示 */
   connected: boolean;
+  /** 牌桌布局（MatchTable 量框后算出）：座位槽位与我的座位块矩形 */
+  layout: TableLayout;
 }
 
-/** 一张座位牌要显示的内容；椭圆层（SeatLayer）与窄屏上方条（SeatStrip）共用 */
+/** 一张座位牌要显示的内容 */
 interface SeatPlaqueProps {
+  /** 牌子的固定矩形（tableLayout 的槽位 / 我的座位块），left/top/width/height 内联下发 */
+  rect: TableRect;
   /** 轮到这个座位行动：回合标记、回合计时与待摸张数只标在它上面 */
   isCurrent: boolean;
-  /** 是我自己：名字固定显示「我」 */
+  /** 是我自己：名字固定显示「我」，层级抬到手牌同级 */
   isMe: boolean;
   /** 座位牌名字：我是「我」，其他玩家用昵称（快照 seats 里查不到时「未知玩家」） */
   name: string;
@@ -60,12 +59,10 @@ interface SeatPlaqueProps {
   turnTimerView: TurnTimer | undefined;
   /** +2/+4 的累计待摸张数；没有待摸回应是 undefined */
   pendingDrawCount: number | undefined;
-  /** 椭圆层里的位置（百分比，computeSeatPositions 的输出）；窄屏条里不传，
-      牌子由 flex 排在文档流里 */
-  position?: SeatPosition;
 }
 
 function SeatPlaque({
+  rect,
   isMe,
   isCurrent,
   name,
@@ -76,15 +73,15 @@ function SeatPlaque({
   takeover,
   turnTimerView,
   pendingDrawCount,
-  position,
 }: SeatPlaqueProps) {
   return (
     <div
-      style={
-        position === undefined
-          ? undefined
-          : { left: `${position.xPercent}%`, top: `${position.yPercent}%` }
-      }
+      style={{
+        left: rect.left,
+        top: rect.top,
+        width: rect.width,
+        height: rect.height,
+      }}
       className={[
         styles.seat,
         isMe ? styles.mySeat : "",
@@ -95,7 +92,7 @@ function SeatPlaque({
     >
       <span className={styles.seatName}>{name}</span>
       <span className={styles.seatHandCount}>手牌 {handCount} 张</span>
-      {/* 房主（本次任务）：与大厅一致的胶囊徽章，排在状态标记之前 */}
+      {/* 房主：与大厅一致的胶囊徽章，排在状态标记之前 */}
       {host !== undefined && (
         <span className={styles.hostBadge}>{host.text}</span>
       )}
@@ -168,80 +165,40 @@ export default function SeatLayer({
   hostPlayerId,
   nicknames,
   connected,
+  layout,
 }: SeatLayerProps) {
   // 回合计时（issue #9）：client-core 每秒更新的剩余毫秒数；null 表示不计时
   const turnRemainingMs = useRoomStore((state) => state.turnRemainingMs);
   const turnTimerView = turnTimer(turnRemainingMs);
   const myIndex = resolveMyIndex(match, meId);
-  const positions = computeSeatPositions(
-    match.players.length,
-    myIndex,
-    match.direction,
-  );
+  const playerCount = match.players.length;
   // 只剩一张牌的玩家：座位牌上显示 UNO 标记（含我；对局结束后消失，issue #13）
   const unoBadges = unoBadgeSeats(match);
   return (
     <div className={styles.seatLayer}>
       {match.players.map((seat, index) => {
-        const position = positions[index];
-        if (position === undefined) {
+        const isMe = seat.playerId === meId;
+        // 对手按出牌顺序落固定槽位：座位下标 → 出牌顺序（我的下家是第 0 个）
+        // → seatSlots 对应项；我自己的牌子用左下角的固定矩形
+        const rect = isMe
+          ? layout.mySeat
+          : layout.seatSlots[
+              (((index - myIndex - 1) % playerCount) + playerCount) %
+                playerCount
+            ]?.rect;
+        if (rect === undefined) {
           return null;
         }
-        const isMe = seat.playerId === meId;
         const isCurrent = seat.playerId === match.currentPlayerId;
         const statics = plaqueStatics(seat, isMe, hostPlayerId, nicknames);
         return (
           <SeatPlaque
             key={seat.playerId}
-            position={position}
+            rect={rect}
             isMe={isMe}
             isCurrent={isCurrent}
             name={statics.name}
             handCount={isMe ? match.hand.length : seat.handCount}
-            host={statics.host}
-            seatBadge={plaqueTurnBadge(match, seat.playerId, meId, connected)}
-            uno={unoBadges.has(seat.playerId)}
-            takeover={statics.takeover}
-            turnTimerView={connected ? turnTimerView : undefined}
-            pendingDrawCount={match.pendingDraw?.count}
-          />
-        );
-      })}
-    </div>
-  );
-}
-
-/** 窄屏（≤480px 断点）牌桌上方的其他玩家座位条：按行排列，放不下换行。
-    MatchTable 把它渲染在桌区前面；桌面用 CSS 隐藏（显示椭圆层的牌子），
-    断点内椭圆层里其他玩家的牌子隐藏（显示这一条的）。注意这里没有
-    「我」——我的座位牌始终在椭圆层正下方不动。 */
-export function SeatStrip({
-  match,
-  meId,
-  hostPlayerId,
-  nicknames,
-  connected,
-}: SeatLayerProps) {
-  const turnRemainingMs = useRoomStore((state) => state.turnRemainingMs);
-  const turnTimerView = turnTimer(turnRemainingMs);
-  const myIndex = resolveMyIndex(match, meId);
-  const order = narrowSeatOrder(match.players.length, myIndex, match.direction);
-  const unoBadges = unoBadgeSeats(match);
-  return (
-    <div className={styles.seatStrip}>
-      {order.map((seatIndex) => {
-        const seat = match.players[seatIndex];
-        if (seat === undefined || seat.playerId === meId) {
-          return null;
-        }
-        const statics = plaqueStatics(seat, false, hostPlayerId, nicknames);
-        return (
-          <SeatPlaque
-            key={seat.playerId}
-            isMe={false}
-            isCurrent={seat.playerId === match.currentPlayerId}
-            name={statics.name}
-            handCount={seat.handCount}
             host={statics.host}
             seatBadge={plaqueTurnBadge(match, seat.playerId, meId, connected)}
             uno={unoBadges.has(seat.playerId)}

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { Card, MatchEvent, MatchView } from "@uno/client-core";
 import { consumeEvents, dealInDirection } from "./matchAnimations";
 import type { DealInDirection } from "./matchAnimations";
-import { computeSeatPositions } from "./tableSeats";
+import type { TableLayout } from "./tableLayout";
 
 // 发牌动画的总时长（每张错开 70ms + 单张 0.45s，见样式），播完后由定时器摘掉动画类，
 // 之后摸进手牌的牌不再播飞入动画；上限 1.5 秒（issue #19）
@@ -20,6 +20,9 @@ export function useMatchAnimations(
   match: MatchView,
   events: ReadonlyArray<MatchEvent> | undefined,
   meId: string,
+  // 牌桌布局（MatchTable 量框后算出）：出牌者落在哪条边由 seatSlots 给出
+  // （座位落边只跟对手数与方向有关、与框尺寸无关，量不到尺寸的空壳帧同样正确）
+  layout: TableLayout,
 ) {
   // 发牌：对局开始（match_started）时我的手牌从摸牌堆方向依次飞入；播完由
   // 定时器摘掉动画类，之后摸进手牌的牌不再重播
@@ -46,8 +49,9 @@ export function useMatchAnimations(
   );
   // 上一份手牌：判断我出的牌原来在手牌区的位置
   const previousHandRef = useRef<ReadonlyArray<Card>>(match.hand);
-  // 我的座位下标不在座位列表时（正常不会发生）按 0 处理，保证布局函数拿到合法输入
-  const myIndex = match.players.findIndex((seat) => seat.playerId === meId);
+  // 我的座位下标不在座位列表时（正常不会发生）按 0 处理，保证换算拿到合法输入
+  const myIndexRaw = match.players.findIndex((seat) => seat.playerId === meId);
+  const myIndex = myIndexRaw < 0 ? 0 : myIndexRaw;
 
   // 事件到达：把刚到的部分分发给三个动画（发牌、出牌、方向反转）
   useEffect(() => {
@@ -80,18 +84,23 @@ export function useMatchAnimations(
     if (lastPlayed === undefined) {
       return;
     }
-    // 出牌者坐的方位决定新顶牌滑入的来向（座位位置以我的座位为正下方计算）
+    // 出牌者座位的边决定新顶牌滑入的来向（issue #25）：出牌者是我的下家第
+    // 几个 → seatSlots 对应项的边；我自己出牌时固定从下方滑入
     const seatIndex = match.players.findIndex(
       (seat) => seat.playerId === lastPlayed.playerId,
     );
     if (seatIndex >= 0) {
-      const position = computeSeatPositions(
-        match.players.length,
-        myIndex < 0 ? 0 : myIndex,
-        match.direction,
-      )[seatIndex];
-      if (position !== undefined) {
-        setPlayedFrom(dealInDirection(position));
+      if (seatIndex === myIndex) {
+        setPlayedFrom(dealInDirection("my"));
+      } else {
+        const playerCount = match.players.length;
+        const order =
+          (((seatIndex - myIndex - 1) % playerCount) + playerCount) %
+          playerCount;
+        const slot = layout.seatSlots[order];
+        if (slot !== undefined) {
+          setPlayedFrom(dealInDirection(slot.side));
+        }
       }
     }
     // 我自己出的牌：按它在上一份手牌里的位置留退出占位
@@ -104,7 +113,7 @@ export function useMatchAnimations(
         setLeavingCard({ card: mine.card, index });
       }
     }
-  }, [events, meId, myIndex, match.players, match.direction]);
+  }, [events, meId, myIndex, match.players, layout]);
 
   // 发牌动画播完摘掉动画类
   useEffect(() => {

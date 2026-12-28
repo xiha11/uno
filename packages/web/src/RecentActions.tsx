@@ -8,8 +8,9 @@ import {
 } from "./recentActionLines";
 import styles from "./RecentActions.module.css";
 
-// 最近动作提示（issue #11 修复，第二轮浏览器测试改为跨批次累积）：
-// 牌桌顶部一块，显示最近的对局事件文案，每条一行（最多 4 行，新的在最下面）。
+// 最近动作提示（issue #11 修复，第二轮浏览器测试改为跨批次累积；
+// issue #25 起收成最多 2 行、放进左上角固定区域）：
+// 牌桌左上角一块，显示最近的对局事件文案，每条一行（最多 2 行，新的在最下面）。
 // 之前每个新批次整批替换显示，接受摸牌这类单独动作会把上一批冲掉
 // （例如别人打 +4、我点「摸 4 张」后只剩「你 摸了 4 张牌」）——
 // 现在跨批次追加，只在对局开始（批次里有 match_started）时清空；
@@ -33,7 +34,7 @@ export default function RecentActions({
   nicknames,
   meId,
 }: RecentActionsProps) {
-  // 初始显示挂载时事件列表的文案（列表尾部最多 4 行）；
+  // 初始显示挂载时事件列表的文案（列表尾部最多 2 行）；
   // 之后每次列表变化，把刚到的批次追加到已有行的后面
   const [{ lines, announced }, setUpdate] = useState(() => ({
     lines: recentActionLines(events, nicknames, meId),

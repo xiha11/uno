@@ -54,11 +54,3 @@
   border-radius: 999px;
   opacity: 0.9;
 }
-
-/* ===== 手机竖屏适配（issue #20）。断点与桌面豁免见 App.module.css 末尾 ===== */
-@media (max-width: 480px) {
-  /* 结算面板宽度含内边距（第二轮浏览器测试第 2 条，同 App.module.css 的 .panel） */
-  .resultPanel {
-    box-sizing: border-box;
-  }
-}

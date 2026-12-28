@@ -132,25 +132,20 @@ describe("换成新一份累积列表后，刚到的批次是否开始新对局"
   });
 });
 
-describe("出牌者方位（出牌动画滑入的方向）", () => {
-  it("桌心左侧的座位：从左", () => {
-    expect(dealInDirection({ xPercent: 12, yPercent: 50 })).toBe("left");
+describe("出牌滑入的来向（按出牌者座位的边，issue #25）", () => {
+  it("顶部座位的对手：从上", () => {
+    expect(dealInDirection("top")).toBe("top");
   });
 
-  it("桌心右侧的座位：从右", () => {
-    expect(dealInDirection({ xPercent: 88, yPercent: 50 })).toBe("right");
+  it("左边座位的对手：从左", () => {
+    expect(dealInDirection("left")).toBe("left");
   });
 
-  it("桌心上方的座位：从上", () => {
-    expect(dealInDirection({ xPercent: 50, yPercent: 16 })).toBe("top");
+  it("右边座位的对手：从右", () => {
+    expect(dealInDirection("right")).toBe("right");
   });
 
-  it("桌心下方（我的座位）：从下", () => {
-    expect(dealInDirection({ xPercent: 50, yPercent: 90 })).toBe("bottom");
-  });
-
-  it("斜方向取偏移更大的轴", () => {
-    expect(dealInDirection({ xPercent: 20, yPercent: 16 })).toBe("top");
-    expect(dealInDirection({ xPercent: 80, yPercent: 70 })).toBe("right");
+  it("我自己出牌：从下", () => {
+    expect(dealInDirection("my")).toBe("bottom");
   });
 });
