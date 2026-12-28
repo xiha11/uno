@@ -174,7 +174,7 @@ describe("tableLayout", () => {
       expect(m.ringStroke).toBe(6);
       expect(m.discardW).toBe(56);
       expect(m.scatterDeg).toBe(16);
-      expect(m.scatterShift).toBe(3);
+      expect(m.scatterShift).toBe(2);
 
       // 摸牌堆
       expect(m.pileCx).toBe(557); // round(844×66%)
@@ -250,7 +250,7 @@ describe("tableLayout", () => {
       expect(m.ringStroke).toBe(6);
       expect(m.discardW).toBe(50);
       expect(m.scatterDeg).toBe(16);
-      expect(m.scatterShift).toBe(3);
+      expect(m.scatterShift).toBe(2);
       expect(m.pileCx).toBe(488); // round(740×66%)
       expect(m.pileBackW).toBe(35);
       expect(m.hintGap).toBe(4);
@@ -310,7 +310,7 @@ describe("tableLayout", () => {
       expect(m.ringStroke).toBe(11);
       expect(m.discardW).toBe(135);
       expect(m.scatterDeg).toBe(20);
-      expect(m.scatterShift).toBe(4);
+      expect(m.scatterShift).toBe(3);
       expect(m.pileCx).toBe(883); // round(1280×69%)
       expect(m.pileBackW).toBe(108);
       expect(m.hintGap).toBe(10);
