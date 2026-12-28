@@ -1,9 +1,9 @@
 import type { MatchEvent } from "@uno/client-core";
-import type { SeatPosition } from "./tableSeats";
+import type { TableSeatSide } from "./tableLayout";
 
-// 牌桌动画的事件与方位纯函数（issue #19）。动画本身只用 CSS（transition /
-// animation / keyframes），这里只回答两个问题：事件列表里哪些是刚到的、
-// 出牌者坐在桌心的哪个方位（决定弃牌堆顶新牌从哪个方向滑入）。
+// 牌桌动画的事件与方位纯函数（issue #19；issue #25 起出牌来向按座位边）。
+// 动画本身只用 CSS（transition / animation / keyframes），这里只回答两个
+// 问题：事件列表里哪些是刚到的、出牌者座位的边对应滑入动画的哪个来向。
 
 function sameEvent(a: MatchEvent, b: MatchEvent): boolean {
   return JSON.stringify(a) === JSON.stringify(b);
@@ -70,18 +70,15 @@ export function startsNewMatchSince(
   return startsNewMatch(consumeEvents(previous, current).incoming);
 }
 
-/** 出牌者相对桌心的方位，决定弃牌堆顶新牌滑入动画的来向 */
+/** 出牌者座位的边对应的方向，决定弃牌堆顶新牌滑入动画的来向 */
 export type DealInDirection = "left" | "right" | "top" | "bottom";
 
 /**
- * 座位在桌心的哪个方位：取横向、纵向偏移里更大的那根轴。
- * 我的座位固定正下方，出自己牌时新顶牌从下往上滑入。
+ * 出牌者座位的边 → 新顶牌滑入的来向（issue #25：方向跟出牌者座位所在的边，
+ * 不再按椭圆坐标算）。对手按固定槽位所在的边（上 / 左 / 右）滑入；
+ * 我自己出牌时（座位的边记作 "my"）新顶牌从下往上滑入。
+ * 边名与来向一一对应：top→top、left→left、right→right。
  */
-export function dealInDirection(position: SeatPosition): DealInDirection {
-  const dx = position.xPercent - 50;
-  const dy = position.yPercent - 50;
-  if (Math.abs(dx) >= Math.abs(dy)) {
-    return dx < 0 ? "left" : "right";
-  }
-  return dy < 0 ? "top" : "bottom";
+export function dealInDirection(side: TableSeatSide | "my"): DealInDirection {
+  return side === "my" ? "bottom" : side;
 }

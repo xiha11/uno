@@ -1,0 +1,131 @@
+/* 座位层（issue #25 横屏牌桌骨架）：座位牌放进 tableLayout 算出的固定槽位
+   （对手三条边 + 我的左下角），left/top/width/height 由组件内联下发，这里
+   只管牌子的样子。内容放不下先 overflow: hidden——牌子固定大小、不随徽章
+   和昵称长度变化（#28 会重做座位块的内容排版）。
+   层级参考原型：对手座位 1，我的座位块 3（与手牌同级，都在中央区之上） */
+
+.seatLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* 座位牌：固定矩形（内联下发），名字与手牌数各占一行、标记横向排、
+   放不下折行，超出的内容裁掉 */
+.seat {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  column-gap: 0.375rem;
+  row-gap: 0.125rem;
+  overflow: hidden;
+  padding: 0.25rem 0.5rem;
+  background-color: var(--uno-color-panel);
+  border: 1px dashed rgb(255 255 255 / 35%);
+  border-radius: 0.375rem;
+  /* 对局开始（牌桌随快照挂载）时所有座位牌同时淡入；只播一次，无延迟 */
+  animation: seat-in 0.35s ease-out backwards;
+}
+
+/* 名字与手牌数各占一整行（标记在它们下方横向排） */
+.seatName,
+.seatHandCount {
+  flex-basis: 100%;
+}
+
+/* 我的座位块：左下角固定矩形，层级抬到手牌同级（3），虚线描边用正文色 */
+.mySeat {
+  z-index: 3;
+  border: 1px dashed var(--uno-color-text);
+}
+
+/* 轮到的玩家：实线亮色描边 + 标记，不用加宽边框以免位移 */
+.currentSeat {
+  border-style: solid;
+  border-color: var(--uno-color-text);
+  box-shadow: 0 0 0 2px var(--uno-color-text);
+}
+
+@keyframes seat-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+/* 回合计时（issue #9）：轮到玩家的座位牌上的剩余秒数；醒目档加粗换警示色，
+    且文案本身带「仅剩」二字（见 turnTimer.ts），不只靠颜色区分 */
+.turnTimer {
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.turnTimerUrgent {
+  color: var(--uno-color-error);
+  font-weight: 700;
+}
+
+/* 房主标记：和大厅座位列表一致的胶囊徽章（描边式，不用状态
+   标记的底色），对局中房主转移后跟最新快照走（判定见 seatBadges.hostBadge） */
+.hostBadge {
+  padding: 0 0.5em;
+  font-size: 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  opacity: 0.9;
+}
+
+/* 被迫摸牌徽章（+2/+4 结算中，显示在被指到的玩家座位牌上）：醒目的警示色 */
+.drawPendingBadge {
+  padding: 0.1em 0.5em;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--uno-color-bg);
+  background-color: var(--uno-color-error);
+  border-radius: 0.25rem;
+}
+
+/* 只剩一张牌玩家的 UNO 标记（issue #13 展示项）：文字加感叹号（灰度/读屏
+    都不靠颜色），UNO 经典的深琥珀底色与卡面黄色一致，配深色字保证对比 */
+.unoBadge {
+  padding: 0.1em 0.5em;
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--uno-color-bg);
+  background-color: var(--uno-card-yellow);
+  border-radius: 0.25rem;
+}
+
+.turnBadge {
+  padding: 0.1em 0.5em;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--uno-color-bg);
+  background-color: var(--uno-color-text);
+  border-radius: 0.25rem;
+}
+
+.seatName {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.seatHandCount {
+  font-size: 0.75rem;
+  opacity: 0.85;
+}
+
+/* 减少动态效果：座位牌直接以最终状态出现 */
+@media (prefers-reduced-motion: reduce) {
+  .seat {
+    animation: none;
+  }
+}

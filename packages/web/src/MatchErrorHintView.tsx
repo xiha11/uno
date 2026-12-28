@@ -5,7 +5,7 @@ import {
   matchErrorHintUpdate,
   type MatchErrorHintState,
 } from "./matchErrorHint";
-import styles from "./MatchTable.module.css";
+import styles from "./ActionArea.module.css";
 
 // 服务器拒绝的提示（前端修复五）：挂载即显示文案、几秒后自动消失（到点
 // 返回 null，操作区高度由 .actionArea 的最小高度兜住、不把手牌顶得跳动）；

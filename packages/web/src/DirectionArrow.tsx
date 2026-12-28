@@ -1,4 +1,4 @@
-import styles from "./MatchTable.module.css";
+import styles from "./CenterTable.module.css";
 
 // 出牌方向箭头：forward 的弧沿屏幕绕行方向画（sweep=1），backward 相反（sweep=0），
 // 两条弧绕行方向相反、箭头落点分别在左、右侧，配合文字可辨。

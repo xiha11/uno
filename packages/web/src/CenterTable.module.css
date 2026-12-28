@@ -1,0 +1,206 @@
+/* 中央区（issue #25 横屏牌桌骨架）：方向环的外接框（箭头铺满框内，弃牌顶张
+   居中盖在环心上）+ 摸牌堆区域（牌背、剩余张数、当前颜色、出牌方向、待摸
+   张数）。两个区域的位置与大小由 tableLayout 算出、组件内联下发，这里只管
+   内容的样子。#29 会把箭头换成方向环、色块换成环色，本段先沿用现状内容。
+   层级参考原型：环和摸牌堆 2 */
+
+/* 方向环的外接框（= layout.ring）：箭头 SVG 铺满框，弃牌顶张绝对居中 */
+.ringBox {
+  position: absolute;
+  z-index: 2;
+}
+
+/* 出牌方向箭头（DirectionArrow）：铺满环的外接框；direction_reversed 事件时
+   加 flip 类翻转一次（组件用 key 重挂载重播）；绕竖轴翻过去（180°）再翻
+   回来，结束停在原位，与静止状态一致，无需清除动画类 */
+.directionArrow {
+  width: 100%;
+  height: 100%;
+  color: var(--uno-color-text);
+}
+
+.directionArrowFlip {
+  animation: direction-flip 0.7s ease-in-out;
+}
+
+@keyframes direction-flip {
+  0% {
+    transform: rotateY(0deg);
+  }
+
+  50% {
+    transform: rotateY(180deg);
+  }
+
+  100% {
+    transform: rotateY(360deg);
+  }
+}
+
+/* 弃牌顶张：居中在环心上（牌宽 = --uno-card-width-discard，牌桌根按
+   layout.metrics 下发）。外层负责居中，内层做出牌到位的滑入动画 */
+.discardCard {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+
+/* 出牌到位：弃牌堆顶的新牌从出牌者座位的边滑入落定（0.4s < 0.6s 上限）。
+   playedCard 是常驻包装层，方向类由组件按 playedEpoch 挂上并换 key 重播 */
+.playedCard {
+  pointer-events: none;
+}
+
+.playedCardFrom_left {
+  animation: played-in-left 0.4s ease-out backwards;
+}
+
+.playedCardFrom_right {
+  animation: played-in-right 0.4s ease-out backwards;
+}
+
+.playedCardFrom_top {
+  animation: played-in-top 0.4s ease-out backwards;
+}
+
+.playedCardFrom_bottom {
+  animation: played-in-bottom 0.4s ease-out backwards;
+}
+
+@keyframes played-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-4rem) scale(0.85);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes played-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(4rem) scale(0.85);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes played-in-top {
+  from {
+    opacity: 0;
+    transform: translateY(-4rem) scale(0.85);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes played-in-bottom {
+  from {
+    opacity: 0;
+    transform: translateY(4rem) scale(0.85);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 摸牌堆区域（= layout.drawPile）：牌背堆 + 剩余张数 + 当前颜色 + 出牌方向 +
+   待摸张数，纵向居中排（#29 会重排这块：摸牌堆变按钮、色块换成环旁文字） */
+.drawPileZone {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.125rem;
+}
+
+/* 摸牌堆：静态牌背（CardBack 组件，宽吃 --uno-back-width，这里覆盖成
+   摸牌堆自己的牌背宽）+ 剩余张数文字 */
+.drawPileStack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.125rem;
+}
+
+.pileLabel {
+  margin: 0;
+  font-size: var(--uno-table-font-small, 0.75rem);
+  opacity: 0.9;
+}
+
+.pileLabel strong {
+  font-size: 1em;
+}
+
+/* 当前颜色色块：底色分四色 class，形状标记用白色（与卡面符号同白）。
+   尺寸收成 2.5rem：紧凑视口的摸牌堆区域高度有限，色块、文字与待摸行要一起放下 */
+.currentColor {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  aspect-ratio: 1;
+  color: #fff;
+  border-radius: 50%;
+}
+
+.currentColor svg {
+  width: 60%;
+  aspect-ratio: 1;
+}
+
+.currentColor_red {
+  background-color: var(--uno-card-red);
+}
+
+.currentColor_yellow {
+  background-color: var(--uno-card-yellow);
+}
+
+.currentColor_green {
+  background-color: var(--uno-card-green);
+}
+
+.currentColor_blue {
+  background-color: var(--uno-card-blue);
+}
+
+.infoText {
+  margin: 0;
+  font-size: var(--uno-table-font-small, 0.75rem);
+}
+
+/* 被迫摸牌的提示（+2/+4 结算中），与座位徽章同色 */
+.pendingDrawText {
+  margin: 0;
+  font-size: var(--uno-table-font-small, 0.75rem);
+  font-weight: 600;
+  color: var(--uno-color-error);
+}
+
+/* 减少动态效果：方向翻转与出牌滑入直接以最终状态出现 */
+@media (prefers-reduced-motion: reduce) {
+  .directionArrowFlip,
+  .playedCardFrom_left,
+  .playedCardFrom_right,
+  .playedCardFrom_top,
+  .playedCardFrom_bottom {
+    animation: none;
+  }
+}

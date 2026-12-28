@@ -1,0 +1,133 @@
+/* 操作区（issue #25 横屏牌桌骨架）：绝对定位在 tableLayout 的操作区矩形里
+   （水平中心 = metrics.handCx，浮在手牌上方），层级参考原型：操作区 4
+   （高于手牌的 3）。原来的 min-height 占位删掉——区域高度由布局固定，
+   按钮出现/消失不再影响别的区域。
+   选色弹层和 7/0 换牌对象弹层改成绝对定位、中心对准方向环的中心
+   （居中盖在弃牌堆上），层级在区域内最高（操作区自身已是 4，高于其余区域）。
+   「摸一张」按钮这段先留着（#29 删，换成点摸牌堆） */
+
+.actionArea {
+  position: absolute;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+}
+
+/* 弹层（选色 / 换牌对象）：中心对准方向环中心（left/top 由组件按布局换算
+   成操作区坐标系内联下发），translate 回正中心；层级最高 */
+.overlay {
+  position: absolute;
+  z-index: 30;
+  transform: translate(-50%, -50%);
+}
+
+/* 选色弹层（issue #10）：万能牌/+4 落地后轮到我选当前颜色。布局整理（issue #19）
+   后收成标题与按钮各一行；四个按钮用该颜色的底色 + 卡面同款形状标记（灰度下
+   靠形状可辨），出现期间手牌禁用（见 handRow）；换牌对象弹层（issue #15 7/0
+   换牌）用同一套弹层样式 */
+.colorChoice {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--uno-space-sm);
+  padding: 0.25rem var(--uno-space-md);
+  background-color: var(--uno-color-panel);
+  border: 2px solid var(--uno-color-text);
+  border-radius: 0.5rem;
+}
+
+.colorChoiceTitle {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.colorChoiceRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--uno-space-sm);
+}
+
+/* 颜色按钮：底色分四色 class，形状与文字用白色（与当前颜色色块同一画法） */
+.colorChoiceButton {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.75rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: #fff;
+  border: none;
+  border-radius: 0.375rem;
+  cursor: pointer;
+}
+
+.colorChoiceButton:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.colorChoiceButton_red {
+  background-color: var(--uno-card-red);
+}
+
+.colorChoiceButton_yellow {
+  background-color: var(--uno-card-yellow);
+}
+
+.colorChoiceButton_green {
+  background-color: var(--uno-card-green);
+}
+
+.colorChoiceButton_blue {
+  background-color: var(--uno-card-blue);
+}
+
+.colorChoiceShape {
+  width: 1.25rem;
+  aspect-ratio: 1;
+}
+
+/* 换牌对象按钮（issue #15 7/0 换牌）：与选色按钮共用基类（.colorChoiceButton
+   的字号、圆角、内边距），只是没有四色底——底色用面板色、文字用正文色，
+   边框与本地输入框一致，与选色弹层同一套外框并排不突兀 */
+.swapChoiceButton {
+  color: var(--uno-color-text);
+  background-color: var(--uno-color-panel);
+  border: 1px solid currentColor;
+}
+
+/* 操作行：摸牌 / 打出摸到的牌 / 保留 / 摸 N 张 / 质疑，按阶段出现在操作区内 */
+.actionRow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--uno-space-sm);
+}
+
+.actionLabel {
+  font-size: 0.9375rem;
+  opacity: 0.9;
+}
+
+/* 本地操作提示（还没轮到你、这张牌不能出等）：短暂显示后清空 */
+.actionHint {
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--uno-color-error);
+}
+
+/* 响应窗口的等待提示（issue #16 跳牌）：只在可跳的窗口期间出现，加粗强调；
+   配色用正文色而非本地提示的警示红——它是状态说明，不是错误 */
+.windowHint {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--uno-color-text);
+}
