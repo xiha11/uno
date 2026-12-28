@@ -203,7 +203,10 @@ function eventBatchSounds(
     sounds.push(
       applyRichness(
         pendingSound(
-          playedSoundId(event.card, event.stacked === true),
+          playedSoundId(event.card, {
+            jumpedIn: event.jumpedIn === true,
+            stacked: event.stacked === true,
+          }),
           PLAYED_LAND_DELAY_MS,
           fromMe,
           pan,
@@ -242,11 +245,19 @@ function eventBatchSounds(
   return sounds;
 }
 
-/** 牌种 → 出牌音条目：数字 #2、跳过 #3、反转 #4、+2 #5、万能 #6、+4 #7；
+/** 牌种与标记 → 出牌音条目：数字 #2、跳过 #3、反转 #4、+2 #5、万能 #6、+4 #7；
  * 带 stacked 的叠加出牌按牌种选 #8 的两条（+2 底是两下轻点、+4 底是沉重
- * 四下，叠加只发生在 +2/+4 上） */
-function playedSoundId(card: Card, stacked: boolean): SoundId {
-  if (stacked) {
+ * 四下，叠加只发生在 +2/+4 上）；带 jumpedIn 的跳牌落地统一选 #9（#44）——
+ * 不再按牌种选 #2–#7 的复合音；跳入的 +2 同时带 stacked 时音高仍按叠加
+ * 规则走（调用处的 stackedPitchSemitones 不看条目） */
+function playedSoundId(
+  card: Card,
+  markers: { jumpedIn: boolean; stacked: boolean },
+): SoundId {
+  if (markers.jumpedIn) {
+    return "cardPlayJump";
+  }
+  if (markers.stacked) {
     return card.kind === "wild_draw_four"
       ? "cardPlayStackedFour"
       : "cardPlayStackedTwo";

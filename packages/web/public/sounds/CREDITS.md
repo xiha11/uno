@@ -20,6 +20,8 @@
 - glass-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`glass_001.ogg`（取有声段约 0.22 秒、尾部淡出；出万能牌的上扬「叮」，变体 1）
 - confirmation-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`confirmation_001.ogg`（整段约 0.29 秒、尾部淡出；出万能牌的上扬「叮」，变体 2）
 - card-slide-1.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-slide-1.ogg`（跳过开头静音，取约 0.18 秒、尾部淡出；摸牌的基本抽牌声，#41 再补成 4 个变体）
+- card-jump-1.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-shove-3.ogg`（取开头约 0.35 秒，asetrate 升到 52038Hz 提速升调成更快更脆的「啪」、尾部淡出；跳牌音，变体 1）
+- card-jump-2.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-shove-4.ogg`（取开头约 0.38 秒，asetrate 升到 52038Hz 提速升调成更快更脆的「啪」、尾部淡出；跳牌音，变体 2）
 
 # 背景音乐来源与许可（issue #46）
 
