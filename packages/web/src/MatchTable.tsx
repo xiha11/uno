@@ -68,9 +68,6 @@ interface MatchTableProps {
 /** 框尺寸量不到（首帧）或极小时只渲染空壳：0×0 的框摆不出任何区域 */
 const MIN_FRAME = 50;
 
-/** 量不到尺寸时用来算布局的退化框：座位落哪条边与框尺寸无关，动画要用 */
-const DEGENERATE_FRAME: TableFrame = { width: 0, height: 0 };
-
 export default function MatchTable({
   match,
   meId,
@@ -134,9 +131,10 @@ export default function MatchTable({
   const frameReady = frame.width >= MIN_FRAME && frame.height >= MIN_FRAME;
 
   // 布局只由框尺寸、对手数与出牌方向决定；座位落哪条边与框尺寸无关，
-  // 量不到尺寸的帧用 0×0 的退化框算（空壳帧也要给动画正确的座位边）
+  // 动画的来向由 useMatchAnimations 用 tableLayout.seatSideForPlayer 的
+  // 纯换算取（不依赖布局），量不到尺寸的帧不需要为它算退化布局
   const layout = tableLayout(
-    frameReady ? frame : DEGENERATE_FRAME,
+    frame,
     Math.max(0, match.players.length - 1),
     match.direction,
   );
@@ -146,7 +144,7 @@ export default function MatchTable({
   // 都在 useMatchAnimations（拆分第一段）；hook 内部事件分发的 effect 仍声明
   // 在「记上一份手牌」的 effect 之前（那边要用旧的这份手牌）
   const { dealing, playedEpoch, playedFrom, flipEpoch, leavingCard, drawnFly } =
-    useMatchAnimations(match, events, meId, layout);
+    useMatchAnimations(match, events, meId);
 
   // 菜单浮层：点按钮开合，点外面或 Esc 关掉
   const [menuOpen, setMenuOpen] = useState(false);

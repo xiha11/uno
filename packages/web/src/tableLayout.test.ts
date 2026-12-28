@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  seatSideForPlayer,
   seatSlotIndexForPlayer,
   tableLayout,
   type TableRect,
@@ -649,6 +650,50 @@ describe("tableLayout", () => {
           }
         }
       }
+    });
+  });
+
+  // 玩家下标 → 座位落在哪条边（不出矩形、不量框）：对局音效的声像与出牌
+  // 滑入动画的来向用它，不必为读座位边拼退化框
+  describe("seatSideForPlayer（玩家下标 → 座位落边）", () => {
+    it("与 tableLayout 的 seatSlots 落边一致：2–8 人、双向、我在每个座位，出牌顺序第 k 个对手的边相同", () => {
+      for (const frame of BASE_FRAMES) {
+        for (let playerCount = 2; playerCount <= 8; playerCount += 1) {
+          for (const direction of ["forward", "backward"] as const) {
+            const layout = tableLayout(frame, playerCount - 1, direction);
+            for (let meIndex = 0; meIndex < playerCount; meIndex += 1) {
+              for (let order = 0; order < playerCount - 1; order += 1) {
+                const playerIndex = (meIndex + 1 + order) % playerCount;
+                expect(
+                  seatSideForPlayer(
+                    playerCount - 1,
+                    meIndex,
+                    playerIndex,
+                    direction,
+                  ),
+                ).toBe(layout.seatSlots[order].side);
+              }
+            }
+          }
+        }
+      }
+    });
+
+    it("我自己返回 undefined（我没有座位槽）", () => {
+      expect(seatSideForPlayer(2, 0, 0, "forward")).toBeUndefined();
+      expect(seatSideForPlayer(4, 2, 2, "backward")).toBeUndefined();
+    });
+
+    it("三人局我在 0：下家落左、上家落右；反向镜像后下家落右、上家落左（规格 ±0.6 声像的落边）", () => {
+      expect(seatSideForPlayer(2, 0, 1, "forward")).toBe("left");
+      expect(seatSideForPlayer(2, 0, 2, "forward")).toBe("right");
+      expect(seatSideForPlayer(2, 0, 1, "backward")).toBe("right");
+      expect(seatSideForPlayer(2, 0, 2, "backward")).toBe("left");
+    });
+
+    it("两人局：唯一的对手在对面（上边，居中）", () => {
+      expect(seatSideForPlayer(1, 0, 1, "forward")).toBe("top");
+      expect(seatSideForPlayer(1, 0, 1, "backward")).toBe("top");
     });
   });
 });
