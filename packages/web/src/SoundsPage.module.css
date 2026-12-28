@@ -1,0 +1,74 @@
+/* 试听路由（仅开发模式，issue #38）的页样式。
+   颜色、间距、字体复用 App.module.css 的 :root 变量与字体栈 */
+
+.page {
+  box-sizing: border-box;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--uno-space-md);
+  padding: var(--uno-space-lg) var(--uno-space-md);
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    "Helvetica Neue",
+    Arial,
+    "PingFang SC",
+    "Microsoft YaHei",
+    sans-serif;
+  background-color: var(--uno-color-bg);
+  color: var(--uno-color-text);
+}
+
+.title {
+  margin: 0;
+  font-size: 2rem;
+  letter-spacing: 0.1em;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: 1.25rem;
+  text-align: center;
+}
+
+.note {
+  margin: 0;
+  font-size: 1rem;
+  opacity: 0.8;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--uno-space-sm);
+  width: min(48rem, 100%);
+}
+
+.table {
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.table th,
+.table td {
+  padding: var(--uno-space-sm);
+  border: 1px solid currentColor;
+}
+
+.numberCell {
+  text-align: right;
+}
+
+.button {
+  padding: var(--uno-space-sm) var(--uno-space-md);
+  font: inherit;
+  color: inherit;
+  background-color: transparent;
+  border: 1px solid currentColor;
+  border-radius: 0.375rem;
+}
