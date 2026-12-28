@@ -18,12 +18,19 @@ export type SoundId =
   | "cardPlayDrawFour"
   | "cardPlayStackedTwo"
   | "cardPlayStackedFour"
+  | "cardPlayJump"
   | "cardDraw"
   | "cardDrawEmpty"
   | "playerSkipped"
   | "handsSwapped"
   | "handsRotated"
   | "cardPlayRotate"
+  | "promptMyTurn"
+  | "promptDrawTargeted"
+  | "promptCallUno"
+  | "promptCatchUno"
+  | "promptJumpIn"
+  | "turnTick"
   | "uiClick"
   | "uiDenied";
 
@@ -264,6 +271,23 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
     durationMs: 730,
     duckMusic: false,
   },
+  // 跳牌（#44，清单 #9）：更快更脆的「啪」，单层两个变体（card-shove 短段
+  // 提速升调），时长比普通拍落（630ms）短。同一批里跟着的效果事件照 #40 的
+  // 合成规则并进这条（matchSounds 里它取代锚点的牌种复合音；音高仍按叠加
+  // 规则走）。不压音乐。
+  {
+    id: "cardPlayJump",
+    number: 9,
+    moment: "跳牌",
+    trigger:
+      "出牌事件带跳牌标记（jumpedIn）；不再按牌种选 #2–#7 的复合音，同批跟着的效果事件并进这条",
+    variants: [
+      { layers: [{ file: "/sounds/card-jump-1.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/card-jump-2.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 380,
+    duckMusic: false,
+  },
   // 0 轮换并入出 0 的复合音（#41，清单 #15）：拍落 + 绕一圈的「呼」，编号
   // 取 15（区分它的清单行是 0 轮换；试听页与单独到达那条各列一行）。
   // 声像沿出牌方向扫过——扫的起点与终点不在表里（数据不含方向），由
@@ -381,6 +405,86 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
     ],
     durationMs: 470,
     duckMusic: false,
+  },
+  // 提醒音效（#43，清单 B 表 21–26）：只对「轮到我做有时限的决定」响，
+  // 判定在 matchSounds.ts 的 reminderSounds（比较前后两份视图，没有对应
+  // 事件）；触发规则、多条提醒的排序与「等事件音播完」都落在那。全部
+  // 压低音乐（规格：五类提醒音效在压低名单里，滴答与它们同类）。时长
+  // 取转码后 MP3 的实际时长（含编码预填充），变体取较长者。
+  {
+    id: "promptMyTurn",
+    number: 21,
+    moment: "轮到我出牌",
+    trigger:
+      "当前玩家从别人变成我（开局第一手在发牌声之后响；提醒音只在已连接时响）",
+    variants: [
+      { layers: [{ file: "/sounds/prompt-my-turn-1.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/prompt-my-turn-2.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 470,
+    duckMusic: true,
+  },
+  {
+    id: "promptDrawTargeted",
+    number: 22,
+    moment: "+2/+4 指到我",
+    trigger: "出现等待摸牌回应且轮到我回应（质疑、叠加或接受摸牌）",
+    variants: [
+      { layers: [{ file: "/sounds/prompt-targeted-1.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/prompt-targeted-2.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 390,
+    duckMusic: true,
+  },
+  {
+    id: "promptCallUno",
+    number: 23,
+    moment: "该报 UNO",
+    trigger: "报 UNO 按钮出现（沿用 callUnoControl 的结论）",
+    variants: [
+      { layers: [{ file: "/sounds/prompt-call-uno-1.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/prompt-call-uno-2.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 630,
+    duckMusic: true,
+  },
+  {
+    id: "promptCatchUno",
+    number: 24,
+    moment: "可以抓 UNO",
+    trigger: "抓 UNO 按钮出现（沿用 catchUnoControl 的结论）",
+    variants: [
+      { layers: [{ file: "/sounds/prompt-catch-uno-1.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/prompt-catch-uno-2.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 260,
+    duckMusic: true,
+  },
+  {
+    id: "promptJumpIn",
+    number: 25,
+    moment: "可以跳牌",
+    trigger:
+      "「可以跳牌」提示出现（响应窗口可跳且我能跳；沿用 responseWindowHint 的结论）",
+    variants: [
+      { layers: [{ file: "/sounds/prompt-jump-in-1.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/prompt-jump-in-2.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 390,
+    duckMusic: true,
+  },
+  {
+    id: "turnTick",
+    number: 26,
+    moment: "回合计时将尽",
+    trigger:
+      "轮到我出牌且剩余秒数（与界面变橙同一界）每减 1 滴一下，11 秒不滴；最后 3 秒由规则升调 +5 半音变尖（同一组文件）",
+    variants: [
+      { layers: [{ file: "/sounds/prompt-tick-1.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/prompt-tick-2.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 80,
+    duckMusic: true,
   },
   // 界面音（#45，清单 C 表）：由界面动作直接触发（playUiSound），不经过
   // 「对局状态 → 待播音效列表」——它们不是对局事件；进表只为试听路由

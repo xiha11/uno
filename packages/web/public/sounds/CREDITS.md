@@ -35,6 +35,23 @@
 - swap-up-2.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`maximize_005.ogg`（取开头约 0.26 秒、提升 20dB 补足响度、尾部淡出；7 换牌的上行「咻」，变体 2）
 - rotate-whoosh-1.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-shuffle.ogg`（取 0.10s 起约 0.42 秒、首尾淡入淡出；0 轮换绕圈的「呼」，变体 1，也作轮换复合音的呼层）
 - rotate-whoosh-2.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`maximize_004.ogg`（整段、尾部淡出；0 轮换的「呼」，变体 2，也作轮换复合音的呼层）
+- card-jump-1.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-shove-3.ogg`（取开头约 0.35 秒，asetrate 升到 52038Hz 提速升调成更快更脆的「啪」、尾部淡出；跳牌音，变体 1）
+- card-jump-2.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-shove-4.ogg`（取开头约 0.38 秒，asetrate 升到 52038Hz 提速升调成更快更脆的「啪」、尾部淡出；跳牌音，变体 2）
+
+以上之外，以下为提醒音效（issue #43，清单 21–26）的变体文件，全部来自 interface-sounds 与 digital-audio 包；裁剪点按 silencedetect（−40dB）实测的有声段收：
+
+- prompt-my-turn-1.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`twoTone1.ogg`（跳过开头静音 0.10 秒、取 0.42 秒到第二声结束、尾部淡出；轮到我出牌的轻快两声，变体 1）
+- prompt-my-turn-2.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`twoTone2.ogg`（同上处理，取 0.43 秒；轮到我出牌的变体 2）
+- prompt-targeted-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`question_002.ogg`（整段；+2/+4 指到我的紧促警示，变体 1）
+- prompt-targeted-2.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`question_003.ogg`（整段；+2/+4 指到我的变体 2）
+- prompt-call-uno-1.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`zapThreeToneUp.ogg`（跳过开头静音 0.10 秒、取 0.45 秒、尾部淡出；该报 UNO 的最紧迫一声，变体 1）
+- prompt-call-uno-2.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`threeTone1.ogg`（取开头 0.60 秒到第三个音结束、尾部淡出；该报 UNO 的变体 2）
+- prompt-catch-uno-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`select_003.ogg`（取有声段 0.22 秒、尾部淡出；可以抓 UNO 的轻轻一声，变体 1）
+- prompt-catch-uno-2.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`select_005.ogg`（同上处理；可以抓 UNO 的变体 2）
+- prompt-jump-in-1.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`phaseJump1.ogg`（跳过开头静音 0.11 秒、取 0.38 秒、尾部淡出；可以跳牌的「嗖」，变体 1）
+- prompt-jump-in-2.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`phaseJump2.ogg`（跳过开头静音 0.08 秒、取 0.33 秒、尾部淡出；可以跳牌的变体 2）
+- prompt-tick-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`tick_001.ogg`（整段；回合计时滴答，最后 3 秒的「变尖」由规则升调 +5 半音，同一组文件，变体 1）
+- prompt-tick-2.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`tick_002.ogg`（整段；回合计时滴答的变体 2）
 
 # 背景音乐来源与许可（issue #46）
 
