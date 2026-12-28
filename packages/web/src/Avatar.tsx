@@ -1,18 +1,19 @@
 import type { CSSProperties } from "react";
-import { avatarTraits, type AvatarTraits } from "./avatarTraits";
+import type { AvatarTraits } from "./avatarTraits";
 import styles from "./Avatar.module.css";
 
-// 座位头像（ticket #28，照原型分支的 Avatar 重写）：按玩家 id 确定性生成
-// 的小怪兽，SVG 自绘、不联网不加依赖（GLOSSARY「头像」：默认按玩家随机
-// 生成、不提供上传更换）。待机动效：呼吸 + 轻微摆动（根元素）与眨眼
-// （眼睛组），周期与相位由玩家 id 推导；轮到该玩家时呼吸加快并加发光环。
-// 纯装饰：aria-hidden，不进无障碍树（座位的无障碍名称由 SeatLayer 给出）。
-// 尺寸吃牌桌根元素下发的 --uno-avatar-size（tableLayout.metrics.avatar，
-// 边框画在尺寸内）。
+// 座位头像（ticket #28，照原型分支的 Avatar 重写）：按玩家 id 确定性推导的
+// 特征（SeatLayer 用 distinctAvatarTraits 按座位顺序算好传入，撞车的 hue
+// 错开，GLOSSARY「头像」：默认按玩家随机生成、各不相同）画成的小怪兽，
+// SVG 自绘、不联网不加依赖、不提供上传更换。待机动效：呼吸 + 轻微摆动
+// （根元素）与眨眼（眼睛组），周期与相位也由玩家 id 推导；轮到该玩家时
+// 呼吸加快并加发光环。纯装饰：aria-hidden，不进无障碍树（座位的无障碍
+// 名称由 SeatLayer 给出）。尺寸吃牌桌根元素下发的 --uno-avatar-size
+// （tableLayout.metrics.avatar，边框画在尺寸内）。
 
 export interface AvatarProps {
-  /** 玩家 id：特征与动效参数都由它推导，同一个玩家永远相同 */
-  playerId: string;
+  /** 头像特征：SeatLayer 用 distinctAvatarTraits 按玩家 id 推导后传入 */
+  traits: AvatarTraits;
   /** 轮到该玩家：动效更明显（呼吸加快）并发光环 */
   active?: boolean;
   className?: string;
@@ -94,11 +95,10 @@ function MonsterArt({ traits }: { traits: AvatarTraits }) {
 }
 
 export default function Avatar({
-  playerId,
+  traits,
   active = false,
   className,
 }: AvatarProps) {
-  const traits = avatarTraits(playerId);
   const vars = {
     "--av-breathe": `${traits.breatheDuration}s`,
     "--av-blink": `${traits.blinkDuration}s`,

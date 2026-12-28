@@ -2,6 +2,7 @@ import { Fragment } from "react";
 import type { CSSProperties } from "react";
 import type { MatchView } from "@uno/client-core";
 import Avatar from "./Avatar";
+import { distinctAvatarTraits, type AvatarTraits } from "./avatarTraits";
 import CardBack from "./CardBack";
 import type { NicknameEntry } from "./describeEvent";
 import { turnBadge } from "./matchControls";
@@ -128,7 +129,8 @@ interface SeatBlockProps {
   rect: TableRect;
   /** 摆法：row 头像在左（顶部对手 / 我），column 头像在上（左右对手） */
   arrangement: "row" | "column";
-  playerId: string;
+  /** 头像特征（distinctAvatarTraits 按玩家 id 推导，撞车的错开） */
+  traits: AvatarTraits;
   /** 轮到这个座位：头像动效更明显、回合计时出现 */
   isCurrent: boolean;
   /** 是我自己：名字固定显示「我」，第三行放回合计时、不挂徽章 */
@@ -174,7 +176,7 @@ function TurnTimerBadge({
 function SeatBlock({
   rect,
   arrangement,
-  playerId,
+  traits,
   isCurrent,
   isMe,
   name,
@@ -205,7 +207,7 @@ function SeatBlock({
         .join(" ")}
     >
       <div className={styles.avatarWrap}>
-        <Avatar playerId={playerId} active={isCurrent} />
+        <Avatar traits={traits} active={isCurrent} />
         {/* 回合计时（issue #9）：挂在头像左上角，只在轮到的座位上出现；
             醒目档换橙色（文案带「仅剩」，见 turnTimer.ts，不只靠颜色） */}
         {showTimer && timer !== undefined && !isMe && (
@@ -305,6 +307,11 @@ export default function SeatLayer({
   const backWidth = layout.metrics.backW;
   // 只剩一张牌的玩家：座位块上显示 UNO 标记（含我；对局结束后消失，issue #13）
   const unoBadges = unoBadgeSeats(match);
+  // 头像特征（issue #28）：按座位顺序逐个推导，可见特征撞车的 hue 错开
+  // （GLOSSARY「头像」：各不相同），与 players 一一对应后传入 Avatar
+  const avatarTraitsList = distinctAvatarTraits(
+    match.players.map((seat) => seat.playerId),
+  );
   return (
     <div className={styles.seatLayer}>
       {match.players.map((seat, index) => {
@@ -344,7 +351,7 @@ export default function SeatLayer({
             <SeatBlock
               rect={rect}
               arrangement={isMe || fanSlot?.side === "top" ? "row" : "column"}
-              playerId={seat.playerId}
+              traits={avatarTraitsList[index]}
               isCurrent={isCurrent}
               isMe={isMe}
               name={statics.name}

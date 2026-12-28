@@ -67,11 +67,12 @@ export default function CenterTable({
   const ringStrokeUnits = (metrics.ringStroke * 100) / metrics.ringSize;
   // 弃牌堆：最近打出的牌，末尾是顶张；旧缓存快照没有这份字段时退回只画顶张
   const discards = match.recentDiscards ?? [match.discardTop];
-  // 摸牌堆牌背张数：叠出厚度的意思，剩余越少越薄（3–4 张，照原型取法）
-  const stackCount = Math.min(
-    4,
-    Math.max(1, Math.ceil(match.drawPileCount / 10)),
-  );
+  // 摸牌堆牌背张数：规格「由 3 到 4 张错位的牌背叠出厚度」——始终 3–4 张，
+  // 剩余越多越厚（每 15 张加一张）；只剩 0 张时画 1 张表示摸空
+  const stackCount =
+    match.drawPileCount === 0
+      ? 1
+      : Math.min(4, Math.max(3, Math.ceil(match.drawPileCount / 15)));
   const stackExtra = (stackCount - 1) * PILE_STACK_OFFSET;
   const colorText =
     currentColor === null ? "待选择" : COLOR_NAMES[currentColor];

@@ -22,8 +22,6 @@ const RADIUS_RATIO = 0.55;
 const STEP_DEG = 7;
 /** 扇形总角度上限的一半（度）：到了就只压紧不再摊开 */
 const MAX_HALF_DEG = 20;
-/** 最多画这么多张（再多只露边，没有可辨认的差别） */
-const MAX_COUNT = 30;
 
 /** 一张牌背在正方形里的摆位：先摆好盒子，再绕底部中心转开、抬起 radius */
 export interface OpponentFanCard {
@@ -69,7 +67,7 @@ export function computeOpponentFan(
   count: number,
   backWidth: number,
 ): OpponentFanGeometry {
-  const n = Math.max(0, Math.min(MAX_COUNT, Math.round(count)));
+  const n = Math.max(0, Math.round(count));
   const backHeight = backWidth * 1.5;
   if (n === 0) {
     return { size: 0, reach: 0, halfSpan: 0, radius: 0, cards: [] };

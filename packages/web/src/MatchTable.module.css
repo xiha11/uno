@@ -6,7 +6,7 @@
    ActionArea.module.css。颜色一律用 App.module.css :root 里 #18 定义的
    CSS 变量；头像、行高、字号、牌宽这类数值由组件经 CSS 变量下发到根元素
    （--uno-avatar-size / --uno-seat-line / --uno-back-width /
-   --uno-pile-back-width / --uno-card-width-discard / --uno-card-width-hand /
+   --uno-card-width-discard / --uno-card-width-hand /
    --uno-table-font-small / --uno-table-font-hint） */
 
 .matchTable {

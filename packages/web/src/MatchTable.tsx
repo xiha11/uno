@@ -227,7 +227,6 @@ export default function MatchTable({
     "--uno-avatar-size": `${metrics.avatar}px`,
     "--uno-seat-line": `${metrics.seatLine}px`,
     "--uno-back-width": `${metrics.backW}px`,
-    "--uno-pile-back-width": `${metrics.pileBackW}px`,
     "--uno-card-width-discard": `${metrics.discardW}px`,
     "--uno-card-width-hand": `${metrics.handCardW}px`,
     "--uno-table-font-small": `${metrics.smallFont}px`,

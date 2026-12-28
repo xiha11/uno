@@ -136,7 +136,7 @@ body {
   color: var(--uno-color-bg);
   background-color: var(--uno-color-text);
   /* 透明边框占住 .button 的 1px 边框位（前端修复五）：首页「单机」与
-     「建房」「加入」三个按钮同为 82×38（竖屏 82×44），不再差 2px */
+     「建房」「加入」三个按钮同为 82×38，不再差 2px */
   border: 1px solid transparent;
   border-radius: 0.375rem;
 }

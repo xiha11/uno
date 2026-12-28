@@ -34,11 +34,13 @@ function corners(
 }
 
 describe("对手牌背扇的几何", () => {
-  it("牌背张数等于输入（0 张为空扇）", () => {
+  it("牌背张数等于输入（0 张为空扇，不封顶）", () => {
     expect(computeOpponentFan(0, PHONE_BACK_W).cards).toHaveLength(0);
     expect(computeOpponentFan(1, PHONE_BACK_W).cards).toHaveLength(1);
     expect(computeOpponentFan(5, PHONE_BACK_W).cards).toHaveLength(5);
     expect(computeOpponentFan(25, PHONE_BACK_W).cards).toHaveLength(25);
+    // 张数 = 手牌数，不设上限（角度上限已保证压紧）
+    expect(computeOpponentFan(40, PHONE_BACK_W).cards).toHaveLength(40);
   });
 
   it("每张牌背都落在扇的区域里：到根部线的伸出距离 ≤ reach，到中线的距离 ≤ halfSpan", () => {
