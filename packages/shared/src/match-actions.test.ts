@@ -648,10 +648,11 @@ describe("质疑", () => {
       expect(view.pendingDraw?.canChallenge).toBe(id === "p2");
       // 内部判定依据（出牌者手里是否有同色牌）不出现在任何视图里
       expect(texts[index]).not.toContain("challengeable");
-      // 视图里没有自己手牌和弃牌堆顶之外的任何牌（含摸牌堆和别人的手牌）
+      // 视图里没有自己手牌、弃牌堆顶和最近打出的牌之外的任何牌（含摸牌堆和别人的手牌）
       const visible = new Set([
         ...view.hand.map((card) => card.id),
         view.discardTop.id,
+        ...(view.recentDiscards ?? []).map((card) => card.id),
       ]);
       for (const card of createDeck()) {
         if (!visible.has(card.id)) {
@@ -2067,13 +2068,16 @@ describe("确定性与一致性", () => {
     const whole = playWholeMatch(1, 2);
     // p1 视角能拿到的东西：只有他自己的视图序列和公共事件
     const ownViews = whole.views.map((stepViews) => stepViews[0]);
-    // p1 全程能看到的牌：自己每一步的手牌、弃牌堆顶、自己摸到的牌、事件里打出的牌
+    // p1 全程能看到的牌：自己每一步的手牌、弃牌堆顶和最近打出的牌、自己摸到的牌、事件里打出的牌
     const visible = new Set<string>();
     for (const mine of ownViews) {
       for (const card of mine?.hand ?? []) {
         visible.add(card.id);
       }
       visible.add(mine?.discardTop.id ?? "");
+      for (const card of mine?.recentDiscards ?? []) {
+        visible.add(card.id);
+      }
       if (mine?.drawnCard !== undefined) {
         visible.add(mine.drawnCard.id);
       }

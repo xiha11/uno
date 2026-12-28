@@ -18,7 +18,7 @@ export type {
   ResponseWindow,
 } from "./match/types.js";
 export type { Match, MatchResult } from "./match/state.js";
-export { MAX_PLAYERS } from "./match/state.js";
+export { MAX_PLAYERS, RECENT_DISCARDS_MAX } from "./match/state.js";
 export { createMatch } from "./match/create.js";
 export { getLegalActions } from "./match/legalActions.js";
 export {

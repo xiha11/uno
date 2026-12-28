@@ -139,6 +139,13 @@ export interface MatchView {
   currentColor: Color | null;
   /** 弃牌堆顶的牌 */
   discardTop: Card;
+  /**
+   * 弃牌堆最近打出的牌，最多 RECENT_DISCARDS_MAX 张，按打出先后排，末尾是顶张；
+   * 重洗后弃牌堆只剩顶张，这组牌也随之只剩 1 张。可能不存在：客户端缓存的
+   * 升级前旧快照没有这个字段。质疑成功、出牌者收回 +4 后，它自然不在这里
+   * （引擎已把它从弃牌堆弹回手牌）。
+   */
+  recentDiscards?: Card[];
   /** 摸牌堆剩下的张数 */
   drawPileCount: number;
   /** 收视图的玩家自己的手牌，已按 sortHand 的规则排序 */
