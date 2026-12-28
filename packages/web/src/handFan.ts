@@ -11,10 +11,9 @@ import type { TableLayoutMetrics } from "./tableLayout";
 //   - 中间牌底边固定伸出牌桌底边 metrics.handCut × 牌高；两端牌沿弧线下沉
 //     （矢高 + 倾斜），扇形最弯弯到「端牌的牌心刚好不被牌桌底边裁掉」为止，
 //     再弯就减小夹角（半径更大、更平）——二分收半角。
-// 每张牌的摆法（HandRow 按 cards 摆，牌面盒定位 + transform）：
-//   left/top 是 transform 之前的牌盒位置：left 是牌桌坐标（HandRow 减去容器
-//   左缘换算），top 是扇形容器内坐标（HandRow 以容器左上角为原点，容器顶边
-//   = 未抬起的牌的顶边，见 HandRow 的 fanTop）；
+// 坐标系：输入带手牌容器的左界（layout.hand.left），输出的 left / top /
+// centerX 全是容器内坐标（原点 = 手牌容器左上角；容器顶边 = metrics.handFanTop、
+// 左缘 = layout.hand.left，HandRow 直接摆，不再换算）；
 //   transform-origin: 50% 100%，transform: rotate(rotateDeg) translateY(-radius)；
 //   可出的牌再沿牌轴抬起 lift（= metrics.handLift），不可出的 lift = 0。
 // 容器高度 = areaHeight，底边在牌桌底边下方 handCut × 牌高 + endDrop + lift + 1px。
@@ -37,6 +36,9 @@ export type HandFanMetrics = Pick<
 export interface HandFanInput {
   /** 手牌张数 */
   count: number;
+  /** 手牌容器的左缘（牌桌坐标，px）：手牌区域 layout.hand 的 left，
+   *  输出的 left / centerX 以它换算成容器内坐标 */
+  left: number;
   /** 手牌相关的布局数值（见 HandFanMetrics） */
   metrics: HandFanMetrics;
   /** 按手牌顺序每张是否可出：可出的沿弧线整体抬起 metrics.handLift */
@@ -44,9 +46,9 @@ export interface HandFanInput {
 }
 
 export interface HandFanCard {
-  /** 牌盒左上角 x（牌桌坐标，px；transform 之前的定位位置） */
+  /** 牌盒左上角 x（容器内坐标，px；transform 之前的定位位置） */
   left: number;
-  /** 牌盒左上角 y（扇形容器内坐标，px；容器顶边 = 未抬起的牌的顶边） */
+  /** 牌盒左上角 y（容器内坐标，px；容器顶边 = metrics.handFanTop） */
   top: number;
   /** 绕牌底中心（transform-origin 50% 100%）的转角（度） */
   rotateDeg: number;
@@ -55,33 +57,19 @@ export interface HandFanCard {
 }
 
 export interface HandFanLayout {
-  count: number;
   /** 牌宽 / 牌高（px），与输入一致 */
   cardWidth: number;
   cardHeight: number;
   /** 圆弧半径（圆心到牌底边，px） */
   radius: number;
-  /** 实际总角度与单张转角（度） */
-  angleDeg: number;
-  stepDeg: number;
-  /** 实际的相邻间距（占牌宽的比例）：相邻两张顶部间距 = stepRatio × cardWidth
-   *  （px）。放得下时等于输入的比例，放不下时更小 */
-  stepRatio: number;
   /** 牌心内容中心在牌内的水平位置（占牌宽的比例）：下发给牌面的 CSS 变量 */
   centerRatio: number;
-  /** 扇形中心 x（牌桌坐标，px） */
+  /** 扇形中心 x（容器内坐标，px） */
   centerX: number;
-  /** 两端牌的底角比中间牌低多少（px）：矢高 + 倾斜 */
-  endDrop: number;
   /** 手牌容器高度（px，含抬起余量） */
   areaHeight: number;
   /** 圆心 y（相对手牌容器顶，px） */
   pivotY: number;
-  /** 扇形外接框的左右缘（牌桌坐标，px）：两端牌不出手牌区域用它核对 */
-  bboxLeft: number;
-  bboxRight: number;
-  /** 端牌牌心内容的最低点 y（牌桌坐标，px）：≤ 牌桌底边即牌心完整在屏 */
-  endCenterBottom: number;
   /** 每张牌的摆位（按手牌顺序） */
   cards: ReadonlyArray<HandFanCard>;
 }
@@ -112,26 +100,20 @@ function centerRatioOf(stepRatio: number): number {
 export function computeHandFan(input: HandFanInput): HandFanLayout {
   const n = Math.max(0, Math.round(input.count));
   const { handCardW: cardWidth, handCardH: cardHeight } = input.metrics;
-  const centerX = input.metrics.handCx;
+  // 扇形中心在容器内的 x：手牌区域的中点（metrics.handCx 是牌桌坐标，
+  // 减去容器左缘换算）
+  const centerX = input.metrics.handCx - input.left;
   const liftOf = (index: number): number =>
     input.playable[index] === true ? input.metrics.handLift : 0;
   if (n === 0 || cardWidth <= 0) {
     return {
-      count: 0,
       cardWidth,
       cardHeight,
       radius: 0,
-      angleDeg: 0,
-      stepDeg: 0,
-      stepRatio: 0,
       centerRatio: 0.5,
       centerX,
-      endDrop: 0,
       areaHeight: 0,
       pivotY: 0,
-      bboxLeft: centerX,
-      bboxRight: centerX,
-      endCenterBottom: 0,
       cards: [],
     };
   }
@@ -144,22 +126,13 @@ export function computeHandFan(input: HandFanInput): HandFanLayout {
     const radius = TIGHT_RADIUS * cardHeight;
     const pivotY = areaHeight - input.metrics.handLift - 1 + radius;
     return {
-      count: 1,
       cardWidth,
       cardHeight,
       radius,
-      angleDeg: 0,
-      stepDeg: 0,
-      stepRatio: 1,
       centerRatio: 0.5,
       centerX,
-      endDrop: 0,
       areaHeight,
       pivotY,
-      bboxLeft: cardLeft,
-      bboxRight: centerX + cardWidth / 2,
-      // 单张不旋转：牌心内容最低点 = 牌底 - (CENTER_MID - CENTER_HALF) × 牌高
-      endCenterBottom: endCenterBottomAt(input.metrics, 0, 0, 0),
       cards: [
         {
           left: cardLeft,
@@ -193,25 +166,23 @@ export function computeHandFan(input: HandFanInput): HandFanLayout {
     (centerRatioOf(stepRatio) - 0.5) * FACE_WIDTH * ASPECT,
   );
 
-  /** 半角 θ 下的矢高（牌高为单位）：相邻两张顶部间距固定为 spread，半径随 θ 变 */
-  const sagAt = (theta: number): number => {
-    const radiusU = Math.max(TIGHT_RADIUS, spreadU / (2 * Math.sin(theta)) - 1);
-    return radiusU * (1 - Math.cos(theta));
-  };
-  /** 端牌牌心最低角伸出牌桌底边的距离（牌高为单位）：≤ 0 即牌心完整留在牌桌上 */
-  const overflowAt = (theta: number): number =>
+  /** 半角 θ 下的圆弧半径（牌高为单位）：相邻两张顶部间距固定为 spread，θ 越小半径越大 */
+  const radiusUAt = (theta: number): number =>
+    Math.max(TIGHT_RADIUS, spreadU / (2 * Math.sin(theta)) - 1);
+  /** 端牌牌心内容的最低角伸出牌桌底边的距离（牌高为单位）：≤ 0 即牌心完整留在牌桌上 */
+  const glyphOverflowU = (theta: number): number =>
     input.metrics.handCut +
-    sagAt(theta) +
+    radiusUAt(theta) * (1 - Math.cos(theta)) +
     (CENTER_HALF + centerOff) * Math.sin(theta) -
     (CENTER_MID - CENTER_HALF) * Math.cos(theta);
   // 张数多时按上限的夹角太弯（端牌下沉太多、牌心出屏）：二分收到刚好不出屏
   let half = halfMax;
-  if (overflowAt(halfMax) > 0) {
+  if (glyphOverflowU(halfMax) > 0) {
     let low = 0.0001;
     let high = halfMax;
     for (let i = 0; i < 40; i += 1) {
       const mid = (low + high) / 2;
-      if (overflowAt(mid) > 0) {
+      if (glyphOverflowU(mid) > 0) {
         high = mid;
       } else {
         low = mid;
@@ -220,8 +191,7 @@ export function computeHandFan(input: HandFanInput): HandFanLayout {
     half = low;
   }
 
-  const radiusU = Math.max(TIGHT_RADIUS, spreadU / (2 * Math.sin(half)) - 1);
-  const radius = radiusU * cardHeight;
+  const radius = radiusUAt(half) * cardHeight;
   const sag = radius * (1 - Math.cos(half));
   const dip = (cardWidth / 2) * Math.sin(half);
   const endDrop = sag + dip;
@@ -240,51 +210,13 @@ export function computeHandFan(input: HandFanInput): HandFanLayout {
     lift: liftOf(index),
   }));
   return {
-    count: n,
     cardWidth,
     cardHeight,
     radius,
-    angleDeg: totalDeg,
-    stepDeg,
-
-    stepRatio,
     centerRatio: centerRatioOf(stepRatio),
     centerX,
-    endDrop,
     areaHeight,
     pivotY,
-    bboxLeft:
-      centerX -
-      (radius + cardHeight) * Math.sin(half) -
-      (cardWidth / 2) * Math.cos(half),
-    bboxRight:
-      centerX +
-      (radius + cardHeight) * Math.sin(half) +
-      (cardWidth / 2) * Math.cos(half),
-    endCenterBottom: endCenterBottomAt(
-      input.metrics,
-      half,
-      sag / cardHeight,
-      centerOff,
-    ),
     cards,
   };
-}
-
-/**
- * 端牌牌心内容的最低点 y（牌桌坐标，px）：从「伸出牌桌底边的距离（牌高单位）」
- * 换算回来。半角 θ、矢高 sag、牌心横向偏移 centerOff 都以牌高为单位传入。
- */
-function endCenterBottomAt(
-  metrics: HandFanMetrics,
-  half: number,
-  sagU: number,
-  centerOff: number,
-): number {
-  const overflowU =
-    metrics.handCut +
-    sagU +
-    (CENTER_HALF + centerOff) * Math.sin(half) -
-    (CENTER_MID - CENTER_HALF) * Math.cos(half);
-  return metrics.height + overflowU * metrics.handCardH;
 }

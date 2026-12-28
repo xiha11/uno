@@ -130,6 +130,8 @@ export interface TableLayoutMetrics {
   handCx: number;
   /** 手牌可见区顶（含抬起量；伸出屏幕的部分不算） */
   handTop: number;
+  /** 手牌扇形容器的顶边（未抬起的牌的顶边 = 可见区顶 + 抬起量） */
+  handFanTop: number;
 
   // ===== 操作区 =====
   /** 环底 → 操作区顶 */
@@ -315,8 +317,11 @@ export function tableLayout(
   const sideBlockW = 96;
 
   // ===== 手牌 =====
+  // 手牌扇形容器的顶边：未抬起的牌的顶边（HandRow 的扇形容器放这里，
+  // handFan 输出的 left / top 都以容器左上角为原点）
+  const handFanTop = height - handCardH * (1 - handCut);
   // 手牌可见区顶：可出的牌抬起后，中间那张露出屏幕的部分的顶
-  const handTop = height - handLift - handCardH * (1 - handCut);
+  const handTop = handFanTop - handLift;
   const handLeftMin = 12 + mySeatW + 6;
   const handMaxW = Math.min(0.86 * width, width - handLeftMin - 8);
 
@@ -540,6 +545,7 @@ export function tableLayout(
       handMaxW,
       handCx,
       handTop,
+      handFanTop,
       actionGap,
       backsReach,
       backsHalfSpan,
