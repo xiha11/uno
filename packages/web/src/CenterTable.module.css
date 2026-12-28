@@ -1,25 +1,27 @@
-/* 中央区（issue #25 横屏牌桌骨架）：方向环的外接框（箭头铺满框内，弃牌顶张
-   居中盖在环心上）+ 摸牌堆区域（牌背、剩余张数、当前颜色、出牌方向、待摸
-   张数）。两个区域的位置与大小由 tableLayout 算出、组件内联下发，这里只管
-   内容的样子。#29 会把箭头换成方向环、色块换成环色，本段先沿用现状内容。
-   层级参考原型：环和摸牌堆 2 */
+/* 中央区（issue #25 / ticket #29，照原型变体 A）：方向环的外接框（环 SVG
+   铺满框内、弃牌堆居中盖在环心上）+ 摸牌堆区域（「点击摸牌」提示、牌背堆
+   按钮、剩余张数与当前颜色文字、待摸张数）。两个区域的位置与大小由
+   tableLayout 算出、组件内联下发，这里只管内容的样子。
+   层级参考原型：环和摸牌堆 2。新 keyframes（方向翻转、点击摸牌箭头的轻跳）
+   都在本文件，动画只用 CSS */
 
-/* 方向环的外接框（= layout.ring）：箭头 SVG 铺满框，弃牌顶张绝对居中 */
+/* 方向环的外接框（= layout.ring）：环 SVG 铺满框，弃牌堆绝对居中 */
 .ringBox {
   position: absolute;
   z-index: 2;
 }
 
-/* 出牌方向箭头（DirectionArrow）：铺满环的外接框；direction_reversed 事件时
-   加 flip 类翻转一次（组件用 key 重挂载重播）；绕竖轴翻过去（180°）再翻
-   回来，结束停在原位，与静止状态一致，无需清除动画类 */
-.directionArrow {
-  width: 100%;
-  height: 100%;
-  color: var(--uno-color-text);
+/* 方向环 SVG：铺满外层容器（DirectionRing.module.css 管环自身的画法与发光） */
+.ringSvg {
+  position: absolute;
+  inset: 0;
 }
 
-.directionArrowFlip {
+/* 方向翻转：direction_reversed 事件时组件换 key 重挂载重播；绕竖轴翻过去
+   （180°）再翻回来，结束停在原位，与静止状态一致，无需清除动画类 */
+.ringFlip {
+  width: 100%;
+  height: 100%;
   animation: direction-flip 0.7s ease-in-out;
 }
 
@@ -37,13 +39,13 @@
   }
 }
 
-/* 弃牌顶张：居中在环心上（牌宽 = --uno-card-width-discard，牌桌根按
-   layout.metrics 下发）。外层负责居中，内层做出牌到位的滑入动画 */
+/* 弃牌堆的一张：居中在环心上，偏转角与位移由牌 id 算出（组件内联 transform，
+   顺序：先回正中心、再转、再平移）。先打的在下、后打的盖在上面（DOM 顺序） */
 .discardCard {
   position: absolute;
-  left: 50%;
   top: 50%;
-  transform: translate(-50%, -50%);
+  left: 50%;
+  pointer-events: none;
 }
 
 /* 出牌到位：弃牌堆顶的新牌从出牌者座位的边滑入落定（0.4s < 0.6s 上限）。
@@ -116,8 +118,7 @@
   }
 }
 
-/* 摸牌堆区域（= layout.drawPile）：牌背堆 + 剩余张数 + 当前颜色 + 出牌方向 +
-   待摸张数，纵向居中排（#29 会重排这块：摸牌堆变按钮、色块换成环旁文字） */
+/* 摸牌堆区域（= layout.drawPile）：提示、牌背堆按钮、待摸张数，纵向居中排 */
 .drawPileZone {
   position: absolute;
   z-index: 2;
@@ -129,61 +130,120 @@
   gap: 0.125rem;
 }
 
-/* 摸牌堆：静态牌背（CardBack 组件，宽吃 --uno-back-width，这里覆盖成
-   摸牌堆自己的牌背宽）+ 剩余张数文字 */
-.drawPileStack {
+/* 摸牌堆整组：「点击摸牌」提示锚在这组上方（绝对定位，不挤占牌堆的位置） */
+.pileGroup {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 0.125rem;
 }
 
-.pileLabel {
-  margin: 0;
+/* 摸牌堆按钮：牌背堆 + 剩余张数 + 当前颜色两行小字；轮到我时可点。
+   牌背堆宽 44px 上下（小横屏 35px + 错位 9px），触控目标不小于 44px */
+.drawPileButton {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.125rem;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+.drawPileButton:disabled {
+  cursor: default;
+}
+
+.drawPileButton:not(:disabled):hover {
+  filter: brightness(1.15);
+}
+
+/* 牌背堆：几张牌背按 PILE_STACK_OFFSET 错位叠出厚度（张数组件按剩余算），
+   每张绝对定位、最上面那张在原位，底下每张往右下偏 */
+.pileStack {
+  position: relative;
+  display: block;
+  flex: none;
+}
+
+.pileStackBack {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/* 摸牌堆的两行小字：剩余张数、当前颜色（颜色与环一致，组件内联下发） */
+.pileText {
   font-size: var(--uno-table-font-small, 0.75rem);
+  line-height: 1.2;
+  white-space: nowrap;
   opacity: 0.9;
 }
 
-.pileLabel strong {
-  font-size: 1em;
-}
-
-/* 当前颜色色块：底色分四色 class，形状标记用白色（与卡面符号同白）。
-   尺寸收成 2.5rem：紧凑视口的摸牌堆区域高度有限，色块、文字与待摸行要一起放下 */
-.currentColor {
+/* 「点击摸牌」提示：摸牌堆上方（bottom 内联 = 牌堆顶上方留 hintGap），
+   相对牌堆组水平居中；橙色加粗带描影；紧凑视口横排省高度。纯提示，点不到 */
+.drawHint {
+  position: absolute;
+  z-index: 2;
+  left: 50%;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  width: 2.5rem;
-  aspect-ratio: 1;
-  color: #fff;
-  border-radius: 50%;
+  color: #ffb020;
+  font-size: var(--uno-table-font-hint, 0.75rem);
+  font-weight: 700;
+  white-space: nowrap;
+  text-shadow:
+    0 0 4px #000,
+    0 2px 2px #000;
+  pointer-events: none;
+  transform: translateX(-50%);
 }
 
-.currentColor svg {
-  width: 60%;
-  aspect-ratio: 1;
+.drawHintRow {
+  flex-direction: row;
+  gap: 4px;
 }
 
-.currentColor_red {
-  background-color: var(--uno-card-red);
+/* 向下的橙色箭头：上下轻跳提醒点击 */
+.hintArrow {
+  width: 1.1em;
+  height: 1.1em;
+  color: #ff8f00;
+  animation: hint-bounce 0.9s ease-in-out infinite;
 }
 
-.currentColor_yellow {
-  background-color: var(--uno-card-yellow);
+@keyframes hint-bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+
+  50% {
+    transform: translateY(3px);
+  }
 }
 
-.currentColor_green {
-  background-color: var(--uno-card-green);
+/* 当前颜色文字的四色：与方向环同一组变量（验收：文字与环的颜色一致）；
+   待选择时不挂色类、用中性文字色 */
+.pileColor_red {
+  color: var(--uno-card-red);
 }
 
-.currentColor_blue {
-  background-color: var(--uno-card-blue);
+.pileColor_yellow {
+  color: var(--uno-card-yellow);
 }
 
-.infoText {
-  margin: 0;
-  font-size: var(--uno-table-font-small, 0.75rem);
+.pileColor_green {
+  color: var(--uno-card-green);
+}
+
+.pileColor_blue {
+  color: var(--uno-card-blue);
 }
 
 /* 被迫摸牌的提示（+2/+4 结算中），与座位徽章同色 */
@@ -194,13 +254,14 @@
   color: var(--uno-color-error);
 }
 
-/* 减少动态效果：方向翻转与出牌滑入直接以最终状态出现 */
+/* 减少动态效果：方向翻转、出牌滑入与提示箭头的轻跳直接以最终状态出现 */
 @media (prefers-reduced-motion: reduce) {
-  .directionArrowFlip,
+  .ringFlip,
   .playedCardFrom_left,
   .playedCardFrom_right,
   .playedCardFrom_top,
-  .playedCardFrom_bottom {
+  .playedCardFrom_bottom,
+  .hintArrow {
     animation: none;
   }
 }
