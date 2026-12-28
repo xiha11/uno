@@ -7,6 +7,7 @@ import {
   getOpeningEvents,
   getView,
   submitAction,
+  type Match,
   type MatchView,
 } from "./match.js";
 
@@ -99,6 +100,7 @@ describe("创建对局", () => {
         "legalActions",
         "phase",
         "players",
+        "recentDiscards",
       ].sort(),
     );
     expect(view.hand).toEqual(sortHand(view.hand));
@@ -457,5 +459,121 @@ describe("视图过滤", () => {
     expect(fresh.hand).toHaveLength(handSize);
     expect(fresh.hand).toEqual(sortHand(fresh.hand));
     expect(fresh.discardTop).toEqual(getView(match, "p2").discardTop);
+  });
+});
+
+describe("视图带弃牌堆最近牌", () => {
+  // 种子 13：开局顶张 green-1-2（首张数字牌，无首张效果），p1 先手、方向
+  // backward 但两人轮流打出，p1、p2 轮到的顺序不变。
+  it("开局：最近牌只有弃牌堆顶张一张", () => {
+    const match = createTwoPlayerMatch();
+    const view = getView(match, "p1");
+    expect(view.recentDiscards).toEqual([{ ...view.discardTop }]);
+    expect(view.recentDiscards?.at(-1)).toEqual(view.discardTop);
+  });
+
+  // 种子 13：p1、p2 轮流打出的 5 张数字牌（种子是一次性脚本枚举出来的（已删））。
+  const PLAYED_IN_ORDER = [
+    "yellow-1-2",
+    "yellow-5-2",
+    "red-5-1",
+    "red-0-1",
+    "red-2-1",
+  ];
+
+  /** 依次打出 PLAYED_IN_ORDER 的前 count 张（p1、p2 轮流打出），返回终局句柄 */
+  function playInOrder(match: Match, count: number): Match {
+    let current = match;
+    for (const [index, cardId] of PLAYED_IN_ORDER.slice(0, count).entries()) {
+      const playerId = index % 2 === 0 ? "p1" : "p2";
+      const result = submitAction(current, playerId, { type: "play", cardId });
+      if (!result.ok) {
+        throw new Error(`合法动作被拒：${result.reason}`);
+      }
+      current = result.match;
+    }
+    return current;
+  }
+
+  it("依次打出 4 张后：最近牌 5 张、按打出先后排、末尾是顶张", () => {
+    const match = playInOrder(createTwoPlayerMatch(), 4);
+    const view = getView(match, "p1");
+    expect(view.recentDiscards).toEqual([
+      { id: "green-1-2", kind: "number", color: "green", value: 1 },
+      { id: "yellow-1-2", kind: "number", color: "yellow", value: 1 },
+      { id: "yellow-5-2", kind: "number", color: "yellow", value: 5 },
+      { id: "red-5-1", kind: "number", color: "red", value: 5 },
+      { id: "red-0-1", kind: "number", color: "red", value: 0 },
+    ]);
+    expect(view.recentDiscards?.at(-1)).toEqual(view.discardTop);
+  });
+
+  it("打出第 5 张后：仍是 5 张，最早的 green-1-2 被挤掉", () => {
+    const match = playInOrder(createTwoPlayerMatch(), 5);
+    const view = getView(match, "p1");
+    expect(view.recentDiscards).toHaveLength(5);
+    expect(view.recentDiscards?.[0]?.id).toBe("yellow-1-2");
+    expect(view.recentDiscards?.at(-1)?.id).toBe("red-2-1");
+    expect(view.recentDiscards?.some((card) => card.id === "green-1-2")).toBe(
+      false,
+    );
+    expect(view.recentDiscards?.at(-1)).toEqual(view.discardTop);
+  });
+
+  it("视图是副本：改动最近牌里的牌不影响后续取到的视图", () => {
+    const match = playInOrder(createTwoPlayerMatch(), 5);
+    const view = getView(match, "p1");
+    const length = view.recentDiscards?.length ?? 0;
+    const first = view.recentDiscards?.[0];
+    if (first === undefined || !("color" in first)) {
+      throw new Error("最近牌里没有带颜色的牌");
+    }
+    first.color = "blue";
+    view.recentDiscards?.splice(0, 1);
+    const fresh = getView(match, "p1");
+    expect(fresh.recentDiscards).toHaveLength(length);
+    expect(fresh.recentDiscards?.[0]?.id).toBe("yellow-1-2");
+    expect(fresh.recentDiscards?.at(-1)?.id).toBe("red-2-1");
+    expect(fresh.recentDiscards).toEqual(getView(match, "p2").recentDiscards);
+  });
+
+  // 种子 43（复制 match-actions.test.ts「质疑」节的构造）：开局顶张
+  // yellow-9-1，p1 手里有出牌前当前颜色（yellow）的牌 yellow-0-1；p1 打出
+  // wild_draw_four-4 并选蓝色后，p2 质疑成功——那张 +4 被弹回 p1 手里。
+  it("质疑成功后：那张 +4 不在最近牌里，末尾等于恢复后的顶张", () => {
+    const initial = getView(createTwoPlayerMatchWithSeed(43), "p1");
+    expect(initial.currentColor).toBe("yellow");
+    const played = submitAction(createTwoPlayerMatchWithSeed(43), "p1", {
+      type: "play",
+      cardId: "wild_draw_four-4",
+    });
+    if (!played.ok) {
+      throw new Error(`合法动作被拒：${played.reason}`);
+    }
+    const chosen = submitAction(played.match, "p1", {
+      type: "choose_color",
+      color: "blue",
+    });
+    if (!chosen.ok) {
+      throw new Error(`合法动作被拒：${chosen.reason}`);
+    }
+    // 打出 +4 还没被收回时，它在最近牌的末尾
+    expect(getView(chosen.match, "p2").recentDiscards?.at(-1)?.id).toBe(
+      "wild_draw_four-4",
+    );
+    const result = submitAction(chosen.match, "p2", { type: "challenge" });
+    if (!result.ok) {
+      throw new Error(`合法动作被拒：${result.reason}`);
+    }
+    const view = getView(result.match, "p2");
+    expect(
+      view.recentDiscards?.some((card) => card.id === "wild_draw_four-4"),
+    ).toBe(false);
+    // 弃牌堆回到只有开局顶张 yellow-9-1 一张
+    expect(view.recentDiscards).toEqual([
+      { id: "yellow-9-1", kind: "number", color: "yellow", value: 9 },
+    ]);
+    expect(view.recentDiscards?.at(-1)).toEqual(view.discardTop);
+    expect(view.currentColor).toBe("yellow");
   });
 });

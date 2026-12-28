@@ -30,6 +30,8 @@ export const MIN_PLAYERS = 2;
 export const MAX_PLAYERS = 8;
 /** 每名玩家的起手张数 */
 export const HAND_SIZE = 7;
+/** 视图里「弃牌堆最近的牌」的张数上限：最多看得到最近打出的 5 张 */
+export const RECENT_DISCARDS_MAX = 5;
 
 /**
  * 等待选择阶段里待结算的内容。kind 是 "color" 时是万能牌或 +4：打出者已经把它
