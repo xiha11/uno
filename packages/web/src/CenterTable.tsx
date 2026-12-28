@@ -17,7 +17,7 @@ import styles from "./CenterTable.module.css";
 // 截断、末尾是顶张；升级前的旧缓存快照没有这个字段，退回只画顶张），水平居中
 // 在环心上，每张的偏转由牌 id 算出（discardScatter，刷新、重连后不变），顶张
 // 沿用出牌滑入动画（换 key 重播）；摸牌堆是按钮（canDraw 且已连接时可点，
-// 点了摸一张），3–4 张错位牌背叠出厚度 + 剩余张数 + 当前颜色文字，轮到我且
+// 点了摸一张牌），3–4 张错位牌背叠出厚度 + 剩余张数 + 当前颜色文字，轮到我且
 // 没有能打出的牌时上方显示「点击摸牌」和向下的橙色箭头（上下轻跳）。
 // 出牌滑入与方向翻转的动画状态（playedEpoch / playedFrom / flipEpoch，见
 // useMatchAnimations）由父级传入，这里只管渲染：played 每来一次换 key 重播、
@@ -45,7 +45,7 @@ interface CenterTableProps {
   canDraw: boolean;
   /** 轮到我且手里没有能打出的牌：摸牌堆上方显示「点击摸牌」 */
   showDrawHint: boolean;
-  /** 点摸牌堆摸一张（父级清本地提示后提交 draw） */
+  /** 点摸牌堆摸一张牌（父级清本地提示后提交 draw） */
   onDraw: () => void;
 }
 

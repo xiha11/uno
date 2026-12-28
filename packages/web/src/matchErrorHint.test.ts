@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ErrorMessage } from "@uno/client-core";
 import { MATCH_ERROR_VISIBLE_MS, matchErrorHintUpdate } from "./matchErrorHint";
 
-// 对局中被拒提示的显示状态（前端修复五）：服务器拒绝（如连点两次「摸一张」
+// 对局中被拒提示的显示状态（前端修复五）：服务器拒绝（如连点两次摸牌堆
 // 的第二次）不再挂在房间页底部的错误区块——那里在 1280×720 下只露出上半截、
 // 且整局不消失——改到牌桌操作区里手牌和按钮附近，几秒后自动消失；
 // 开始新对局或进入结算时 store 层把错误清掉（桥接处判 startsNewMatch 与

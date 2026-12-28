@@ -5,8 +5,9 @@ import { tableLayout, type TableRect, type TableSeatSide } from "./tableLayout";
 // 期望值全部按规格手算得到，不用被测函数的输出反推。
 // 三个基准视口：手机横屏 844×390、小横屏 740×360、桌面 1280×720；
 // 其余框高在基准之间按高度分段线性插值，两端夹紧；百分比量按框宽/框高取。
-// 舍入约定（与实现一致）：ringCy / ringSize / pileCx / handCx / backsReach /
-// backsHalfSpan / 侧边槽块顶四舍五入，侧边座位块高向下取整，其余保留插值原值。
+// 舍入约定（与实现一致）：ringCy / ringSize / pileCx / handCx / 侧边槽块顶
+// 四舍五入，backsReach / backsHalfSpan 向上取整（预留区域不小于 opponentFan
+// 的真实上界），侧边座位块高向下取整，其余保留插值原值。
 
 const PHONE = { width: 844, height: 390 } as const;
 const SMALL = { width: 740, height: 360 } as const;
@@ -191,9 +192,10 @@ describe("tableLayout", () => {
       expect(m.handCx).toBe(470); // round(107 + 725.84/2)
       expect(m.handTop).toBeCloseTo(260.75, 10); // 390 − 28 − 135×75%
 
-      // 牌背扇
-      expect(m.backsReach).toBe(29); // round(33×1.12) − 8
-      expect(m.backsHalfSpan).toBe(24); // round(11 + 33×sin20°) + 2
+      // 牌背扇（预留 ≥ opponentFan 的真实上界：伸出 = ceil(40.03) − 8、
+      // 半宽 = ceil(27.83)，见 opponentFan.computeOpponentFan 的 reach/halfSpan）
+      expect(m.backsReach).toBe(33);
+      expect(m.backsHalfSpan).toBe(28);
 
       // 操作区与其他
       expect(m.actionGap).toBe(3);
@@ -207,10 +209,10 @@ describe("tableLayout", () => {
       expectRectClose(layout.mySeat, 12, 338, 89, 44);
       expectRectClose(layout.ring, 359, 101, 126, 126);
       // 摸牌堆区域：宽 max(44+9, 104)，竖直 [块底+reach+4, 操作区顶−4]
-      expectRectClose(layout.drawPile, 505, 81, 104, 145);
+      expectRectClose(layout.drawPile, 505, 85, 104, 141);
       expectRectClose(layout.hand, 107.08, 260.75, 725.84, 129.25);
       // 操作区：[环底+3, 手牌顶]，以手牌中心 x 居中，两侧让开座位块+牌背+4px
-      expectRectClose(layout.actionArea, 233, 230, 474, 30.75);
+      expectRectClose(layout.actionArea, 237, 230, 466, 30.75);
       expectRectClose(layout.menu, 2, 2, 28, 28);
       expectRectClose(layout.recentActions, 2, 36, 175.2, 32);
 
@@ -224,10 +226,10 @@ describe("tableLayout", () => {
       expectRectClose(slotOf(layout, "right", 0).rect, 740, 90, 96, 79);
       expectRectClose(slotOf(layout, "right", 1).rect, 740, 179, 96, 79);
       // 牌背区：顶部块正下方 reach、侧边块朝桌心一侧 reach、另一维 ±halfSpan
-      expectRectClose(slotOf(layout, "top", 1).backs, 398, 48, 48, 29);
-      expectRectClose(slotOf(layout, "left", 0).backs, 104, 105.5, 29, 48);
-      expectRectClose(slotOf(layout, "left", 1).backs, 104, 194.5, 29, 48);
-      expectRectClose(slotOf(layout, "right", 0).backs, 711, 105.5, 29, 48);
+      expectRectClose(slotOf(layout, "top", 1).backs, 394, 48, 56, 33);
+      expectRectClose(slotOf(layout, "left", 0).backs, 104, 101.5, 33, 56);
+      expectRectClose(slotOf(layout, "left", 1).backs, 104, 190.5, 33, 56);
+      expectRectClose(slotOf(layout, "right", 0).backs, 707, 101.5, 33, 56);
     });
 
     it("740×360（小横屏）", () => {
@@ -261,8 +263,8 @@ describe("tableLayout", () => {
       expect(m.handMaxW).toBe(625); // min(740×86%, 740−107−8) 取后者
       expect(m.handCx).toBe(420); // round(107 + 625/2)
       expect(m.handTop).toBeCloseTo(246.25, 10); // 360 − 26 − 117×75%
-      expect(m.backsReach).toBe(29);
-      expect(m.backsHalfSpan).toBe(24);
+      expect(m.backsReach).toBe(33);
+      expect(m.backsHalfSpan).toBe(28);
       expect(m.actionGap).toBe(3);
       expect(m.menuSize).toBe(28);
       expect(m.edge).toBe(2);
@@ -272,9 +274,9 @@ describe("tableLayout", () => {
 
       expectRectClose(layout.mySeat, 12, 308, 89, 44);
       expectRectClose(layout.ring, 307, 85, 126, 126);
-      expectRectClose(layout.drawPile, 436, 81, 104, 129);
+      expectRectClose(layout.drawPile, 436, 85, 104, 125);
       expectRectClose(layout.hand, 107.5, 246.25, 625, 113.75);
-      expectRectClose(layout.actionArea, 237, 214, 366, 32.25);
+      expectRectClose(layout.actionArea, 241, 214, 358, 32.25);
       expectRectClose(layout.menu, 2, 2, 28, 28);
       expectRectClose(layout.recentActions, 2, 36, 144, 32);
 
@@ -285,7 +287,7 @@ describe("tableLayout", () => {
       expectRectClose(slotOf(layout, "left", 1).rect, 8, 166, 96, 78);
       expectRectClose(slotOf(layout, "right", 0).rect, 636, 79, 96, 78);
       expectRectClose(slotOf(layout, "right", 1).rect, 636, 166, 96, 78);
-      expectRectClose(slotOf(layout, "top", 1).backs, 346, 48, 48, 29);
+      expectRectClose(slotOf(layout, "top", 1).backs, 342, 48, 56, 33);
     });
 
     it("1280×720（桌面）", () => {
@@ -322,8 +324,10 @@ describe("tableLayout", () => {
       expect(m.handMaxW).toBeCloseTo(1100.8, 10); // min(1280×86%, 1280−136−8)
       expect(m.handCx).toBe(686); // round(136 + 1100.8/2)
       expect(m.handTop).toBeCloseTo(510.6, 10); // 720 − 36 − 204×85%
-      expect(m.backsReach).toBe(39); // round(42×1.12) − 8
-      expect(m.backsHalfSpan).toBe(30); // round(14 + 42×sin20°) + 2
+      // 牌背扇（预留 ≥ opponentFan 的真实上界：伸出 = ceil(50.67) − 8、
+      // 半宽 = ceil(35.42)）
+      expect(m.backsReach).toBe(43);
+      expect(m.backsHalfSpan).toBe(36);
       expect(m.actionGap).toBe(6);
       expect(m.menuSize).toBe(40);
       expect(m.edge).toBe(8);
@@ -333,9 +337,9 @@ describe("tableLayout", () => {
 
       expectRectClose(layout.mySeat, 12, 654, 118, 58);
       expectRectClose(layout.ring, 499.5, 190.5, 281, 281);
-      expectRectClose(layout.drawPile, 813, 113, 140, 360.5);
+      expectRectClose(layout.drawPile, 813, 117, 140, 356.5);
       expectRectClose(layout.hand, 135.6, 510.6, 1100.8, 209.4);
-      expectRectClose(layout.actionArea, 239, 477.5, 894, 33.1);
+      expectRectClose(layout.actionArea, 243, 477.5, 886, 33.1);
       expectRectClose(layout.menu, 8, 8, 40, 40);
       expectRectClose(layout.recentActions, 8, 56, 297, 34);
 
@@ -346,8 +350,8 @@ describe("tableLayout", () => {
       expectRectClose(slotOf(layout, "left", 1).rect, 8, 360, 96, 122);
       expectRectClose(slotOf(layout, "right", 0).rect, 1176, 202, 96, 122);
       expectRectClose(slotOf(layout, "right", 1).rect, 1176, 360, 96, 122);
-      expectRectClose(slotOf(layout, "top", 1).backs, 610, 70, 60, 39);
-      expectRectClose(slotOf(layout, "left", 0).backs, 104, 233, 39, 60);
+      expectRectClose(slotOf(layout, "top", 1).backs, 604, 70, 72, 43);
+      expectRectClose(slotOf(layout, "left", 0).backs, 104, 227, 43, 72);
     });
   });
 
@@ -481,8 +485,8 @@ describe("tableLayout", () => {
     expect(m.handMaxW).toBe(685); // min(800×86%, 800−107−8) 取后者
     expect(m.handCx).toBe(450); // round(107 + 685/2)
     expect(m.handTop).toBeCloseTo(253.5, 10); // 375 − 27 − 126×75%
-    expect(m.backsReach).toBe(29);
-    expect(m.backsHalfSpan).toBe(24);
+    expect(m.backsReach).toBe(33);
+    expect(m.backsHalfSpan).toBe(28);
     expect(m.actionGap).toBe(3);
     expect(m.menuSize).toBe(28);
   });

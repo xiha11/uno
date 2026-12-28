@@ -11,7 +11,7 @@ export interface SeatBadge {
 
 /**
  * 房主徽章：playerId 是房主时返回「房主」，否则 undefined。
- * 大厅座位列表、牌桌座位牌与结算名次行共用这一份文案（对局中房主转移后
+ * 大厅座位列表、牌桌座位块与结算名次行共用这一份文案（对局中房主转移后
  * 界面上跟快照走）。
  */
 export function hostBadge(

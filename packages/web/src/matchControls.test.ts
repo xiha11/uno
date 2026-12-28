@@ -195,7 +195,7 @@ describe("叠加房规的手牌状态", () => {
 });
 
 describe("操作区该显示什么", () => {
-  it("轮到我、等待出牌：显示「摸一张」", () => {
+  it("轮到我、等待出牌：返回 draw（摸牌堆可点）", () => {
     const view = matchView({
       legalActions: [{ type: "play", cardId: "red-5-1" }, { type: "draw" }],
     });
@@ -1109,7 +1109,7 @@ describe("未连接时的手牌状态", () => {
   });
 });
 
-describe("当前玩家座位牌上的回合标记", () => {
+describe("当前玩家座位块上的回合标记", () => {
   it("已连接、轮到我：显示「轮到你出牌」", () => {
     expect(
       turnBadge(matchView({ currentPlayerId: "p1" }), "p1", {
