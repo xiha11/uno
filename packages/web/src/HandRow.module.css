@@ -1,6 +1,7 @@
 /* 我的手牌（ticket #30）：一道弧形的大扇形——摆位由 handFan.computeHandFan
    算出并内联下发（牌盒同位、transform: rotate + translateY 沿弧线摆开，
-   transform-origin 在牌底中心），容器矩形由组件内联下发：水平范围 =
+   transform-origin 在牌底中心），容器矩形由组件内联下发：顶边在未抬起的
+   牌的顶边（牌桌高 − 牌高 × (1 − handCut)），水平范围 =
    layout.hand（中心 x = metrics.handCx、最大宽 = metrics.handMaxW），底边
    伸到牌桌底边下方 metrics.handCut × 牌高 + endDrop + 抬起余量 + 1px 处，
    被牌桌框裁掉。牌宽 = --uno-card-width-hand（牌桌根按 metrics.handCardW 下发）。
