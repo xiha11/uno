@@ -73,7 +73,23 @@ export interface SoundEntry {
   durationMs: number;
   /** 响起时是否压低背景音乐（压低参数与音乐增益线在 #46） */
   duckMusic: boolean;
+  /**
+   * 默认的扫声像（数据；目前只有 0 轮换的「呼」两行带）：起点与终点按
+   * 正向（顺时针，左 → 右）记，反向由规则层在运行时按出牌方向翻转
+   * （matchSounds 的 rotationSweep）。试听路由把它带进待播项（#/sounds 可
+   * 切正向 / 反向），对局里由规则层按方向放到待播项上；缺省 = 不扫。
+   */
+  panSweep?: { from: number; to: number };
 }
+
+/** 座位落在左边的声像（规格 −0.6）：轮换「呼」的扫动幅度也取这两界 */
+export const SEAT_PAN_LEFT = -0.6;
+/** 座位落在右边的声像（规格 +0.6；上边与我居中 0） */
+export const SEAT_PAN_RIGHT = 0.6;
+
+/** 轮换「呼」的默认扫动（正向 = 顺时针，从左扫到右）：cardPlayRotate 与
+ *  handsRotated 两个条目共用；反向由规则层翻转起点与终点 */
+const ROTATE_PAN_SWEEP = { from: SEAT_PAN_LEFT, to: SEAT_PAN_RIGHT };
 
 // 时长来源：发牌声 1200ms 对齐发牌动画总时长（useMatchAnimations.ts 的
 // DEAL_ANIMATION_MS，清单写「约 1.2 秒」）；拍落声四变体是 card-place-1..4
@@ -272,8 +288,8 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
   },
   // 0 轮换并入出 0 的复合音（#41，清单 #15）：拍落 + 绕一圈的「呼」，编号
   // 取 15（区分它的清单行是 0 轮换；试听页与单独到达那条各列一行）。
-  // 声像沿出牌方向扫过——扫的起点与终点不在表里（数据不含方向），由
-  // matchSounds 按事件的方向放到待播项上（panFrom/panTo）
+  // 声像沿出牌方向扫过——条目带正向的默认扫动（panSweep 数据），反向由
+  // matchSounds 在运行时按事件的方向翻转
   {
     id: "cardPlayRotate",
     number: 15,
@@ -296,6 +312,7 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
     ],
     durationMs: 570,
     duckMusic: false,
+    panSweep: ROTATE_PAN_SWEEP,
   },
   // 摸牌（#41 补全，清单 #11）：从摸牌堆摸一张的沙，card-slide-1..4 各裁到
   // 有声音的那一段；罚摸连响的排程规则在 matchSounds（#40）
@@ -387,6 +404,7 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
     ],
     durationMs: 470,
     duckMusic: false,
+    panSweep: ROTATE_PAN_SWEEP,
   },
   // 指定颜色、质疑、报抓 UNO 与胜负（#42，清单 #10、#16–#20）：压低音乐
   // 的名单是质疑、报 UNO、抓 UNO 与胜负旋律（指定颜色不在名单里、不压低，

@@ -50,12 +50,24 @@ const SIDE_LABEL: Record<SideChoice, string> = {
   right: "右",
 };
 
+/** 编号 15（0 轮换）的扫声像方向：正向 = 条目默认（顺时针，左 → 右），
+ *  反向把条目默认的起点与终点翻转（反向轮换时对局里就是这个方向） */
+type SweepDirection = "forward" | "reverse";
+
+const SWEEP_DIRECTION_LABEL: Record<SweepDirection, string> = {
+  forward: "正向",
+  reverse: "反向",
+};
+
 export default function SoundsPage() {
   // 首次点击时预加载还没完成，等它结束再播（期间显示加载提示）
   const [waitingLoad, setWaitingLoad] = useState(false);
   // 试听条件：视角与座位边（#39），决定待播项的 fromMe 与 pan
   const [perspective, setPerspective] = useState<Perspective>("me");
   const [side, setSide] = useState<SideChoice>("my");
+  // 扫声像方向（编号 15 的「呼」）：条目默认正向，反向翻转起点与终点
+  const [sweepDirection, setSweepDirection] =
+    useState<SweepDirection>("forward");
 
   function handlePlay(entry: SoundEntry) {
     // 浏览器要求在手势里创建 AudioContext：第一次点击在此解锁（重复调用安全，
@@ -69,10 +81,20 @@ export default function SoundsPage() {
     void whenSoundsLoaded().then(() => {
       setWaitingLoad(false);
       // 丰富度机制与对局同源（matchSounds.applyRichness）：随机选变体、抖
-      // 音高音量；视角与声像按「试听条件」分区的当前选择覆盖
+      // 音高音量；视角与声像按「试听条件」分区的当前选择覆盖；条目默认带
+      // 扫声像的（编号 15 的「呼」）按「正向 / 反向」选择放置
       const pending = applyRichness(auditionSound(entry), Math.random);
+      const sweep =
+        pending.panSweep !== undefined && sweepDirection === "reverse"
+          ? { from: pending.panSweep.to, to: pending.panSweep.from }
+          : pending.panSweep;
       playSounds([
-        { ...pending, pan: SIDE_PAN[side], fromMe: perspective === "me" },
+        {
+          ...pending,
+          pan: SIDE_PAN[side],
+          fromMe: perspective === "me",
+          panSweep: sweep,
+        },
       ]);
     });
   }
@@ -174,8 +196,30 @@ export default function SoundsPage() {
             </button>
           ))}
         </div>
+        <div className={styles.choiceRow}>
+          <span className={styles.note}>扫声像（编号 15）</span>
+          {(Object.keys(SWEEP_DIRECTION_LABEL) as SweepDirection[]).map(
+            (value) => (
+              <button
+                key={value}
+                type="button"
+                className={
+                  sweepDirection === value
+                    ? `${styles.button} ${styles.buttonActive}`
+                    : styles.button
+                }
+                aria-pressed={sweepDirection === value}
+                onClick={() => setSweepDirection(value)}
+              >
+                {SWEEP_DIRECTION_LABEL[value]}
+              </button>
+            ),
+          )}
+        </div>
         <p className={styles.note}>
           我的清脆响一点，对手闷一点轻一点；左、右座位分别偏左偏右，上与「我」居中。
+          0 轮换的「呼」（编号
+          15）按所选方向扫过左右——条目默认正向（顺时针，左到右）。
         </p>
       </section>
 

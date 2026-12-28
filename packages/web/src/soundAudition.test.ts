@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { soundById } from "./soundCatalog";
+import { soundById, type SoundEntry } from "./soundCatalog";
 import { auditionSound } from "./soundAudition";
 
 // 试听路由（issue #38）：点一下播一声 = 构造一条「原样」待播项交给播放器
@@ -30,5 +30,30 @@ describe("auditionSound", () => {
     expect(sound.pitchSemitones).toBe(0);
     expect(sound.delayMs).toBe(0);
     expect(sound.pan).toBe(0);
+  });
+});
+
+/** 造一个合成条目（可带 / 不带默认扫声像，不钉音效表数据） */
+function syntheticEntry(panSweep?: { from: number; to: number }): SoundEntry {
+  return {
+    id: "cardPlayNumber",
+    number: 2,
+    moment: "",
+    trigger: "",
+    variants: [{ layers: [{ file: "/sounds/card-place-1.mp3", offsetMs: 0 }] }],
+    durationMs: 630,
+    duckMusic: false,
+    panSweep,
+  };
+}
+
+describe("auditionSound 带上条目的默认扫声像（0 轮换的「呼」在试听页听得到扫动）", () => {
+  it("条目带 panSweep：原样带进待播项", () => {
+    const sound = auditionSound(syntheticEntry({ from: -0.6, to: 0.6 }));
+    expect(sound.panSweep).toEqual({ from: -0.6, to: 0.6 });
+  });
+
+  it("条目不带 panSweep：待播项不扫", () => {
+    expect(auditionSound(syntheticEntry(undefined)).panSweep).toBeUndefined();
   });
 });

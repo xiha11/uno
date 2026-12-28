@@ -1,5 +1,10 @@
 import type { Card, Color, MatchEvent, PlayDirection } from "@uno/client-core";
-import { soundById, type SoundId } from "./soundCatalog";
+import {
+  SEAT_PAN_LEFT,
+  SEAT_PAN_RIGHT,
+  soundById,
+  type SoundId,
+} from "./soundCatalog";
 import { seatSideForPlayer, type TableSeatSide } from "./tableLayout";
 import {
   eventBatchEndMs,
@@ -7,6 +12,10 @@ import {
   type PendingSound,
 } from "./pendingSound";
 import { applyRichness } from "./matchSounds.variety";
+
+// 座位落边的声像两界在音效表（soundCatalog，条目的默认扫动也用它）定义，
+// 这里按「规则模块导出」再导出——试听路由的座位边换算从这取，不写死数值。
+export { SEAT_PAN_LEFT, SEAT_PAN_RIGHT };
 
 // 事件音（规格 #33 清单 A 表）：一批刚到的对局事件 → 待播列表的合成规则
 // 全部在这——出牌按牌种选复合音（清单 #2–#8，#40；#44 跳牌）、罚摸连响
@@ -49,11 +58,6 @@ const COLOR_PITCH_SEMITONES: Record<Color, number> = {
 const UNO_CAUGHT_HARSH_PITCH_SEMITONES = 7;
 /** 胜负音相对这批事件音最晚结束时刻的延迟（最后那张牌的声音之后 300 毫秒） */
 const RESULT_DELAY_MS = 300;
-
-/** 座位落在左边的声像（规格 −0.6） */
-const SEAT_PAN_LEFT = -0.6;
-/** 座位落在右边的声像（规格 +0.6；上边与我居中 0） */
-const SEAT_PAN_RIGHT = 0.6;
 
 /** 对局座位与出牌方向：声像换算的输入（match 视图的 players 与 direction，
  * 由入口从 currentMatch 推出，不另收一份座位参数） */
