@@ -5,12 +5,13 @@ import {
   type MusicDuckState,
   type MusicTarget,
 } from "./musicTarget";
-import { musicOutput, onContextCreated, onMusicDuck } from "./soundPlayer";
+import { musicOutput, onContextCreated } from "./audioContext";
+import { onMusicDuck } from "./soundPlayer";
 import { SILENCE_THRESHOLD } from "./trimLeadingSilence";
 import { nonSilentRange } from "./nonSilentRange";
 
 // 背景音乐播放器（issue #46，规格 #33 背景音乐一节）：持有一个循环的
-// AudioBufferSourceNode 与音量自动化，挂在 soundPlayer 的音乐增益线上（与
+// AudioBufferSourceNode 与音量自动化，挂在 audioContext 的音乐增益线上（与
 // 音效共用同一个 AudioContext，本模块不建上下文）。
 //
 // 目标音量全部来自纯函数 musicTarget：房间页的 useMusic hook 把页面形态与
@@ -397,7 +398,7 @@ function hookVisibility(): void {
   });
 }
 
-// 音效侧首次手势解锁（soundPlayer 创建上下文）后：开始下载当前曲目并重算
+// 音效侧首次手势解锁（audioContext 创建上下文）后：开始下载当前曲目并重算
 // 目标——刷新后直接落在房间页时 updateMusic 已经跑过一次（那时还没有
 // 上下文），等这次通知才真正开始下载与播放
 onContextCreated(() => {

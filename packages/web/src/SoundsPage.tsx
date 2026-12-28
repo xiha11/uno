@@ -12,12 +12,8 @@ import { applyRichness } from "./matchSounds.variety";
 import { auditionSound } from "./soundAudition";
 import { MUSIC_CATALOG, type MusicTrack } from "./musicCatalog";
 import { MUSIC_CANDIDATES } from "./musicCandidates";
-import {
-  masterOutput,
-  playSounds,
-  unlockSounds,
-  whenSoundsLoaded,
-} from "./soundPlayer";
+import { masterOutput, unlockSounds, whenSoundsLoaded } from "./audioContext";
+import { playSounds } from "./soundPlayer";
 import styles from "./SoundsPage.module.css";
 
 /** 试听视角：我的（清脆响一点）/ 对手（闷一点轻一点） */

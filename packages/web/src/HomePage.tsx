@@ -7,7 +7,7 @@ import { useProfileStore } from "./profileStore";
 import { normalizeRoomCode } from "./roomCode";
 import { useRoomStore } from "./roomStore";
 import { advanceSoloFlow } from "./soloFlow";
-import { unlockSounds } from "./soundPlayer";
+import { unlockSounds } from "./audioContext";
 import ConnectionStatusText from "./ConnectionStatusText";
 import ErrorText from "./ErrorText";
 import { roomClient } from "./unoClient";
