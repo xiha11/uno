@@ -176,7 +176,7 @@
   left: 0;
 }
 
-/* 摸牌堆的两行小字：剩余张数、当前颜色（颜色与环一致，组件内联下发） */
+/* 摸牌堆的两行小字：剩余张数、当前颜色（正常文字色，颜色名加粗见组件） */
 .pileText {
   font-size: var(--uno-table-font-small, 0.75rem);
   line-height: 1.2;
@@ -226,24 +226,6 @@
   50% {
     transform: translateY(3px);
   }
-}
-
-/* 当前颜色文字的四色：与方向环同一组变量（验收：文字与环的颜色一致）；
-   待选择时不挂色类、用中性文字色 */
-.pileColor_red {
-  color: var(--uno-card-red);
-}
-
-.pileColor_yellow {
-  color: var(--uno-card-yellow);
-}
-
-.pileColor_green {
-  color: var(--uno-card-green);
-}
-
-.pileColor_blue {
-  color: var(--uno-card-blue);
 }
 
 /* 被迫摸牌的提示（+2/+4 结算中），与座位徽章同色 */
