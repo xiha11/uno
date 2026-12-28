@@ -51,6 +51,13 @@ export interface SoundLayer {
   file: string;
   /** 这一层的起点偏移（毫秒） */
   offsetMs: number;
+  /**
+   * 这一层跟随整条音效的扫声像（条目的 panSweep / 待播项的 panSweep）：
+   * 0 轮换复合音里只有「呼」层扫、拍落层停在静态声像（规格只说「呼」沿
+   * 出牌方向扫）。整条带扫声像而没有任何层标记时（单层条目），全部层
+   * 一起扫——标记只用于复合音里挑出扫动的那一层。
+   */
+  sweeps?: boolean;
 }
 
 /** 变体：一次播放响起的层集合 */
@@ -288,7 +295,8 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
   },
   // 0 轮换并入出 0 的复合音（#41，清单 #15）：拍落 + 绕一圈的「呼」，编号
   // 取 15（区分它的清单行是 0 轮换；试听页与单独到达那条各列一行）。
-  // 声像沿出牌方向扫过——条目带正向的默认扫动（panSweep 数据），反向由
+  // 声像沿出牌方向扫过——条目带正向的默认扫动（panSweep 数据），且只有
+  // 标记了 sweeps 的「呼」层扫、拍落层不扫（规格只说「呼」扫）；反向由
   // matchSounds 在运行时按事件的方向翻转
   {
     id: "cardPlayRotate",
@@ -300,13 +308,13 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
       {
         layers: [
           { file: "/sounds/card-place-1.mp3", offsetMs: 0 },
-          { file: "/sounds/rotate-whoosh-1.mp3", offsetMs: 100 },
+          { file: "/sounds/rotate-whoosh-1.mp3", offsetMs: 100, sweeps: true },
         ],
       },
       {
         layers: [
           { file: "/sounds/card-place-2.mp3", offsetMs: 0 },
-          { file: "/sounds/rotate-whoosh-2.mp3", offsetMs: 100 },
+          { file: "/sounds/rotate-whoosh-2.mp3", offsetMs: 100, sweeps: true },
         ],
       },
     ],
@@ -399,8 +407,16 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
     trigger:
       "手牌轮换事件单独到达（跳牌房规下效果在响应窗口关闭时才结算，延迟 0）；声像沿出牌方向扫过（matchSounds 定扫向）",
     variants: [
-      { layers: [{ file: "/sounds/rotate-whoosh-1.mp3", offsetMs: 0 }] },
-      { layers: [{ file: "/sounds/rotate-whoosh-2.mp3", offsetMs: 0 }] },
+      {
+        layers: [
+          { file: "/sounds/rotate-whoosh-1.mp3", offsetMs: 0, sweeps: true },
+        ],
+      },
+      {
+        layers: [
+          { file: "/sounds/rotate-whoosh-2.mp3", offsetMs: 0, sweeps: true },
+        ],
+      },
     ],
     durationMs: 470,
     duckMusic: false,

@@ -22,8 +22,10 @@ export interface PendingSound {
    * 声像扫动的起点与终点（#41 清单 15 手牌轮换）：给出时，播放器在整条
    * 音效的时长内把立体声声像从 panSweep.from 线性扫到 panSweep.to（
    * StereoPannerNode.pan 的线性斜坡），pan 字段不再参与（留给不支持扫动
-   * 的场合作静态回退值）；缺省时声像恒为 pan 不扫动。起点与终点成对出现
-   * 在同一个对象里，不存在只给其一的状态。
+   * 的场合作静态回退值）；缺省时声像恒为 pan 不扫动。复合音里只有层上
+   * 标记 sweeps 的层跟随扫动（规格只说「呼」沿出牌方向扫，见 soundCatalog
+   * 的 SoundLayer），其余层停在静态 pan。起点与终点成对出现在同一个对象
+   * 里，不存在只给其一的状态。
    */
   panSweep?: { from: number; to: number };
   /** 音量偏移（dB；#39 起含视角基准与随机抖动 ±1.5dB） */

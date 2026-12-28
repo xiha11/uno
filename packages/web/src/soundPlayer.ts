@@ -1,7 +1,7 @@
 import { decodedAudio, soundEffectOutput } from "./audioContext";
 import { applyRichness } from "./matchSounds.variety";
 import { pendingSound, type PendingSound } from "./pendingSound";
-import { soundById, type SoundId } from "./soundCatalog";
+import { soundById, type SoundId, type SoundLayer } from "./soundCatalog";
 
 // 音效播放器：把规则层（matchSounds）输出的待播项排程到 audioContext 的
 // 音效增益线上。本模块管「怎么响」——逐条按延迟排程、复合音按层叠加、按
@@ -281,14 +281,14 @@ function playOne(
     if (variant === undefined) {
       return;
     }
-    const layers: { buffer: AudioBuffer; offsetMs: number }[] = [];
+    const layers: { buffer: AudioBuffer; layer: SoundLayer }[] = [];
     for (const layer of variant.layers) {
       const buffer = decodedAudio(layer.file);
       if (buffer === undefined) {
         // 该响的音还没解码完（或加载失败）：跳过，不排队补播
         return;
       }
-      layers.push({ buffer, offsetMs: layer.offsetMs });
+      layers.push({ buffer, layer });
     }
     const ctx = out.context;
     const gain = out.gain;
@@ -297,7 +297,7 @@ function playOne(
     const voiceGain = ctx.createGain();
     voiceGain.gain.value = 10 ** (sound.volumeDb / 20);
     voiceGain.connect(gain);
-    // 链的入口（各层 source 接到这一头）
+    // 链的入口（各层的声像线接到这一头）
     let head: AudioNode = voiceGain;
     // 对手闷一点：低通滤掉高频（不为对手另存文件）；我的不清淡
     if (!sound.fromMe) {
@@ -307,32 +307,49 @@ function playOne(
       lowpass.connect(head);
       head = lowpass;
     }
-    // 声像：没有立体声声像节点（老 Safari）就居中，不另写兜底。
-    // panSweep 给出时（清单 15 手牌轮换）在整条时长内从 from
-    // 线性扫到 to；否则恒为 pan 不扫动
+    // 声像：没有立体声声像节点（老 Safari）就全部直连、居中，不另写兜底。
+    // 两条线并进同一个链头：静态线恒为 pan（不带扫声像的条目、复合音里
+    // 不扫的层走这条）；扫动线在整条带 panSweep 时才有——从 from 到 to
+    // 按条目时长线性扫（清单 15 手牌轮换）。规格只说「呼」沿出牌方向扫：
+    // 复合音里只有标记 sweeps 的层走扫动线、拍落层停在静态线；整条带扫
+    // 声像而没有任何层标记时（单层条目）全部层一起扫
+    let staticPan: StereoPannerNode | undefined;
+    let sweepPan: StereoPannerNode | undefined;
     if (typeof ctx.createStereoPanner === "function") {
-      const panner = ctx.createStereoPanner();
+      staticPan = ctx.createStereoPanner();
+      staticPan.pan.value = sound.pan;
+      staticPan.connect(head);
       if (sound.panSweep !== undefined) {
-        panner.pan.setValueAtTime(sound.panSweep.from, startAt);
-        panner.pan.linearRampToValueAtTime(
+        sweepPan = ctx.createStereoPanner();
+        sweepPan.pan.setValueAtTime(sound.panSweep.from, startAt);
+        sweepPan.pan.linearRampToValueAtTime(
           sound.panSweep.to,
           startAt + entry.durationMs / 1000,
         );
-      } else {
-        panner.pan.value = sound.pan;
+        sweepPan.connect(head);
       }
-      panner.connect(head);
-      head = panner;
     }
+    const anyLayerSweeps = layers.some(({ layer }) => layer.sweeps === true);
+    // 层 → 声像线：标记了 sweeps 的层走扫动线（整条带扫声像时）；其余层
+    // 走静态线；没有声像节点时全部直连链头
+    const layerTarget = ({ layer }: { layer: SoundLayer }): AudioNode => {
+      if (
+        sweepPan !== undefined &&
+        (layer.sweeps === true || !anyLayerSweeps)
+      ) {
+        return sweepPan;
+      }
+      return staticPan ?? head;
+    };
     // 各层源收进同一组：一条待播项一起起、一起停（上限按「一条」计）
     const voice: ActiveVoice = { sources: [] };
-    for (const layer of layers) {
+    for (const item of layers) {
       const source = ctx.createBufferSource();
-      source.buffer = layer.buffer;
+      source.buffer = item.buffer;
       // 音高偏移（半音数 → 播放速率倍率）：±4% 以内，时长随之略变，可忽略
       source.playbackRate.value = 2 ** (sound.pitchSemitones / 12);
-      source.connect(head);
-      source.start(startAt + layer.offsetMs / 1000);
+      source.connect(layerTarget(item));
+      source.start(startAt + item.layer.offsetMs / 1000);
       // 播完（含被停掉）移出组；组空了等 trackVoice 里清队
       voice.sources.push(source);
       source.onended = () => {
