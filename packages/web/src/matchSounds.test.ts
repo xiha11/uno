@@ -129,8 +129,8 @@ describe("已处理列表与重播", () => {
   // （进出房间、断线、重连、被移出等）同样没有对局事件，见规格「不配音」。
 });
 
-describe("不在清单里的事件暂不产生待播（对应票再加）", () => {
-  it("质疑、胜负的待播在 #42 落地（各一条；细则见事件音的测试）", () => {
+describe("质疑与胜负（#42 已在清单里）：各产生一条待播", () => {
+  it("质疑产生一条质疑音、胜负产生一条胜负音（细则见 matchSounds.eventSounds.test.ts）", () => {
     expect(soundsForBatch([challenged])).toHaveLength(1);
     expect(soundsForBatch([finished])).toHaveLength(1);
   });
@@ -140,7 +140,7 @@ describe("不在清单里的事件暂不产生待播（对应票再加）", () =
 });
 
 describe("连接状态只约束提醒音，不约束事件音", () => {
-  it("链路不在已连接时，数字牌出照响（提醒音尚未实现，#43 处理）", () => {
+  it("链路不在已连接时，数字牌出照响（连接状态只约束提醒音）", () => {
     expect(
       soundsForBatch([playedRed5], { linkState: "reconnecting" }),
     ).toHaveLength(1);

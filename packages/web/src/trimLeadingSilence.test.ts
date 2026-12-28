@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { trimLeadingSilence } from "./trimLeadingSilence";
 
-// 起始静音裁剪（播放器里唯一的纯函数）：MP3 有编码预填充、素材自己也常带
+// 起始静音裁剪（纯函数，播放器加载音效时用）：MP3 有编码预填充、素材自己也常带
 // 起始静音，解码后按阈值找第一个有声的采样下标，从那里开始播。
 // 「超过」按严格大于算（等于阈值仍算静音）。
 
