@@ -439,6 +439,7 @@ describe("tableLayout", () => {
             ["操作区", layout.actionArea],
             ["菜单", layout.menu],
             ["最近动作", layout.recentActions],
+            ["开关组", layout.soundToggles],
           ];
           layout.seatSlots.forEach((slot, i) => {
             regions.push([`座位块${i}`, slot.rect]);
@@ -468,6 +469,81 @@ describe("tableLayout", () => {
             }
           }
           expect(overlaps).toEqual([]);
+        }
+      }
+    }
+  });
+
+  it("开关组（#45）：不挡座位时默认右上角，两个按钮与菜单按钮同尺寸", () => {
+    // 组宽 = 菜单按钮 × 2 + 间距 4；顶边距 = 桌边距 edge
+    for (const frame of BASE_FRAMES) {
+      const layout = tableLayout(frame, 1, "forward");
+      const { edge, menuSize } = layout.metrics;
+      const groupW = menuSize * 2 + 4;
+      expectRectClose(
+        layout.soundToggles,
+        frame.width - edge - groupW,
+        edge,
+        groupW,
+        menuSize,
+      );
+    }
+    expectRectClose(
+      tableLayout(PHONE, 7, "forward").soundToggles,
+      782,
+      2,
+      60,
+      28,
+    );
+    expectRectClose(
+      tableLayout(SMALL, 7, "forward").soundToggles,
+      678,
+      2,
+      60,
+      28,
+    );
+    expectRectClose(
+      tableLayout(DESKTOP, 7, "forward").soundToggles,
+      1188,
+      8,
+      84,
+      40,
+    );
+  });
+
+  it("开关组（#45）：右上角与任何座位槽相交就落到菜单按钮旁", () => {
+    // 窄框（440×390）对手 7：顶部第三槽右缘 380 已越过右上角开关组左缘 378
+    const narrow = tableLayout({ width: 440, height: 390 }, 7, "forward");
+    const { edge, menuSize } = narrow.metrics;
+    // 回退位：菜单按钮右侧留 4px，尺寸不变
+    expectRectClose(
+      narrow.soundToggles,
+      edge + menuSize + 4,
+      edge,
+      menuSize * 2 + 4,
+      menuSize,
+    );
+    // 回退后仍不压菜单按钮和最近动作区
+    expect(rectsIntersect(narrow.soundToggles, narrow.menu)).toBe(false);
+    expect(rectsIntersect(narrow.soundToggles, narrow.recentActions)).toBe(
+      false,
+    );
+    // 没有相交威胁时留在右上角：基准视口 × 对手 1–7 × 正反向全部如此
+    for (const frame of BASE_FRAMES) {
+      for (let count = 1; count <= 7; count += 1) {
+        for (const direction of ["forward", "backward"] as const) {
+          const layout = tableLayout(frame, count, direction);
+          const { edge: e, menuSize: size } = layout.metrics;
+          expectRectClose(
+            layout.soundToggles,
+            frame.width - e - (size * 2 + 4),
+            e,
+            size * 2 + 4,
+            size,
+          );
+          for (const slot of layout.seatSlots) {
+            expect(rectsIntersect(layout.soundToggles, slot.rect)).toBe(false);
+          }
         }
       }
     }

@@ -30,6 +30,14 @@
   position: absolute;
 }
 
+/* ===== 音乐 / 音效开关组（#45，位置和大小 = layout.soundToggles）：
+   默认贴右上角，挡到座位槽时 tableLayout 把矩形改到菜单按钮右侧 ===== */
+
+.toggles {
+  position: absolute;
+  z-index: 1;
+}
+
 .menuButton {
   display: flex;
   align-items: center;

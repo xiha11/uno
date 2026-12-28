@@ -50,7 +50,7 @@ const CONNECTED: RoomLinkState = "connected";
 // 中性随机值：变体取正中下标、音高/音量抖动为 0，期望值手算稳定
 const NEUTRAL_RANDOM = () => 0.5;
 
-/** 便捷入口：已处理列表 → 最新列表，连接状态默认已连接 */
+/** 便捷入口：已处理列表 → 最新列表，连接状态默认已连接，音效开关默认开 */
 function sounds(
   processedEvents: ReadonlyArray<MatchEvent>,
   latestEvents: ReadonlyArray<MatchEvent>,
@@ -60,6 +60,7 @@ function sounds(
     processedEvents,
     latestEvents,
     linkState,
+    sfxEnabled: true,
     meId: "p1",
     random: NEUTRAL_RANDOM,
   });
@@ -187,6 +188,7 @@ describe("纯函数边界", () => {
       processedEvents,
       latestEvents,
       linkState: CONNECTED,
+      sfxEnabled: true,
       meId: "p1",
       random: NEUTRAL_RANDOM,
     });

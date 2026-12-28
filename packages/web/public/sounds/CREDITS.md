@@ -7,6 +7,8 @@
 - card-place-2.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-place-2.ogg`（取开头约 0.32 秒，尾部静音裁掉；出数字牌的变体 2）
 - card-place-3.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-place-3.ogg`（裁掉开头 0.238 秒静音，取 0.225s 起约 0.37 秒；出数字牌的变体 3）
 - card-place-4.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-place-4.ogg`（整段约 0.6 秒，开头几段静音交给播放器裁；出数字牌的变体 4）
+- ui-click.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`click_001.ogg`（整段，按钮按下音）
+- ui-denied.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`error_005.ogg`（整段，点了不能出的牌的提示音）
 
 ## 转码做法
 

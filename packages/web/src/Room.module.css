@@ -6,6 +6,14 @@
   padding: var(--uno-space-sm) var(--uno-space-md);
 }
 
+/* 音乐 / 音效开关组（#45）：大厅顶部一行，固定 2×32px + 4px 间距
+   （SoundToggles 组件铺满本容器） */
+.soundToggles {
+  width: 68px;
+  height: 32px;
+  margin-inline: auto;
+}
+
 .roomCodeLabel {
   margin: 0;
   font-size: 0.875rem;

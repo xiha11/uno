@@ -8,7 +8,7 @@
 // 一层，先把结构立好。
 
 /** 音效标识：清单里一项一个，字面量联合（加条目时在这里扩） */
-export type SoundId = "cardDeal" | "cardPlayNumber";
+export type SoundId = "cardDeal" | "cardPlayNumber" | "uiClick" | "uiDenied";
 
 /** 变体里的一层：一个音频文件，相对整条音效开头的起点偏移 */
 export interface SoundLayer {
@@ -65,6 +65,28 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
       { layers: [{ file: "/sounds/card-place-4.mp3", offsetMs: 0 }] },
     ],
     durationMs: 630,
+    duckMusic: false,
+  },
+  // 界面音（#45，清单 C 表）：由界面动作直接触发（playUiSound），不经过
+  // 「对局状态 → 待播音效列表」——它们不是对局事件；进表只为试听路由
+  // （#38）列得出。时长取转码后 MP3 的实际时长（含 25ms 编码预填充）。
+  {
+    id: "uiClick",
+    number: 27,
+    moment: "按钮按下",
+    trigger:
+      "报 UNO、质疑、保留、换牌对象、再来一局、两个开关（点击时立刻响；选色按钮不响）",
+    variants: [{ layers: [{ file: "/sounds/ui-click.mp3", offsetMs: 0 }] }],
+    durationMs: 160,
+    duckMusic: false,
+  },
+  {
+    id: "uiDenied",
+    number: 28,
+    moment: "点了不能出的牌",
+    trigger: "牌桌上的本机提示出现（不发消息给服务器；出牌仍一律等服务器事件）",
+    variants: [{ layers: [{ file: "/sounds/ui-denied.mp3", offsetMs: 0 }] }],
+    durationMs: 550,
     duckMusic: false,
   },
 ];

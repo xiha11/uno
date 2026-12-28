@@ -6,7 +6,9 @@ import CenterTable from "./CenterTable";
 import HandRow from "./HandRow";
 import RecentActions from "./RecentActions";
 import SeatLayer from "./SeatLayer";
+import SoundToggles from "./SoundToggles";
 import type { NicknameEntry } from "./describeEvent";
+import { playUiSound } from "./soundPlayer";
 import { rectStyle, tableLayout, type TableFrame } from "./tableLayout";
 import { useMatchAnimations } from "./useMatchAnimations";
 import { useMatchControls } from "./useMatchControls";
@@ -205,9 +207,13 @@ export default function MatchTable({
       return;
     }
     if (match.currentPlayerId !== meId) {
+      // 本机提示的界面音（清单 #28）：低沉的「嗡」，不发消息给服务器；
+      // 出牌相关的声音仍一律等服务器事件（出牌提交处不加任何声音）
+      playUiSound("uiDenied");
       showHint("还没轮到你");
       return;
     }
+    playUiSound("uiDenied");
     showHint("这张牌现在不能出");
   }
 
@@ -264,6 +270,11 @@ export default function MatchTable({
         {menuOpen && menu !== undefined && (
           <div className={styles.menuPopup}>{menu}</div>
         )}
+      </div>
+      {/* 音乐 / 音效开关组（#45）：位置和大小 = layout.soundToggles——默认
+          贴右上角，挡到座位槽时 tableLayout 已把它改到菜单按钮右侧 */}
+      <div className={styles.toggles} style={rectStyle(layout.soundToggles)}>
+        <SoundToggles />
       </div>
       {/* 菜单按钮下方（= layout.recentActions 区域）：断线提示不用点开菜单
           就能看到，有提示时占一行、最近动作让出一行；无提示时最近动作两行 */}

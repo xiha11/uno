@@ -70,7 +70,7 @@ export interface MatchSeats {
 }
 
 /** 纯函数入参（对象类型，后面的票往里加字段：前后两份视图、
- * 回合计时剩余毫秒、音效开关等） */
+ * 回合计时剩余毫秒等） */
 export interface MatchSoundsInput {
   /** 已处理的对局事件列表（累积；初值等于挂载时的列表，重连、重挂载不重播） */
   processedEvents: ReadonlyArray<MatchEvent>;
@@ -78,6 +78,8 @@ export interface MatchSoundsInput {
   latestEvents: ReadonlyArray<MatchEvent>;
   /** 房间链路连接状态：提醒音只在已连接时响（事件音不受它限制） */
   linkState: RoomLinkState;
+  /** 音效开关（#45）：关闭时输出为空（播放器侧另有门闸与停音） */
+  sfxEnabled: boolean;
   /** 我的玩家 id：判断出牌者是我还是对手（#39 起产生视角与声像） */
   meId: string;
   /** 对局座位与出牌方向（#39 起算声像）；对局数据尚未到达时 undefined，
@@ -90,9 +92,12 @@ export interface MatchSoundsInput {
 /**
  * 对局状态 → 待播音效列表，按播放顺序排列；没有该响的输出空数组。
  * 「刚到的事件」复用 matchAnimations.incomingEvents（按最长公共前缀找
- * 分叉点），与动画的判定一致。
+ * 分叉点），与动画的判定一致。音效开关关闭时输出为空。
  */
 export function matchSounds(input: MatchSoundsInput): PendingSound[] {
+  if (!input.sfxEnabled) {
+    return [];
+  }
   const incoming = incomingEvents(input.processedEvents, input.latestEvents);
   return [
     ...eventBatchSounds(incoming, input.meId, input.matchSeats, input.random),
