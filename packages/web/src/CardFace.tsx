@@ -110,7 +110,8 @@ export function ColorShape({
 }
 
 // 跳过符号：圆环加斜线（⊘ 的画法，不依赖系统符号字体）。
-function SkipGlyph({ className }: { className: string }) {
+// 导出给手牌档的新牌面（HandCardFace，ticket #30）复用，形状与卡面保持一致。
+export function SkipGlyph({ className }: { className: string }) {
   return (
     <svg
       className={className}
@@ -138,8 +139,8 @@ function SkipGlyph({ className }: { className: string }) {
   );
 }
 
-// 反转符号：上下两条反向箭头（⇄ 的画法）。
-function ReverseGlyph({ className }: { className: string }) {
+// 反转符号：上下两条反向箭头（⇄ 的画法）。导出给 HandCardFace 复用。
+export function ReverseGlyph({ className }: { className: string }) {
   return (
     <svg
       className={className}
@@ -154,7 +155,8 @@ function ReverseGlyph({ className }: { className: string }) {
 }
 
 // 万能牌的四色标记：四色块按固定顺序（红黄 / 绿蓝）排列。
-function WildMark({ className }: { className: string }) {
+// 导出给 HandCardFace 复用。
+export function WildMark({ className }: { className: string }) {
   return (
     <svg
       className={className}
