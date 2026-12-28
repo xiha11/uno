@@ -1,94 +1,126 @@
-/* 我的手牌（issue #25 横屏牌桌骨架）：放进 tableLayout 的手牌区域——水平
-   中心 = metrics.handCx、最大宽 = metrics.handMaxW，容器的矩形由组件内联
-   下发（底边伸到牌桌底边下方 metrics.handCut × 牌高 处，被牌桌框裁掉；
-   #30 接扇形后可出的牌抬起量正好用掉 metrics.handLift 那段）。
-   仍是现在的一行手牌：牌多时自动重叠不出滚动条，扇形与抬起由 #30 做。
-   牌宽 = --uno-card-width-hand（牌桌根按 metrics.handCardW 下发）。
-   层级参考原型：手牌 3（高于中央区、低于操作区） */
+/* 我的手牌（ticket #30）：一道弧形的大扇形——摆位由 handFan.computeHandFan
+   算出并内联下发（牌盒同位、transform: rotate + translateY 沿弧线摆开，
+   transform-origin 在牌底中心），容器矩形由组件内联下发：水平范围 =
+   layout.hand（中心 x = metrics.handCx、最大宽 = metrics.handMaxW），底边
+   伸到牌桌底边下方 metrics.handCut × 牌高 + endDrop + 抬起余量 + 1px 处，
+   被牌桌框裁掉。牌宽 = --uno-card-width-hand（牌桌根按 metrics.handCardW 下发）。
+   可出的牌沿弧线整体抬起 metrics.handLift 并带发光（白色描边在牌面上），
+   不可出的留在基线、压暗到仍能看清（牌面上 brightness 0.6）。
+   层级参考原型：手牌 3（高于中央区、低于操作区 4），容器内每张牌
+   zIndex = 序号 + 1（右边的牌压左边的牌，可出的牌不另提层级——抬起的牌
+   不会盖住操作区的按钮和提示）。 */
 
 .handRow {
-  /* 缝隙 0.125rem（前端修复六）：手牌很多时缝隙也是开销，给每张多让出可见宽度 */
-  --uno-hand-gap: 0.125rem;
-
   position: absolute;
   z-index: 3;
-  display: flex;
-  align-items: flex-start;
-  gap: var(--uno-hand-gap);
-  justify-content: center;
+  /* 牌与占位各自接收点击，容器本身不挡牌桌 */
+  pointer-events: none;
 }
 
-/* 手牌是可点的按钮：去掉按钮默认样式，只留卡面本身（高亮/变暗在卡面上）；
-   不设收缩下限（前端修复六）——40 张手牌时整行仍收在手牌区域内，
-   弹性收缩自动把每张压到「剩余宽度 ÷ 张数」，最后一张照旧保持完整；
-   张数越多露得越窄，但每张露出的部分都可点 */
-.handCardButton {
-  flex: 0 1 var(--uno-card-width-hand);
-  min-width: 0;
+/* 手牌是可点的按钮：去掉按钮默认样式，只留卡面本身；位置变化与抬起
+   （transform）用 transition 过渡——出牌后其余牌沿弧线平滑补位，
+   轮到我时可出的牌平滑抬起 */
+.handCard {
+  position: absolute;
+  display: block;
+  aspect-ratio: 2 / 3;
   padding: 0;
   background: none;
   border: none;
+  transform-origin: 50% 100%;
+  pointer-events: auto;
   cursor: pointer;
+  transition:
+    transform 0.18s ease,
+    top 0.18s ease,
+    left 0.18s ease,
+    filter 0.18s ease;
+}
+
+.handCard:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
 }
 
 /* 选色弹层出现期间或未连接时整行禁用：不再显示手型光标 */
-.handCardButton:disabled {
+.handCard:disabled {
   cursor: default;
 }
 
-.handRow > button:last-child {
-  flex-shrink: 0;
+/* 牌面的包装层：发牌 / 摸牌飞入的动画挂在它上面（按钮自身的 transform
+   是弧形摆位，动画的 transform 只作用在这一层，互不覆盖） */
+.faceWrap {
+  display: block;
 }
 
-/* ===== 动画（issue #19 沿用）。只用 CSS 的 animation/keyframes，由组件在事件
-   到达时挂类或换 key 触发。动画不阻塞点击：做动画的元素不挡可点区域。 */
+/* 可出的牌：抬起（translateY 在内联里）+ 发光（白色描边在牌面上） */
+.playable {
+  filter: drop-shadow(0 0 3px #fff) drop-shadow(0 0 9px #ffe14d);
+}
 
-/* 发牌：对局开始（match_started）时我的手牌从摸牌堆（桌中央）方向依次飞入。
-   handRowDealing 类由组件播完（1.2 秒）后摘掉，之后摸进手牌的牌不重播；
-   backwards 让延迟期间牌保持不可见。开局挂载时行内没有退出占位，nth-child 对位安全。 */
-.handRowDealing > * {
+/* 我出的那张牌在手牌区的退出占位：按原位置摆好（内联），牌面淡出并朝
+   桌心方向收走；播完由组件移除占位，其余牌按新扇形平滑补位 */
+.leavingCard {
+  position: absolute;
+  aspect-ratio: 2 / 3;
+  transform-origin: 50% 100%;
+  pointer-events: none;
+}
+
+.leavingFace {
+  animation: leaving-face 0.35s ease-in forwards;
+}
+
+/* ===== 动画（issue #19 沿用 + ticket #30 摸牌飞入）。只用 CSS 的
+   animation/keyframes，由组件在事件到达时挂类或换 key 触发。
+   动画不阻塞点击：做动画的元素不挡可点区域。 */
+
+/* 发牌：对局开始（match_started）时我的手牌依次飞入。handRowDealing 类由
+   组件播完（1.2 秒）后摘掉，之后摸进手牌的牌不重播；backwards 让延迟期间
+   牌保持不可见。开局挂载时行内没有退出占位，nth-child 对位安全。 */
+.handRowDealing .faceWrap {
   animation: deal-in 0.45s ease-out backwards;
 }
 
 /* 每张错开 70ms；开局手牌最多 9 张（首张是 +2 时起始玩家 9 张），第 10 张起统一再晚一张。
    总时长 8 × 70ms + 450ms ≈ 1.0s < 1.5s（issue #19 上限） */
-.handRowDealing > :nth-child(1) {
+.handRowDealing > :nth-child(1) .faceWrap {
   animation-delay: 0s;
 }
 
-.handRowDealing > :nth-child(2) {
+.handRowDealing > :nth-child(2) .faceWrap {
   animation-delay: 70ms;
 }
 
-.handRowDealing > :nth-child(3) {
+.handRowDealing > :nth-child(3) .faceWrap {
   animation-delay: 140ms;
 }
 
-.handRowDealing > :nth-child(4) {
+.handRowDealing > :nth-child(4) .faceWrap {
   animation-delay: 210ms;
 }
 
-.handRowDealing > :nth-child(5) {
+.handRowDealing > :nth-child(5) .faceWrap {
   animation-delay: 280ms;
 }
 
-.handRowDealing > :nth-child(6) {
+.handRowDealing > :nth-child(6) .faceWrap {
   animation-delay: 350ms;
 }
 
-.handRowDealing > :nth-child(7) {
+.handRowDealing > :nth-child(7) .faceWrap {
   animation-delay: 420ms;
 }
 
-.handRowDealing > :nth-child(8) {
+.handRowDealing > :nth-child(8) .faceWrap {
   animation-delay: 490ms;
 }
 
-.handRowDealing > :nth-child(9) {
+.handRowDealing > :nth-child(9) .faceWrap {
   animation-delay: 560ms;
 }
 
-.handRowDealing > :nth-child(n + 10) {
+.handRowDealing > :nth-child(n + 10) .faceWrap {
   animation-delay: 630ms;
 }
 
@@ -104,29 +136,17 @@
   }
 }
 
-/* 我出的那张牌在手牌区的退出占位：牌淡出并向桌心方向收走，占位宽度同步收缩
-   （负 margin 抵消两侧的 gap，gap 见 .handRow 的 --uno-hand-gap），
-   收拢平滑、移除占位时其余牌不跳动 */
-.leavingCard {
-  flex-shrink: 0;
-  pointer-events: none;
-  overflow: hidden;
-  animation: leaving-slot 0.35s ease-in forwards;
+/* 摸牌飞入（ticket #30）：我刚摸到的那张牌从摸牌堆中心飞进手牌（约 0.3s）。
+   起点用 --fly-x/--fly-y 传入（= 摸牌堆中心 − 这张牌在手牌里的位置），
+   类挂在 faceWrap 上、换 key 重播 */
+.drawnIn {
+  animation: fly-in 0.3s ease-out backwards;
 }
 
-.leavingCard > * {
-  animation: leaving-face 0.35s ease-in forwards;
-}
-
-@keyframes leaving-slot {
+@keyframes fly-in {
   from {
-    width: var(--uno-card-width-hand);
-    margin: 0;
-  }
-
-  to {
-    width: 0;
-    margin: 0 calc(-1 * var(--uno-hand-gap));
+    opacity: 0;
+    transform: translate(var(--fly-x, 0px), var(--fly-y, -160px)) scale(0.5);
   }
 }
 
@@ -142,11 +162,11 @@
   }
 }
 
-/* 减少动态效果：发牌飞入与退出占位直接以最终状态出现 */
+/* 减少动态效果：发牌飞入、摸牌飞入与退出占位直接以最终状态出现 */
 @media (prefers-reduced-motion: reduce) {
-  .handRowDealing > *,
-  .leavingCard,
-  .leavingCard > * {
+  .handRowDealing .faceWrap,
+  .drawnIn,
+  .leavingFace {
     animation: none;
   }
 }

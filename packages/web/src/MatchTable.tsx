@@ -153,7 +153,7 @@ export default function MatchTable({
   // 动画（issue #19）：发牌、出牌滑入、方向翻转、离场占位的状态和 effect
   // 都在 useMatchAnimations（拆分第一段）；hook 内部事件分发的 effect 仍声明
   // 在「记上一份手牌」的 effect 之前（那边要用旧的这份手牌）
-  const { dealing, playedEpoch, playedFrom, flipEpoch, leavingCard } =
+  const { dealing, playedEpoch, playedFrom, flipEpoch, leavingCard, drawnFly } =
     useMatchAnimations(match, events, meId, layout);
 
   // 菜单浮层：点按钮开合，点外面或 Esc 关掉
@@ -340,8 +340,9 @@ export default function MatchTable({
         hint={hint}
         onClearHint={clearHint}
       />
-      {/* 我的手牌：放进手牌区域（中心 x = metrics.handCx，底边伸出牌桌底边
-          metrics.handCut × 牌高，被牌桌框裁掉）；点牌的处理留在父级 */}
+      {/* 我的手牌：弧形大扇形（摆位由 handFan 按 metrics 与可出性算出），
+          底边伸出牌桌底边 metrics.handCut × 牌高，被牌桌框裁掉；可出的牌抬起
+          发光、点牌即出（处理留在父级）；摸到的牌从摸牌堆飞进手牌 */}
       <HandRow
         match={match}
         layout={layout}
@@ -349,6 +350,7 @@ export default function MatchTable({
         disabled={choosingColor || choosingSwap || !connected}
         dealing={dealing}
         leavingCard={leavingCard}
+        drawnFly={drawnFly}
         onCardClick={handleCardClick}
       />
     </section>
