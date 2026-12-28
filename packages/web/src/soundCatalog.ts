@@ -76,6 +76,45 @@ export interface SoundEntry {
 // 时长来源：发牌声 1200ms 对齐发牌动画总时长（useMatchAnimations.ts 的
 // DEAL_ANIMATION_MS，清单写「约 1.2 秒」）；拍落声四变体是 card-place-1..4
 // 裁掉开头静音后的实际时长（0.26/0.37/0.42/0.63 秒），取最长者 630ms。
+// +2（#5）与叠加 +2（#8）、+4（#7）与叠加 +4（#8）的变体逐字相同（#40：
+// 叠加条目只是换底、层文件复用不新增），抽成常量两处引用
+const DRAW_TWO_VARIANTS: SoundVariant[] = [
+  {
+    layers: [
+      { file: "/sounds/card-place-1.mp3", offsetMs: 0 },
+      { file: "/sounds/chip-lay-1.mp3", offsetMs: 120 },
+      { file: "/sounds/chip-lay-1.mp3", offsetMs: 200 },
+    ],
+  },
+  {
+    layers: [
+      { file: "/sounds/card-place-2.mp3", offsetMs: 0 },
+      { file: "/sounds/chip-lay-2.mp3", offsetMs: 120 },
+      { file: "/sounds/chip-lay-2.mp3", offsetMs: 205 },
+    ],
+  },
+];
+const DRAW_FOUR_VARIANTS: SoundVariant[] = [
+  {
+    layers: [
+      { file: "/sounds/card-place-1.mp3", offsetMs: 0 },
+      { file: "/sounds/chip-heavy-1.mp3", offsetMs: 120 },
+      { file: "/sounds/chip-heavy-1.mp3", offsetMs: 200 },
+      { file: "/sounds/chip-heavy-1.mp3", offsetMs: 280 },
+      { file: "/sounds/chip-heavy-1.mp3", offsetMs: 360 },
+    ],
+  },
+  {
+    layers: [
+      { file: "/sounds/card-place-2.mp3", offsetMs: 0 },
+      { file: "/sounds/chip-heavy-2.mp3", offsetMs: 120 },
+      { file: "/sounds/chip-heavy-2.mp3", offsetMs: 205 },
+      { file: "/sounds/chip-heavy-2.mp3", offsetMs: 290 },
+      { file: "/sounds/chip-heavy-2.mp3", offsetMs: 375 },
+    ],
+  },
+];
+
 export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
   {
     id: "cardDeal",
@@ -153,22 +192,7 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
     number: 5,
     moment: "出 +2",
     trigger: "出牌事件（+2）；同批跟在后面的罚摸按摸牌连响另排",
-    variants: [
-      {
-        layers: [
-          { file: "/sounds/card-place-1.mp3", offsetMs: 0 },
-          { file: "/sounds/chip-lay-1.mp3", offsetMs: 120 },
-          { file: "/sounds/chip-lay-1.mp3", offsetMs: 200 },
-        ],
-      },
-      {
-        layers: [
-          { file: "/sounds/card-place-2.mp3", offsetMs: 0 },
-          { file: "/sounds/chip-lay-2.mp3", offsetMs: 120 },
-          { file: "/sounds/chip-lay-2.mp3", offsetMs: 205 },
-        ],
-      },
-    ],
+    variants: DRAW_TWO_VARIANTS,
     durationMs: 630,
     duckMusic: false,
   },
@@ -199,26 +223,7 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
     number: 7,
     moment: "出 +4",
     trigger: "出牌事件（+4）；同批跟在后面的罚摸按摸牌连响另排",
-    variants: [
-      {
-        layers: [
-          { file: "/sounds/card-place-1.mp3", offsetMs: 0 },
-          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 120 },
-          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 200 },
-          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 280 },
-          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 360 },
-        ],
-      },
-      {
-        layers: [
-          { file: "/sounds/card-place-2.mp3", offsetMs: 0 },
-          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 120 },
-          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 205 },
-          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 290 },
-          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 375 },
-        ],
-      },
-    ],
+    variants: DRAW_FOUR_VARIANTS,
     durationMs: 730,
     duckMusic: false,
   },
@@ -232,22 +237,7 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
     moment: "出叠加（+2）",
     trigger:
       "出牌事件带 stacked 且牌种为 +2；音高按累计要摸张数升半音（matchSounds 计算，12 半音封顶）",
-    variants: [
-      {
-        layers: [
-          { file: "/sounds/card-place-1.mp3", offsetMs: 0 },
-          { file: "/sounds/chip-lay-1.mp3", offsetMs: 120 },
-          { file: "/sounds/chip-lay-1.mp3", offsetMs: 200 },
-        ],
-      },
-      {
-        layers: [
-          { file: "/sounds/card-place-2.mp3", offsetMs: 0 },
-          { file: "/sounds/chip-lay-2.mp3", offsetMs: 120 },
-          { file: "/sounds/chip-lay-2.mp3", offsetMs: 205 },
-        ],
-      },
-    ],
+    variants: DRAW_TWO_VARIANTS,
     durationMs: 630,
     duckMusic: false,
   },
@@ -257,26 +247,7 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
     moment: "出叠加（+4）",
     trigger:
       "出牌事件带 stacked 且牌种为 +4；音高按累计要摸张数升半音（matchSounds 计算，12 半音封顶）",
-    variants: [
-      {
-        layers: [
-          { file: "/sounds/card-place-1.mp3", offsetMs: 0 },
-          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 120 },
-          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 200 },
-          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 280 },
-          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 360 },
-        ],
-      },
-      {
-        layers: [
-          { file: "/sounds/card-place-2.mp3", offsetMs: 0 },
-          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 120 },
-          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 205 },
-          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 290 },
-          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 375 },
-        ],
-      },
-    ],
+    variants: DRAW_FOUR_VARIANTS,
     durationMs: 730,
     duckMusic: false,
   },
