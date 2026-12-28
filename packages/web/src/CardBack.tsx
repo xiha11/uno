@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
 import styles from "./CardBack.module.css";
 
 // 一张牌背（issue #25 横屏牌桌，照原型分支的 CardBack 重写）：SVG 画的
-// 深色底 + 白边 + 虚线内框 + UNO 椭圆标，画法与旧版 CSS 牌背同源。
+// 深色底 + 白边 + 虚线内框 + UNO 标志。
 // 宽度吃 --uno-back-width（牌桌根元素按布局下发对手牌背宽；摸牌堆在使用处
 // 覆盖成自己的牌背宽），高按 2:3 比例跟随。#28 的对手牌背和 #29 的摸牌堆
 // 都用这个组件。纯展示：aria-hidden，不参与无障碍树。
@@ -43,7 +43,7 @@ export default function CardBack({ className, style }: CardBackProps) {
         strokeWidth="1.5"
         strokeDasharray="4 3"
       />
-      {/* 中间的 UNO 椭圆标：白底椭圆 + 斜置的红字 */}
+      {/* 中间的 UNO 标志：白底斜置的红字 */}
       <ellipse
         cx="30"
         cy="45"

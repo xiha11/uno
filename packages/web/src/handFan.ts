@@ -12,7 +12,9 @@ import type { TableLayoutMetrics } from "./tableLayout";
 //     （矢高 + 倾斜），扇形最弯弯到「端牌的牌心刚好不被牌桌底边裁掉」为止，
 //     再弯就减小夹角（半径更大、更平）——二分收半角。
 // 每张牌的摆法（HandRow 按 cards 摆，牌面盒定位 + transform）：
-//   left/top 是 transform 之前的牌盒位置（牌桌坐标）；
+//   left/top 是 transform 之前的牌盒位置：left 是牌桌坐标（HandRow 减去容器
+//   左缘换算），top 是扇形容器内坐标（HandRow 以容器左上角为原点，容器顶边
+//   = 未抬起的牌的顶边，见 HandRow 的 fanTop）；
 //   transform-origin: 50% 100%，transform: rotate(rotateDeg) translateY(-radius)；
 //   可出的牌再沿牌轴抬起 lift（= metrics.handLift），不可出的 lift = 0。
 // 容器高度 = areaHeight，底边在牌桌底边下方 handCut × 牌高 + endDrop + lift + 1px。
@@ -44,7 +46,7 @@ export interface HandFanInput {
 export interface HandFanCard {
   /** 牌盒左上角 x（牌桌坐标，px；transform 之前的定位位置） */
   left: number;
-  /** 牌盒左上角 y（牌桌坐标，px） */
+  /** 牌盒左上角 y（扇形容器内坐标，px；容器顶边 = 未抬起的牌的顶边） */
   top: number;
   /** 绕牌底中心（transform-origin 50% 100%）的转角（度） */
   rotateDeg: number;

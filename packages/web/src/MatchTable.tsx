@@ -36,12 +36,12 @@ import styles from "./MatchTable.module.css";
 // play 消息），操作区显示窗口等待提示；有 UNO 要报的响应窗口（issue #13）
 // 在同一操作区给出「UNO!」「抓 UNO」按钮。
 // 动画只用 CSS：对局开始手牌飞入（match_started）、弃牌堆顶新牌滑入（played，
-// 方向 = 出牌者座位所在的边）、方向箭头翻转（direction_reversed），都由
+// 方向 = 出牌者座位所在的边）、方向环翻转（direction_reversed），都由
 // 快照附带的事件触发；动画期间操作照常可用。
 // 未连接时所有对局操作不可用：快照可能已过期（服务器可能已把回合交给托管 AI），
 // 手牌一律按不可出的样式显示（不高亮），「轮到你出牌」的回合标记、响应窗口
 // 提示与回合计时都不显示，让位给菜单按钮下方的断线提示（判定见 matchControls）。
-// 回合计时（issue #9）：轮到的玩家座位牌上显示剩余秒数，client-core 每秒更新
+// 回合计时（issue #9）：轮到的玩家座位块上显示剩余秒数，client-core 每秒更新
 // 一次（经时钟同步），剩 10 秒以内换醒目样式；不计时（turnDeadline 为 null）
 // 或未连接时（没有新快照，继续倒数会误导）不显示。
 
@@ -50,7 +50,7 @@ interface MatchTableProps {
   match: MatchView;
   /** 我自己的 playerId */
   meId: string;
-  /** 房主的 playerId（房间快照的 hostPlayerId）：座位牌上标记房主 */
+  /** 房主的 playerId（房间快照的 hostPlayerId）：座位块上标记房主 */
   hostPlayerId: string;
   /** 来自房间快照的 seats */
   nicknames: ReadonlyArray<NicknameEntry>;
@@ -302,7 +302,7 @@ export default function MatchTable({
         layout={layout}
       />
       {/* 中央区：方向环 + 居中的弃牌堆（最近 5 张）+ 可点摸牌堆（#29）。
-          能不能摸、要不要提示「点击摸牌」的判定与摸一张的提交都在这里，
+          能不能摸、要不要提示「点击摸牌」的判定与摸牌的提交都在这里，
           CenterTable 只管渲染 */}
       <CenterTable
         match={match}

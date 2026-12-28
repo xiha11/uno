@@ -74,8 +74,8 @@ export function startsNewMatchSince(
 export type DealInDirection = "left" | "right" | "top" | "bottom";
 
 /**
- * 出牌者座位的边 → 新顶牌滑入的来向（issue #25：方向跟出牌者座位所在的边，
- * 不再按椭圆坐标算）。对手按固定槽位所在的边（上 / 左 / 右）滑入；
+ * 出牌者座位的边 → 新顶牌滑入的来向（issue #25：方向跟出牌者座位所在的边）。
+ * 对手按固定槽位所在的边（上 / 左 / 右）滑入；
  * 我自己出牌时（座位的边记作 "my"）新顶牌从下往上滑入。
  * 边名与来向一一对应：top→top、left→left、right→right。
  */
