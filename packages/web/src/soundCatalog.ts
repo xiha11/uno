@@ -8,7 +8,19 @@
 // 一层，先把结构立好。
 
 /** 音效标识：清单里一项一个，字面量联合（加条目时在这里扩） */
-export type SoundId = "cardDeal" | "cardPlayNumber" | "uiClick" | "uiDenied";
+export type SoundId =
+  | "cardDeal"
+  | "cardPlayNumber"
+  | "cardPlaySkip"
+  | "cardPlayReverse"
+  | "cardPlayDrawTwo"
+  | "cardPlayWild"
+  | "cardPlayDrawFour"
+  | "cardPlayStackedTwo"
+  | "cardPlayStackedFour"
+  | "cardDraw"
+  | "uiClick"
+  | "uiDenied";
 
 /** 变体里的一层：一个音频文件，相对整条音效开头的起点偏移 */
 export interface SoundLayer {
@@ -65,6 +77,198 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
       { layers: [{ file: "/sounds/card-place-4.mp3", offsetMs: 0 }] },
     ],
     durationMs: 630,
+    duckMusic: false,
+  },
+  // 出牌复合音（#40，清单 #3–#8）：一个变体里的多层（拍落 + 点缀层按
+  // offsetMs 叠加）表达「一张牌落地只算一个时刻」。拍落层复用已有的
+  // card-place 文件，点缀层各自一个小文件。时长取最长变体里最晚一层的
+  // 结尾（含层偏移）。出牌、摸牌都不压音乐。
+  {
+    id: "cardPlaySkip",
+    number: 3,
+    moment: "出跳过",
+    trigger: "出牌事件（跳过牌）；同批跟在后面的被跳过事件并进这条，不另响",
+    variants: [
+      {
+        layers: [
+          { file: "/sounds/card-place-1.mp3", offsetMs: 0 },
+          { file: "/sounds/card-shove-1.mp3", offsetMs: 100 },
+        ],
+      },
+      {
+        layers: [
+          { file: "/sounds/card-place-2.mp3", offsetMs: 0 },
+          { file: "/sounds/card-shove-2.mp3", offsetMs: 100 },
+        ],
+      },
+    ],
+    durationMs: 630,
+    duckMusic: false,
+  },
+  {
+    id: "cardPlayReverse",
+    number: 4,
+    moment: "出反转",
+    trigger: "出牌事件（反转牌）；同批跟在后面的方向反转事件并进这条，不另响",
+    variants: [
+      {
+        layers: [
+          { file: "/sounds/card-place-1.mp3", offsetMs: 0 },
+          { file: "/sounds/phaser-up-1.mp3", offsetMs: 80 },
+        ],
+      },
+      {
+        layers: [
+          { file: "/sounds/card-place-2.mp3", offsetMs: 0 },
+          { file: "/sounds/phaser-up-2.mp3", offsetMs: 80 },
+        ],
+      },
+    ],
+    durationMs: 630,
+    duckMusic: false,
+  },
+  {
+    id: "cardPlayDrawTwo",
+    number: 5,
+    moment: "出 +2",
+    trigger: "出牌事件（+2）；同批跟在后面的罚摸按摸牌连响另排",
+    variants: [
+      {
+        layers: [
+          { file: "/sounds/card-place-1.mp3", offsetMs: 0 },
+          { file: "/sounds/chip-lay-1.mp3", offsetMs: 120 },
+          { file: "/sounds/chip-lay-1.mp3", offsetMs: 200 },
+        ],
+      },
+      {
+        layers: [
+          { file: "/sounds/card-place-2.mp3", offsetMs: 0 },
+          { file: "/sounds/chip-lay-2.mp3", offsetMs: 120 },
+          { file: "/sounds/chip-lay-2.mp3", offsetMs: 205 },
+        ],
+      },
+    ],
+    durationMs: 630,
+    duckMusic: false,
+  },
+  {
+    id: "cardPlayWild",
+    number: 6,
+    moment: "出万能牌",
+    trigger: "出牌事件（万能牌；选色事件不另响，#42 处理）",
+    variants: [
+      {
+        layers: [
+          { file: "/sounds/card-place-1.mp3", offsetMs: 0 },
+          { file: "/sounds/glass-1.mp3", offsetMs: 80 },
+        ],
+      },
+      {
+        layers: [
+          { file: "/sounds/card-place-2.mp3", offsetMs: 0 },
+          { file: "/sounds/confirmation-1.mp3", offsetMs: 80 },
+        ],
+      },
+    ],
+    durationMs: 630,
+    duckMusic: false,
+  },
+  {
+    id: "cardPlayDrawFour",
+    number: 7,
+    moment: "出 +4",
+    trigger: "出牌事件（+4）；同批跟在后面的罚摸按摸牌连响另排",
+    variants: [
+      {
+        layers: [
+          { file: "/sounds/card-place-1.mp3", offsetMs: 0 },
+          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 120 },
+          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 200 },
+          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 280 },
+          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 360 },
+        ],
+      },
+      {
+        layers: [
+          { file: "/sounds/card-place-2.mp3", offsetMs: 0 },
+          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 120 },
+          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 205 },
+          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 290 },
+          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 375 },
+        ],
+      },
+    ],
+    durationMs: 730,
+    duckMusic: false,
+  },
+  // 叠加（#40，清单 #8）拆成两条：叠加打出 +2 的底是「拍落 + 两下轻点」、
+  // +4 的底是「拍落 + 沉重的四下」，叠加的 +4 才听得出是 +4；升半音由
+  // matchSounds 按累计要摸张数算（12 半音封顶）。编号都是 8（试听页列两行），
+  // 层文件各自复用 #5、#7 的，不新增文件。
+  {
+    id: "cardPlayStackedTwo",
+    number: 8,
+    moment: "出叠加（+2）",
+    trigger:
+      "出牌事件带 stacked 且牌种为 +2；音高按累计要摸张数升半音（matchSounds 计算，12 半音封顶）",
+    variants: [
+      {
+        layers: [
+          { file: "/sounds/card-place-1.mp3", offsetMs: 0 },
+          { file: "/sounds/chip-lay-1.mp3", offsetMs: 120 },
+          { file: "/sounds/chip-lay-1.mp3", offsetMs: 200 },
+        ],
+      },
+      {
+        layers: [
+          { file: "/sounds/card-place-2.mp3", offsetMs: 0 },
+          { file: "/sounds/chip-lay-2.mp3", offsetMs: 120 },
+          { file: "/sounds/chip-lay-2.mp3", offsetMs: 205 },
+        ],
+      },
+    ],
+    durationMs: 630,
+    duckMusic: false,
+  },
+  {
+    id: "cardPlayStackedFour",
+    number: 8,
+    moment: "出叠加（+4）",
+    trigger:
+      "出牌事件带 stacked 且牌种为 +4；音高按累计要摸张数升半音（matchSounds 计算，12 半音封顶）",
+    variants: [
+      {
+        layers: [
+          { file: "/sounds/card-place-1.mp3", offsetMs: 0 },
+          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 120 },
+          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 200 },
+          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 280 },
+          { file: "/sounds/chip-heavy-1.mp3", offsetMs: 360 },
+        ],
+      },
+      {
+        layers: [
+          { file: "/sounds/card-place-2.mp3", offsetMs: 0 },
+          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 120 },
+          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 205 },
+          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 290 },
+          { file: "/sounds/chip-heavy-2.mp3", offsetMs: 375 },
+        ],
+      },
+    ],
+    durationMs: 730,
+    duckMusic: false,
+  },
+  // 摸牌（#40，清单 #11）：先给一个基本的抽牌声好让连响规则听得出效果，
+  // #41 补成 4 个变体并加清单 #12–#15
+  {
+    id: "cardDraw",
+    number: 11,
+    moment: "摸牌",
+    trigger:
+      "摸牌事件；罚摸跟在锚点复合音之后 150 毫秒起连响，每张一下、间隔 80 毫秒、封顶 8 下",
+    variants: [{ layers: [{ file: "/sounds/card-slide-1.mp3", offsetMs: 0 }] }],
+    durationMs: 210,
     duckMusic: false,
   },
   // 界面音（#45，清单 C 表）：由界面动作直接触发（playUiSound），不经过

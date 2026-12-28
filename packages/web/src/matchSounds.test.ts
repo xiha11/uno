@@ -127,49 +127,14 @@ describe("已处理列表与重播", () => {
 });
 
 describe("不在清单里的事件暂不产生待播（对应票再加）", () => {
-  it("摸牌、被跳过、质疑、胜负不产生待播", () => {
-    expect(sounds([started], [started, drewOne])).toEqual([]);
+  it("被跳过、质疑、胜负不产生待播（摸牌的基本声 #40 已加，#41 补全）", () => {
     expect(sounds([started], [started, skippedP1])).toEqual([]);
     expect(sounds([started], [started, challenged])).toEqual([]);
     expect(sounds([started], [started, finished])).toEqual([]);
   });
 
-  it("非数字牌的出牌（跳过、反转、+2、万能、+4）暂不产生待播（后面的票加）", () => {
-    const playedSkip: MatchEvent = {
-      type: "played",
-      playerId: "p1",
-      card: { id: "red-skip-1", kind: "skip", color: "red" },
-    };
-    const playedReverse: MatchEvent = {
-      type: "played",
-      playerId: "p1",
-      card: { id: "red-reverse-1", kind: "reverse", color: "red" },
-    };
-    const playedDrawTwo: MatchEvent = {
-      type: "played",
-      playerId: "p1",
-      card: { id: "red-draw-two-1", kind: "draw_two", color: "red" },
-    };
-    const playedWild: MatchEvent = {
-      type: "played",
-      playerId: "p1",
-      card: { id: "wild-1", kind: "wild" },
-    };
-    const playedDrawFour: MatchEvent = {
-      type: "played",
-      playerId: "p1",
-      card: { id: "wild-draw-four-1", kind: "wild_draw_four" },
-    };
-    for (const played of [
-      playedSkip,
-      playedReverse,
-      playedDrawTwo,
-      playedWild,
-      playedDrawFour,
-    ]) {
-      expect(sounds([started], [started, played])).toEqual([]);
-    }
-  });
+  // 非数字牌的出牌（跳过、反转、+2、万能、+4）的待播在 #40 落地，
+  // 断言移到 matchSounds.playSounds.test.ts（每牌种恰好一条复合音）
 });
 
 describe("连接状态只约束提醒音，不约束事件音", () => {

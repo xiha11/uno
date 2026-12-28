@@ -9,6 +9,17 @@
 - card-place-4.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-place-4.ogg`（整段约 0.6 秒，开头几段静音交给播放器裁；出数字牌的变体 4）
 - ui-click.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`click_001.ogg`（整段，按钮按下音）
 - ui-denied.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`error_005.ogg`（整段，点了不能出的牌的提示音）
+- card-shove-1.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-shove-1.ogg`（取开头约 0.20 秒、尾部淡出；出跳过的点缀「唰」，变体 1）
+- card-shove-2.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-shove-2.ogg`（取开头约 0.20 秒、尾部淡出；出跳过的点缀「唰」，变体 2）
+- phaser-up-1.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`phaserUp1.ogg`（跳过开头 0.09 秒静音，取约 0.28 秒、尾部淡出；出反转的回旋「咻」，变体 1）
+- phaser-up-2.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`phaserUp4.ogg`（跳过开头 0.075 秒静音，取约 0.28 秒、尾部淡出；出反转的回旋「咻」，变体 2）
+- chip-lay-1.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`chip-lay-1.ogg`（取开头约 0.14 秒、尾部淡出；出 +2 的轻点，也是叠加音的点缀层，变体 1）
+- chip-lay-2.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`chip-lay-2.ogg`（取开头约 0.16 秒、尾部淡出；出 +2 的轻点与叠加音的点缀层，变体 2）
+- chip-heavy-1.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`chip-lay-3.ogg`（asetrate 降到 33075Hz 降调慢放成沉重声约 0.32 秒、尾部淡出；出 +4 的四下，变体 1）
+- chip-heavy-2.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`chip-lay-2.ogg`（asetrate 降到 35280Hz 降调慢放、尾部淡出；出 +4 的四下，变体 2）
+- glass-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`glass_001.ogg`（取有声段约 0.22 秒、尾部淡出；出万能牌的上扬「叮」，变体 1）
+- confirmation-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`confirmation_001.ogg`（整段约 0.29 秒、尾部淡出；出万能牌的上扬「叮」，变体 2）
+- card-slide-1.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-slide-1.ogg`（跳过开头静音，取约 0.18 秒、尾部淡出；摸牌的基本抽牌声，#41 再补成 4 个变体）
 
 # 背景音乐来源与许可（issue #46）
 

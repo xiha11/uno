@@ -1,4 +1,5 @@
 import type {
+  Card,
   MatchEvent,
   PlayDirection,
   RoomLinkState,
@@ -17,9 +18,11 @@ import {
 //
 // 输出按播放顺序排列。同一批事件的合成规则（出牌是锚点、摸牌并响、胜负
 // 延迟等）随对应票在这里落地：含开局事件的一批只响发牌声（清单 #1 的
-// 触发，首张的效果事件并入发牌声）；数字牌出牌在牌滑到弃牌堆落定那一刻
-// 响拍落（清单 #2）。事件音分「事件批次」与「提醒音」两块：提醒音没有
-// 对应事件、靠比较前后两份视图判定，#43 整块加进来。
+// 触发，首张的效果事件并入发牌声）；出牌按牌种选复合音（清单 #2–#8，
+// #40），罚摸在锚点之后连响（#40）。事件音分「事件批次」与「提醒音」
+// 两块：提醒音没有对应事件、靠比较前后两份视图判定，#43 整块加进来。
+// 跨调度的状态（两批最小间隔、同时发声上限）不在这——都在 soundPlayer.ts，
+// 本模块保持无状态。
 
 /**
  * 出牌音的落定延迟：新顶牌滑入弃牌堆的动画 0.4 秒（CenterTable.module.css
@@ -27,6 +30,16 @@ import {
  * 清单写「约晚 0.3 秒」是估算，以动画实际时长为准。
  */
 export const PLAYED_LAND_DELAY_MS = 400;
+
+// 同一批事件的合成规则用到的界（#40；规格「同一批事件的合成规则」）
+/** 罚摸连响的起始间隔：锚点复合音排程时刻之后 150 毫秒起响 */
+const ANCHOR_DRAW_GAP_MS = 150;
+/** 罚摸连响相邻两下的间隔（毫秒） */
+const DRAW_CLICK_GAP_MS = 80;
+/** 罚摸连响的封顶下数（一批之内，跨 drew 事件累计） */
+const MAX_DRAW_CLICKS = 8;
+/** 叠加音高的封顶（半音数）：累计张数再多也不再升 */
+const STACK_PITCH_CAP_SEMITONES = 12;
 
 /** 音高抖动幅度：规格的 ±4% 频率比换算成半音数 12·log2(1.04) ≈ 0.679 */
 export const PITCH_JITTER_SEMITONES = 0.679;
@@ -148,7 +161,21 @@ function seatPanFor(
   return slot === undefined ? 0 : SEAT_SIDE_PAN[slot.side];
 }
 
-/** 事件音：一批刚到的事件 → 待播列表（按事件顺序）；变体与抖动在这统一过 */
+/**
+ * 事件音：一批刚到的事件 → 待播列表（按事件顺序）；变体与抖动在这统一过。
+ *
+ * 同一批事件的合成规则（规格「同一批事件的合成规则」，#40 落地的部分）：
+ * - 出牌事件是锚点。同一批里跟在锚点后面的 skipped、direction_reversed、
+ *   hands_rotated 不各响各的——本票里它们不产生任何待播，它们的声音就是
+ *   锚点复合音里的点缀层（#41 补 hands_rotated 单独到达的情况）。
+ * - 罚摸连响：同一批里跟在锚点后面的 drew 事件，在锚点的排程时刻之后
+ *   150 毫秒起连响（锚点延迟 400 → 550 起），每张一下、间隔 80 毫秒、
+ *   一批之内封顶 8 下。锚点 = 这批里最后一条出牌事件；锚点之前到达的
+ *   drew（比如摸完立刻打出、两个动作的批次并到一起送达）与没有锚点时
+ *   单独到达的 drew 一样从延迟 0 起响——摸牌音在牌飞进手牌时响。每条
+ *   drew 按 count 展开，count 大于 1 就是连续几下（间隔同为 80 毫秒）。
+ * - 含开局事件的一批只响发牌声（上面已有）；胜负事件的 300 毫秒留给 #42。
+ */
 function eventBatchSounds(
   batch: ReadonlyArray<MatchEvent>,
   meId: string,
@@ -164,20 +191,101 @@ function eventBatchSounds(
     return [applyRichness(pendingSound("cardDeal", 0, true, 0), random)];
   }
   const sounds: PendingSound[] = [];
-  for (const event of batch) {
-    // 数字牌落地一声拍落；其余牌种的出牌音（清单 #3–#9）由对应票加
-    if (event.type === "played" && event.card.kind === "number") {
-      const fromMe = event.playerId === meId;
-      const pan = fromMe ? 0 : seatPanFor(matchSeats, meId, event.playerId);
-      sounds.push(
-        applyRichness(
-          pendingSound("cardPlayNumber", PLAYED_LAND_DELAY_MS, fromMe, pan),
-          random,
+  // 出牌事件是锚点：按牌种选复合音，带 stacked 的走叠加条目并按累计要摸
+  // 张数升半音；锚点取这批里最后一条出牌事件
+  let anchorIndex = -1;
+  for (const [index, event] of batch.entries()) {
+    if (event.type !== "played") {
+      continue;
+    }
+    const fromMe = event.playerId === meId;
+    const pan = fromMe ? 0 : seatPanFor(matchSeats, meId, event.playerId);
+    sounds.push(
+      applyRichness(
+        pendingSound(
+          playedSoundId(event.card, event.stacked === true),
+          PLAYED_LAND_DELAY_MS,
+          fromMe,
+          pan,
+          stackedPitchSemitones(event.card, event.drawCount),
         ),
+        random,
+      ),
+    );
+    anchorIndex = index;
+  }
+  // 罚摸连响：锚点之后的 drew 从锚点排程时刻 +150ms 起每 80ms 一下（一批
+  // 封顶 8 下）；锚点之前或没有锚点的 drew 延迟 0，按 count 展开
+  let scheduledClicks = 0;
+  for (const [index, event] of batch.entries()) {
+    if (event.type !== "drew") {
+      continue;
+    }
+    const fromMe = event.playerId === meId;
+    const pan = fromMe ? 0 : seatPanFor(matchSeats, meId, event.playerId);
+    const afterAnchor = anchorIndex >= 0 && index > anchorIndex;
+    const clicks = afterAnchor
+      ? Math.max(0, Math.min(event.count, MAX_DRAW_CLICKS - scheduledClicks))
+      : event.count;
+    for (let n = 0; n < clicks; n += 1) {
+      const delayMs = afterAnchor
+        ? PLAYED_LAND_DELAY_MS +
+          ANCHOR_DRAW_GAP_MS +
+          (scheduledClicks + n) * DRAW_CLICK_GAP_MS
+        : n * DRAW_CLICK_GAP_MS;
+      sounds.push(
+        applyRichness(pendingSound("cardDraw", delayMs, fromMe, pan), random),
       );
     }
+    scheduledClicks += clicks;
   }
   return sounds;
+}
+
+/** 牌种 → 出牌音条目：数字 #2、跳过 #3、反转 #4、+2 #5、万能 #6、+4 #7；
+ * 带 stacked 的叠加出牌按牌种选 #8 的两条（+2 底是两下轻点、+4 底是沉重
+ * 四下，叠加只发生在 +2/+4 上） */
+function playedSoundId(card: Card, stacked: boolean): SoundId {
+  if (stacked) {
+    return card.kind === "wild_draw_four"
+      ? "cardPlayStackedFour"
+      : "cardPlayStackedTwo";
+  }
+  switch (card.kind) {
+    case "number":
+      return "cardPlayNumber";
+    case "skip":
+      return "cardPlaySkip";
+    case "reverse":
+      return "cardPlayReverse";
+    case "draw_two":
+      return "cardPlayDrawTwo";
+    case "wild":
+      return "cardPlayWild";
+    case "wild_draw_four":
+      return "cardPlayDrawFour";
+  }
+}
+
+/**
+ * 叠加出牌的音高（#40）：在 +2/+4 的基础上，累计要摸的张数每多 2 张升
+ * 半音、最多升 12 个半音——基数按牌种 +2 为 2、+4 为 4（+2 链累计 2、4、6
+ * → 0、1、2 个半音）。音高由播放器作用到整条复合音的所有层（#39 的音高
+ * 通路），丰富度的 ±4% 抖动在这之上叠加。stacked 事件总带 drawCount
+ * （规则引擎置位 stacked 时一起写），万一缺失按不升处理。
+ */
+function stackedPitchSemitones(
+  card: Card,
+  drawCount: number | undefined,
+): number {
+  if (drawCount === undefined) {
+    return 0;
+  }
+  const base = card.kind === "wild_draw_four" ? 4 : 2;
+  return Math.min(
+    STACK_PITCH_CAP_SEMITONES,
+    Math.max(0, Math.floor((drawCount - base) / 2)),
+  );
 }
 
 /** 提醒音：没有对应事件，靠比较前后视图判定（#43 整块实现，那时再传入参）；本票为空 */
@@ -206,19 +314,22 @@ export function applyRichness(
   };
 }
 
-/** 待播项基准：延迟、声像、视角由规则给定；变体、音高、音量交给 applyRichness 抖 */
+/** 待播项基准：延迟、声像、视角由规则给定；规则自己定的音高偏移（#40 的
+ * 叠加升半音）从 pitchSemitones 进，applyRichness 在它之上再叠 ±4% 抖动；
+ * 变体、音量抖动交给 applyRichness */
 function pendingSound(
   id: SoundId,
   delayMs: number,
   fromMe: boolean,
   pan: number,
+  pitchSemitones = 0,
 ): PendingSound {
   const entry = soundById(id);
   return {
     id,
     delayMs,
     variantIndex: 0,
-    pitchSemitones: 0,
+    pitchSemitones,
     pan,
     volumeDb: fromMe ? ME_VOLUME_DB : OPPONENT_VOLUME_DB,
     fromMe,
