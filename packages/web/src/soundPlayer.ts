@@ -26,6 +26,11 @@ import { SILENCE_THRESHOLD, trimLeadingSilence } from "./trimLeadingSilence";
 // 音效开关（#45）：setSfxEnabled 关闭时立刻停掉全部在播 / 已排程的音效源、
 // 门闸落下的（playSounds、playUiSound 都不再出声）；打开时播一声确认
 // （复用按钮按下音）。开关的持久化与界面在 soundSettingsStore / SoundToggles。
+//
+// 两批最小间隔与同时发声上限（#40）：新一批的第一声不早于上一批第一声
+// 之后 120 毫秒（batchShiftMs 纯函数判定，界面音不受它约束）；在播 /
+// 已排程的音效源超过 8 个时停掉最旧的。这两条是跨调度的状态，只放在
+// 本模块；纯函数 matchSounds 保持无状态。
 
 let context: AudioContext | undefined;
 let sfxGain: GainNode | undefined;
@@ -46,6 +51,30 @@ const activeSources = new Set<AudioBufferSourceNode>();
 
 /** 对手出牌的低通截止频率：「闷一点」用低通实现，不为对手另存一套文件 */
 const OPPONENT_LOWPASS_HZ = 2000;
+
+// ===== 同时发声上限与两批最小间隔（#40）=====
+// 这两条是跨调度的状态，只放在播放器里；纯函数 matchSounds 保持无状态。
+
+/** 同时发声上限（个）：在播 / 已排程的音效源超过 8 个时停掉最旧的 */
+const MAX_CONCURRENT_SOURCES = 8;
+
+/** 相邻两批的最小间隔（毫秒）：新一批的第一声不早于上一批第一声之后 120
+ *  毫秒（AI 连续快速行动时两批不同时起响） */
+export const BATCH_MIN_GAP_MS = 120;
+
+/**
+ * 两批最小间隔的判定（纯函数，#40）：距上一批第一声的预定起响不足 120 毫秒
+ * 时，返回还要把这一批的第一声往后推多少毫秒；已经隔够了返回 0。时基由
+ * 调用方定（播放器用 performance.now()），本函数只做减法。「上一批起响
+ * 时刻」取上一批第一声被排定的绝对时刻（含它自己被推后的量）。
+ */
+export function batchShiftMs(lastBatchStartMs: number, nowMs: number): number {
+  const earliest = lastBatchStartMs + BATCH_MIN_GAP_MS;
+  return nowMs >= earliest ? 0 : earliest - nowMs;
+}
+
+/** 上一批第一声的预定起响时刻（performance.now() 时基）；undefined = 本会话还没播过 */
+let lastBatchStartMs: number | undefined;
 
 type AudioContextConstructor = typeof AudioContext;
 
@@ -118,7 +147,22 @@ export function playSounds(sounds: ReadonlyArray<PendingSound>): void {
     if (document.visibilityState !== "visible") {
       return;
     }
-    for (const sound of sounds) {
+    if (sounds.length === 0) {
+      return;
+    }
+    // 两批最小间隔（#40）：距上一批第一声不足 120 毫秒时，把这一批的
+    // 第一声往后推（批次内的相对延迟不动）；上一批的起响时刻记下本批
+    // 第一声被排定的绝对时刻
+    const nowMs = performance.now();
+    const shiftMs =
+      lastBatchStartMs === undefined
+        ? 0
+        : batchShiftMs(lastBatchStartMs, nowMs);
+    const shifted = sounds.map((sound, index) =>
+      index === 0 ? { ...sound, delayMs: sound.delayMs + shiftMs } : sound,
+    );
+    lastBatchStartMs = nowMs + shifted[0].delayMs;
+    for (const sound of shifted) {
       playOne(sound);
     }
   } catch {
@@ -181,12 +225,27 @@ function stopAllSfx(): void {
   activeSources.clear();
 }
 
-/** 记录一个音效源；播完（含被停掉）自动移出追踪集合 */
+/**
+ * 记录一个音效源；播完（含被停掉）自动移出追踪集合。同时发声上限 8 个
+ * （#40）：超出就 stop() 最旧的——Set 按加入序迭代，队头即最旧；stop
+ * 触发 onended 移出集合，这里再 delete 一遍兜底（复合音的每层各是一个源）。
+ */
 function trackSource(source: AudioBufferSourceNode): void {
   activeSources.add(source);
   source.onended = () => {
     activeSources.delete(source);
   };
+  for (const oldest of activeSources) {
+    if (activeSources.size <= MAX_CONCURRENT_SOURCES) {
+      break;
+    }
+    try {
+      oldest.stop();
+    } catch {
+      // 已停止等：吞掉
+    }
+    activeSources.delete(oldest);
+  }
 }
 
 /** 排一条待播：整条音效的各层按各自偏移叠在同一时刻起（复合音），共享
