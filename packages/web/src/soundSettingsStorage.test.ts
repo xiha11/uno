@@ -1,41 +1,11 @@
 import { describe, expect, it } from "vitest";
-import type { PersistentStorageLike } from "./nicknameStorage";
 import {
   readStoredMusicEnabled,
   readStoredSoundEffectEnabled,
   storeMusicEnabled,
   storeSoundEffectEnabled,
 } from "./soundSettingsStorage";
-
-function createFakeStorage(
-  entries: Record<string, string> = {},
-): PersistentStorageLike {
-  const map = new Map<string, string>(Object.entries(entries));
-  return {
-    getItem: (key) => map.get(key) ?? null,
-    setItem: (key, value) => {
-      map.set(key, value);
-    },
-    removeItem: (key) => {
-      map.delete(key);
-    },
-  };
-}
-
-// 存储不可用（被禁用等）时浏览器会抛异常：读写全部抛
-function createThrowingStorage(): PersistentStorageLike {
-  return {
-    getItem: () => {
-      throw new Error("storage disabled");
-    },
-    setItem: () => {
-      throw new Error("storage disabled");
-    },
-    removeItem: () => {
-      throw new Error("storage disabled");
-    },
-  };
-}
+import { createFakeStorage, createThrowingStorage } from "./storageTesting";
 
 describe("记住的开关状态", () => {
   it("两个键各存各的：写过之后能读出", () => {

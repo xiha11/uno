@@ -5,38 +5,8 @@ import {
   nicknameToRemember,
   readStoredNickname,
   storeNickname,
-  type PersistentStorageLike,
 } from "./nicknameStorage";
-
-function createFakeStorage(
-  entries: Record<string, string> = {},
-): PersistentStorageLike {
-  const map = new Map<string, string>(Object.entries(entries));
-  return {
-    getItem: (key) => map.get(key) ?? null,
-    setItem: (key, value) => {
-      map.set(key, value);
-    },
-    removeItem: (key) => {
-      map.delete(key);
-    },
-  };
-}
-
-// 存储不可用（被禁用等）时浏览器会抛异常：读写全部抛
-function createThrowingStorage(): PersistentStorageLike {
-  return {
-    getItem: () => {
-      throw new Error("storage disabled");
-    },
-    setItem: () => {
-      throw new Error("storage disabled");
-    },
-    removeItem: () => {
-      throw new Error("storage disabled");
-    },
-  };
-}
+import { createFakeStorage, createThrowingStorage } from "./storageTesting";
 
 // 大厅快照样本：我在 p2，房主是真人 p1，另有 1 个 AI
 function lobbySnapshot(): RoomSnapshot {

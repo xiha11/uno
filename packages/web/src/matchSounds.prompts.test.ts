@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
-import type {
-  Card,
-  MatchEvent,
-  MatchView,
-  RoomLinkState,
-} from "@uno/client-core";
-import { matchSounds, type MatchSoundsInput } from "./matchSounds";
+import type { MatchView, RoomLinkState } from "@uno/client-core";
+import type { MatchSoundsInput } from "./matchSounds";
+import {
+  CONNECTED,
+  ME,
+  OPPONENT,
+  blue7,
+  matchView,
+  soundsFor,
+  started,
+} from "./matchSoundsTesting";
 import type { PendingSound } from "./pendingSound";
 
 // #43 提醒音效（清单 B 表 21–26）的接缝：提醒音没有对应事件，靠比较
@@ -15,61 +19,13 @@ import type { PendingSound } from "./pendingSound";
 // 「不产生」的用例都带着对应「产生」的正向控制（同一组输入只差一个条件），
 // 避免在没有任何提醒规则的实现上空洞通过。
 
-const ME = "p1";
-const OPPONENT = "p2";
-
-const red5: Card = { id: "red-5-1", kind: "number", color: "red", value: 5 };
-const blue7: Card = { id: "blue-7-1", kind: "number", color: "blue", value: 7 };
-
-const started: MatchEvent = {
-  type: "match_started",
-  openingCard: red5,
-  direction: "forward",
-};
-
-const CONNECTED: RoomLinkState = "connected";
-// 中性随机值：变体取正中下标、音高/音量抖动为 0，期望值手算稳定
-const NEUTRAL_RANDOM = () => 0.5;
-
-/** 一份可用的对局视图：默认轮到对手、等待出牌；测试按需覆盖字段 */
-function matchView(overrides: Partial<MatchView> = {}): MatchView {
-  return {
-    phase: "awaiting_play",
-    currentPlayerId: OPPONENT,
-    direction: "forward",
-    currentColor: "red",
-    discardTop: red5,
-    drawPileCount: 10,
-    hand: [blue7],
-    players: [
-      { playerId: ME, isAi: false, handCount: 1 },
-      { playerId: OPPONENT, isAi: false, handCount: 1 },
-    ],
-    legalActions: [],
-    ...overrides,
-  };
-}
-
-/** 便捷入口：默认已连接、无刚到的事件，可逐项覆盖其余入参 */
-function promptSounds(overrides?: Partial<MatchSoundsInput>): PendingSound[] {
-  return matchSounds({
-    processedEvents: [],
-    latestEvents: [],
-    linkState: CONNECTED,
-    soundEffectEnabled: true,
-    meId: ME,
-    random: NEUTRAL_RANDOM,
-    ...overrides,
-  });
-}
-
 /** 视图对入口：前后两份视图（挂载后第一次的 previousMatch 是 undefined） */
 function viewPairSounds(
   previousMatch: MatchView | undefined,
   currentMatch: MatchView,
   overrides?: Partial<MatchSoundsInput>,
 ): PendingSound[] {
-  return promptSounds({ previousMatch, currentMatch, ...overrides });
+  return soundsFor({ previousMatch, currentMatch, ...overrides });
 }
 
 describe("清单 21–26：对应的视图变化下恰好一条待播", () => {
@@ -170,7 +126,7 @@ describe("重挂载不重播：挂载时没有新事件就不产生提醒（规�
   it("刷新、重挂载后事件列表没变（无开局批）、视图第一次到且轮到我：不响 promptMyTurn", () => {
     // 挂载的形状：已处理列表等于当前列表（刚到批次为空）、上一份视图还没有
     // （hook 首次运行传 undefined）、当前视图随快照第一次到达
-    const result = promptSounds({
+    const result = soundsFor({
       processedEvents: [started],
       latestEvents: [started],
       previousMatch: undefined,
@@ -339,13 +295,13 @@ describe("未连接不产生提醒", () => {
 describe("对局数据尚未到达与已结束", () => {
   it("currentMatch 是 undefined：不产生提醒；同一输入补上视图（随开局批到达）就响", () => {
     expect(
-      promptSounds({
+      soundsFor({
         currentMatch: undefined,
         previousRemainingMs: 11000,
         currentRemainingMs: 10000,
       }),
     ).toEqual([]);
-    const result = promptSounds({
+    const result = soundsFor({
       currentMatch: matchView({ currentPlayerId: ME }),
       latestEvents: [started],
       previousRemainingMs: 11000,
@@ -477,7 +433,7 @@ describe("最后 3 秒变尖", () => {
 
 describe("排序与延迟：提醒排在同一批事件音之后", () => {
   it("开局批 + 首手轮到我：发牌声 1200 毫秒之后才响 promptMyTurn", () => {
-    const result = promptSounds({
+    const result = soundsFor({
       processedEvents: [],
       latestEvents: [started],
       previousMatch: undefined,
@@ -504,7 +460,7 @@ describe("排序与延迟：提醒排在同一批事件音之后", () => {
   });
 
   it("事件音与多条提醒同一批：提醒从事件音最晚结束时刻起、依次 +120", () => {
-    const result = promptSounds({
+    const result = soundsFor({
       processedEvents: [],
       latestEvents: [started],
       previousMatch: undefined,
