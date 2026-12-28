@@ -12,7 +12,8 @@ import { SILENCE_THRESHOLD, trimLeadingSilence } from "./trimLeadingSilence";
 //
 // 预加载：fetch + decodeAudioData，按音效表顺序加载（发牌声、高频的出牌声
 // 优先）；解码后裁掉开头的静音（MP3 编码预填充 + 素材起始静音，见
-// trimLeadingSilence.ts）。下载失败本次会话不再试。
+// trimLeadingSilence.ts）。下载失败本次会话不再试。whenSoundsLoaded 给
+// 试听路由等预加载结束（失败也 resolve）；对局路径不等它。
 //
 // 播放：playSounds 接收「对局状态 → 待播音效列表」的输出，逐条按延迟排程；
 // 该响的音还没解码完就直接跳过，不排队补播。任何音频异常（初始化失败、被
@@ -30,6 +31,8 @@ let context: AudioContext | undefined;
 let sfxGain: GainNode | undefined;
 let masterGain: GainNode | undefined;
 let preloadStarted = false;
+/** 预加载结束的信号（试听路由「等加载完再播」用；undefined = 还没开始） */
+let preloadDone: Promise<void> | undefined;
 let visibilityHooked = false;
 /** 音效开关（#45）：关闭时立刻停掉在播的音效、之后不再播；初值开，
  *  真实状态由开关 store 在模块加载时用 setSfxEnabled 对齐 */
@@ -83,6 +86,16 @@ export function unlockSounds(): void {
   } catch {
     // 初始化失败：整个模块静默
   }
+}
+
+/**
+ * 等预加载完成（全部文件按表序下载并解码结束）：失败也 resolve，永不 reject。
+ * 供试听路由（#/sounds）用——首次点击后先等加载再播，否则那一声因下面的
+ * 「未解码完就跳过」而永远不响。对局路径不等它，行为不变。还没解锁（没调用
+ * 过 unlockSounds）时立即 resolve。
+ */
+export function whenSoundsLoaded(): Promise<void> {
+  return preloadDone ?? Promise.resolve();
 }
 
 /**
@@ -215,7 +228,10 @@ function startPreload(): void {
       chain = chain.then(() => loadFile(layer.file));
     }
   }
-  // chain 不被 await：预加载是后台活动，链上每个文件各自吞错
+  // chain 不被 await：预加载是后台活动，链上每个文件各自吞错。
+  // 结束信号交给 whenSoundsLoaded；loadFile 从不 reject，再兜一层 catch
+  // 兑现「永不 reject」的承诺
+  preloadDone = chain.catch(() => {});
 }
 
 /** 下载并解码一个音频文件，解码后裁掉起始静音再入索引 */
