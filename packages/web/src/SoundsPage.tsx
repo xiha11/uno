@@ -9,6 +9,7 @@ import type { SoundEntry } from "./soundCatalog";
 import { SOUND_CATALOG } from "./soundCatalog";
 import { navigateToHash } from "./hashNavigate";
 import { applyRichness } from "./matchSounds.variety";
+import { SEAT_PAN_LEFT, SEAT_PAN_RIGHT } from "./matchSounds.eventSounds";
 import { auditionSound } from "./soundAudition";
 import {
   createLoopSource,
@@ -28,14 +29,15 @@ import styles from "./SoundsPage.module.css";
 
 /** 试听视角：我的（清脆响一点）/ 对手（闷一点轻一点） */
 type Perspective = "me" | "opponent";
-/** 试听的座位边：我与我=居中，上=居中，左 −0.6，右 +0.6（规格丰富度一节） */
-type SideChoice = "my" | "top" | "left" | "right";
+/** 试听的座位边：我=居中，上=居中，左 −0.6，右 +0.6（规格丰富度一节；
+ *  两界用规则模块导出的 SEAT_PAN_LEFT / SEAT_PAN_RIGHT，不写死数值） */
+type SideChoice = "me" | "top" | "left" | "right";
 
 const SIDE_PAN: Record<SideChoice, number> = {
-  my: 0,
+  me: 0,
   top: 0,
-  left: -0.6,
-  right: 0.6,
+  left: SEAT_PAN_LEFT,
+  right: SEAT_PAN_RIGHT,
 };
 
 const PERSPECTIVE_LABEL: Record<Perspective, string> = {
@@ -44,7 +46,7 @@ const PERSPECTIVE_LABEL: Record<Perspective, string> = {
 };
 
 const SIDE_LABEL: Record<SideChoice, string> = {
-  my: "我",
+  me: "我",
   top: "上",
   left: "左",
   right: "右",
@@ -64,7 +66,7 @@ export default function SoundsPage() {
   const [waitingLoad, setWaitingLoad] = useState(false);
   // 试听条件：视角与座位边（#39），决定待播项的 fromMe 与 pan
   const [perspective, setPerspective] = useState<Perspective>("me");
-  const [side, setSide] = useState<SideChoice>("my");
+  const [side, setSide] = useState<SideChoice>("me");
   // 扫声像方向（编号 15 的「呼」）：条目默认正向，反向翻转起点与终点
   const [sweepDirection, setSweepDirection] =
     useState<SweepDirection>("forward");
