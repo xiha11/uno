@@ -19,6 +19,11 @@ export type SoundId =
   | "cardPlayStackedTwo"
   | "cardPlayStackedFour"
   | "cardDraw"
+  | "cardDrawEmpty"
+  | "playerSkipped"
+  | "handsSwapped"
+  | "handsRotated"
+  | "cardPlayRotate"
   | "uiClick"
   | "uiDenied";
 
@@ -259,16 +264,122 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
     durationMs: 730,
     duckMusic: false,
   },
-  // 摸牌（#40，清单 #11）：先给一个基本的抽牌声好让连响规则听得出效果，
-  // #41 补成 4 个变体并加清单 #12–#15
+  // 0 轮换并入出 0 的复合音（#41，清单 #15）：拍落 + 绕一圈的「呼」，编号
+  // 取 15（区分它的清单行是 0 轮换；试听页与单独到达那条各列一行）。
+  // 声像沿出牌方向扫过——扫的起点与终点不在表里（数据不含方向），由
+  // matchSounds 按事件的方向放到待播项上（panFrom/panTo）
+  {
+    id: "cardPlayRotate",
+    number: 15,
+    moment: "0 轮换（并入出 0）",
+    trigger:
+      "出牌事件（数字 0）与同批跟在后面的手牌轮换事件并成这一条，一张牌落地只出一条待播；声像沿出牌方向扫过（matchSounds 定扫向）",
+    variants: [
+      {
+        layers: [
+          { file: "/sounds/card-place-1.mp3", offsetMs: 0 },
+          { file: "/sounds/rotate-whoosh-1.mp3", offsetMs: 100 },
+        ],
+      },
+      {
+        layers: [
+          { file: "/sounds/card-place-2.mp3", offsetMs: 0 },
+          { file: "/sounds/rotate-whoosh-2.mp3", offsetMs: 100 },
+        ],
+      },
+    ],
+    durationMs: 570,
+    duckMusic: false,
+  },
+  // 摸牌（#41 补全，清单 #11）：从牌堆抽一张的沙，card-slide-1..4 各裁到
+  // 有声音的那一段；罚摸连响的排程规则在 matchSounds（#40）
   {
     id: "cardDraw",
     number: 11,
     moment: "摸牌",
     trigger:
       "摸牌事件；罚摸跟在锚点复合音之后 150 毫秒起连响，每张一下、间隔 80 毫秒、封顶 8 下",
-    variants: [{ layers: [{ file: "/sounds/card-slide-1.mp3", offsetMs: 0 }] }],
-    durationMs: 210,
+    variants: [
+      { layers: [{ file: "/sounds/card-slide-1.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/card-slide-2.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/card-slide-3.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/card-slide-4.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 260,
+    duckMusic: false,
+  },
+  {
+    id: "cardDrawEmpty",
+    number: 12,
+    moment: "摸牌堆空",
+    trigger: "无牌可摸事件（两堆都空，回合结束）；一声干瘪的嗒，没有抽牌声",
+    variants: [
+      { layers: [{ file: "/sounds/draw-empty-1.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/draw-empty-2.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 240,
+    duckMusic: false,
+  },
+  // 被跳过（#41，清单 #13）：单独到达才响——同批跟在出牌锚点后面的并入
+  // 锚点复合音（cardPlaySkip 的唰层）不另响；被跳过的是我时更响，由
+  // matchSounds 按视角给定（「噗」与「闷响」各一层叠成）
+  {
+    id: "playerSkipped",
+    number: 13,
+    moment: "被跳过（单独到达）",
+    trigger:
+      "被跳过事件且同批没有出牌事件：接受摸牌后失去回合、质疑失败、跳牌房规下效果在响应窗口关闭时结算；被跳过的是我时更响（matchSounds）",
+    variants: [
+      {
+        layers: [
+          { file: "/sounds/skip-puff-1.mp3", offsetMs: 0 },
+          { file: "/sounds/skip-thud-1.mp3", offsetMs: 80 },
+        ],
+      },
+      {
+        layers: [
+          { file: "/sounds/skip-puff-2.mp3", offsetMs: 0 },
+          { file: "/sounds/skip-thud-2.mp3", offsetMs: 80 },
+        ],
+      },
+    ],
+    durationMs: 420,
+    duckMusic: false,
+  },
+  {
+    id: "handsSwapped",
+    number: 14,
+    moment: "7 换牌",
+    trigger:
+      "换牌事件（打出 7 并选定对象后，与出牌不在同一批、延迟 0）；我是对调的其中一方时更响（matchSounds）",
+    variants: [
+      {
+        layers: [
+          { file: "/sounds/swap-down-1.mp3", offsetMs: 0 },
+          { file: "/sounds/swap-up-1.mp3", offsetMs: 90 },
+        ],
+      },
+      {
+        layers: [
+          { file: "/sounds/swap-down-2.mp3", offsetMs: 0 },
+          { file: "/sounds/swap-up-2.mp3", offsetMs: 90 },
+        ],
+      },
+    ],
+    durationMs: 380,
+    duckMusic: false,
+  },
+  {
+    id: "handsRotated",
+    number: 15,
+    moment: "0 轮换（单独到达）",
+    trigger:
+      "手牌轮换事件单独到达（跳牌房规下效果在响应窗口关闭时才结算，延迟 0）；声像沿出牌方向扫过（matchSounds 定扫向）",
+    variants: [
+      { layers: [{ file: "/sounds/rotate-whoosh-1.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/rotate-whoosh-2.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 470,
     duckMusic: false,
   },
   // 界面音（#45，清单 C 表）：由界面动作直接触发（playUiSound），不经过

@@ -19,7 +19,22 @@
 - chip-heavy-2.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`chip-lay-2.ogg`（asetrate 降到 35280Hz 降调慢放、尾部淡出；出 +4 的四下，变体 2）
 - glass-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`glass_001.ogg`（取有声段约 0.22 秒、尾部淡出；出万能牌的上扬「叮」，变体 1）
 - confirmation-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`confirmation_001.ogg`（整段约 0.29 秒、尾部淡出；出万能牌的上扬「叮」，变体 2）
-- card-slide-1.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-slide-1.ogg`（跳过开头静音，取约 0.18 秒、尾部淡出；摸牌的基本抽牌声，#41 再补成 4 个变体）
+- card-slide-1.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-slide-1.ogg`（跳过开头静音，取约 0.18 秒、尾部淡出；摸牌声的变体 1）
+- card-slide-2.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-slide-2.ogg`（取开头约 0.15 秒、尾部淡出；摸牌声的变体 2）
+- card-slide-3.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-slide-3.ogg`（取开头约 0.23 秒、尾部淡出；摸牌声的变体 3）
+- card-slide-4.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-slide-4.ogg`（取开头约 0.21 秒、尾部淡出；摸牌声的变体 4）
+- draw-empty-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`drop_002.ogg`（整段；摸牌堆空的干瘪「嗒」，变体 1）
+- draw-empty-2.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`toggle_002.ogg`（asetrate 降到 38808Hz 降调成闷嗒；摸牌堆空的变体 2）
+- skip-puff-1.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`lowDown.ogg`（跳过开头静音取约 0.26 秒、尾部淡出；被跳过的「噗」，变体 1）
+- skip-thud-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`minimize_003.ogg`（asetrate 降到 27342Hz 降调成闷响、取约 0.30 秒；被跳过的闷响，变体 1）
+- skip-puff-2.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`minimize_001.ogg`（整段、尾部淡出；被跳过的「噗」，变体 2）
+- skip-thud-2.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`question_004.ogg`（asetrate 降到 27342Hz 降调、取约 0.30 秒；被跳过的闷响，变体 2）
+- swap-down-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`minimize_002.ogg`（整段、尾部淡出；7 换牌对调的下行「咻」，变体 1）
+- swap-up-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`maximize_002.ogg`（提升 4dB、尾部淡出；7 换牌对调的上行「咻」，变体 1）
+- swap-down-2.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`minimize_005.ogg`（取开头约 0.26 秒、尾部淡出；7 换牌的下行「咻」，变体 2）
+- swap-up-2.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`maximize_005.ogg`（取开头约 0.26 秒、提升 20dB 补足响度、尾部淡出；7 换牌的上行「咻」，变体 2）
+- rotate-whoosh-1.mp3 — https://kenney.nl/assets/casino-audio — CC0 — 原始文件：`card-shuffle.ogg`（取 0.10s 起约 0.42 秒、首尾淡入淡出；0 轮换绕圈的「呼」，变体 1，也作轮换复合音的呼层）
+- rotate-whoosh-2.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`maximize_004.ogg`（整段、尾部淡出；0 轮换的「呼」，变体 2，也作轮换复合音的呼层）
 
 # 背景音乐来源与许可（issue #46）
 

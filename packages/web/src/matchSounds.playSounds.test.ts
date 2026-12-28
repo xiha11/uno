@@ -145,10 +145,10 @@ describe("锚点并入：跟在出牌后面的效果事件不各响各的", () =
     expect(result[0].id).toBe("cardPlayReverse");
   });
 
-  it("出数字 0 + 手牌轮换同一批：只出拍落那一条（轮换本票不另响）", () => {
+  it("出数字 0 + 手牌轮换同一批：并入一条轮换复合音（#41）", () => {
     const result = sounds([played(red0), handsRotated]);
     expect(result).toHaveLength(1);
-    expect(result[0].id).toBe("cardPlayNumber");
+    expect(result[0].id).toBe("cardPlayRotate");
   });
 });
 

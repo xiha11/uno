@@ -355,10 +355,20 @@ function playOne(sound: PendingSound): void {
       lowpass.connect(head);
       head = lowpass;
     }
-    // 声像：没有立体声声像节点（老 Safari）就居中，不另写兜底
+    // 声像：没有立体声声像节点（老 Safari）就居中，不另写兜底。
+    // panFrom/panTo 成对给出时（#41 清单 15 手牌轮换）在整条时长内从
+    // panFrom 线性扫到 panTo；否则恒为 pan 不扫动
     if (typeof ctx.createStereoPanner === "function") {
       const panner = ctx.createStereoPanner();
-      panner.pan.value = sound.pan;
+      if (sound.panFrom !== undefined && sound.panTo !== undefined) {
+        panner.pan.setValueAtTime(sound.panFrom, startAt);
+        panner.pan.linearRampToValueAtTime(
+          sound.panTo,
+          startAt + entry.durationMs / 1000,
+        );
+      } else {
+        panner.pan.value = sound.pan;
+      }
       panner.connect(head);
       head = panner;
     }

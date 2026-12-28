@@ -19,7 +19,8 @@ import {
 // 输出按播放顺序排列。同一批事件的合成规则（出牌是锚点、摸牌并响、胜负
 // 延迟等）随对应票在这里落地：含开局事件的一批只响发牌声（清单 #1 的
 // 触发，首张的效果事件并入发牌声）；出牌按牌种选复合音（清单 #2–#8，
-// #40），罚摸在锚点之后连响（#40）。事件音分「事件批次」与「提醒音」
+// #40），罚摸在锚点之后连响（#40），摸牌堆空、被跳过、换牌与手牌轮换的
+// 单独到达（清单 #12–#15，#41）。事件音分「事件批次」与「提醒音」
 // 两块：提醒音没有对应事件、靠比较前后两份视图判定，#43 整块加进来。
 // 跨调度的状态（两批最小间隔、同时发声上限）不在这——都在 soundPlayer.ts，
 // 本模块保持无状态。
@@ -66,6 +67,15 @@ export interface PendingSound {
   pitchSemitones: number;
   /** 声像：−1 左 … 0 居中 … +1 右（#39 起按座位边产生） */
   pan: number;
+  /**
+   * 声像扫动的起点与终点（#41 清单 15 手牌轮换）：两个都给出时，播放器在
+   * 整条音效的时长内把立体声声像从 panFrom 线性扫到 panTo（
+   * StereoPannerNode.pan 的线性斜坡），pan 字段不再参与（留给不支持扫动
+   * 的场合作静态回退值）；缺省时声像恒为 pan 不扫动。两个成对使用，
+   * 只给其一按不扫处理。
+   */
+  panFrom?: number;
+  panTo?: number;
   /** 音量偏移（dB；#39 起含视角基准与随机抖动 ±1.5dB） */
   volumeDb: number;
   /** 出牌者是不是我（播放器据此决定要不要低通；开局发牌按「我」处理） */
@@ -164,10 +174,11 @@ function seatPanFor(
 /**
  * 事件音：一批刚到的事件 → 待播列表（按事件顺序）；变体与抖动在这统一过。
  *
- * 同一批事件的合成规则（规格「同一批事件的合成规则」，#40 落地的部分）：
+ * 同一批事件的合成规则（规格「同一批事件的合成规则」，#40、#41 落地的部分）：
  * - 出牌事件是锚点。同一批里跟在锚点后面的 skipped、direction_reversed、
- *   hands_rotated 不各响各的——本票里它们不产生任何待播，它们的声音就是
- *   锚点复合音里的点缀层（#41 补 hands_rotated 单独到达的情况）。
+ *   hands_rotated 不各响各的——skipped、direction_reversed 的声音就是
+ *   锚点复合音里的点缀层；出数字 0 时 hands_rotated 并成一条轮换复合音
+ *   （#41），单独到达的 hands_rotated 与 skipped 见 drawSkipSwapSounds。
  * - 罚摸连响：同一批里跟在锚点后面的 drew 事件，在锚点的排程时刻之后
  *   150 毫秒起连响（锚点延迟 400 → 550 起），每张一下、间隔 80 毫秒、
  *   一批之内封顶 8 下。锚点 = 这批里最后一条出牌事件；锚点之前到达的
@@ -192,7 +203,9 @@ function eventBatchSounds(
   }
   const sounds: PendingSound[] = [];
   // 出牌事件是锚点：按牌种选复合音，带 stacked 的走叠加条目并按累计要摸
-  // 张数升半音；锚点取这批里最后一条出牌事件
+  // 张数升半音；锚点取这批里最后一条出牌事件。数字 0 与同批跟在后面的
+  // 手牌轮换并成一条轮换复合音（#41 清单 #15，一张牌落地仍只出一条待播），
+  // 声像由方向决定，#39 的座位边对这条不适用
   let anchorIndex = -1;
   for (const [index, event] of batch.entries()) {
     if (event.type !== "played") {
@@ -200,18 +213,38 @@ function eventBatchSounds(
     }
     const fromMe = event.playerId === meId;
     const pan = fromMe ? 0 : seatPanFor(matchSeats, meId, event.playerId);
-    sounds.push(
-      applyRichness(
-        pendingSound(
-          playedSoundId(event.card, event.stacked === true),
-          PLAYED_LAND_DELAY_MS,
-          fromMe,
-          pan,
-          stackedPitchSemitones(event.card, event.drawCount),
+    const rotationDirection =
+      event.card.kind === "number" && event.card.value === 0
+        ? rotationFollowing(batch, index)
+        : undefined;
+    if (rotationDirection === undefined) {
+      sounds.push(
+        applyRichness(
+          pendingSound(
+            playedSoundId(event.card, event.stacked === true),
+            PLAYED_LAND_DELAY_MS,
+            fromMe,
+            pan,
+            stackedPitchSemitones(event.card, event.drawCount),
+          ),
+          random,
         ),
-        random,
-      ),
-    );
+      );
+    } else {
+      sounds.push(
+        applyRichness(
+          pendingSound(
+            "cardPlayRotate",
+            PLAYED_LAND_DELAY_MS,
+            fromMe,
+            0,
+            0,
+            rotationSweep(rotationDirection),
+          ),
+          random,
+        ),
+      );
+    }
     anchorIndex = index;
   }
   // 罚摸连响：锚点之后的 drew 从锚点排程时刻 +150ms 起每 80ms 一下（一批
@@ -238,6 +271,146 @@ function eventBatchSounds(
       );
     }
     scheduledClicks += clicks;
+  }
+  // 摸牌堆空、被跳过（单独到达）与换牌、手牌轮换（#41，清单 #12–#15）
+  sounds.push(
+    ...drawSkipSwapSounds(batch, anchorIndex, meId, matchSeats, random),
+  );
+  return sounds;
+}
+
+/**
+ * 手牌轮换的扫声像（#41，清单 #15）：正向（顺时针）从左扫到右、反向从右
+ * 扫到左，幅度取座位落边的两界（−0.6 ↔ +0.6）；扫动时长由播放器按条目的
+ * durationMs 排线性斜坡。#39 的「按座位边定声像」对这条不适用——它的
+ * 声像由出牌方向决定。
+ */
+function rotationSweep(direction: PlayDirection): {
+  panFrom: number;
+  panTo: number;
+} {
+  return direction === "forward"
+    ? { panFrom: SEAT_PAN_LEFT, panTo: SEAT_PAN_RIGHT }
+    : { panFrom: SEAT_PAN_RIGHT, panTo: SEAT_PAN_LEFT };
+}
+
+/**
+ * 出 0 之后同批跟着的手牌轮换的方向（#41 清单 #15 的并入判定）：轮换事件
+ * 总是紧跟在打出 0 的出牌事件后面（规则引擎在牌落地时一起产出）；这批里
+ * 这张 0 的后面没有轮换（未开 7/0 房规）返回 undefined。
+ */
+function rotationFollowing(
+  batch: ReadonlyArray<MatchEvent>,
+  playedIndex: number,
+): PlayDirection | undefined {
+  for (let i = playedIndex + 1; i < batch.length; i += 1) {
+    const event = batch[i];
+    if (event.type === "hands_rotated") {
+      return event.direction;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 这批里在这条手牌轮换之前有没有出 0 的出牌事件（#41 的并入判定，与
+ * rotationFollowing 是同一事实的两头）：有则轮换已并进那条轮换复合音、
+ * 不另响；没有则轮换是单独到达的（跳牌房规下效果在响应窗口关闭时才
+ * 结算），响单独的「呼」。
+ */
+function precededByZeroPlay(
+  batch: ReadonlyArray<MatchEvent>,
+  rotatedIndex: number,
+): boolean {
+  for (let i = rotatedIndex - 1; i >= 0; i -= 1) {
+    const event = batch[i];
+    if (
+      event.type === "played" &&
+      event.card.kind === "number" &&
+      event.card.value === 0
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 摸牌堆空、被跳过（单独到达）与换牌、手牌轮换（#41，清单 #12–#15 的
+ * 单独到达部分）：四种事件都是
+ * 延迟 0、一条待播；声像照常按当事玩家的座位边（手牌轮换例外，声像交给
+ * 扫动，见下），视角增益由 pendingSound 按「当事方是不是我」给定。
+ * - 无牌可摸（no_draw，两堆都空）：一声干瘪的嗒，没有抽牌声。
+ * - 被跳过（skipped）：只有单独到达才响——同一批里跟在出牌锚点后面的并入
+ *   锚点复合音（cardPlaySkip 的唰层）不另响（#40 的合成规则）；锚点之前
+ *   到达或没有锚点的（接受摸牌后失去回合、质疑失败、跳牌房规下效果在响应
+ *   窗口关闭时结算）单独响「噗加闷响」，被跳过的是我时按我的基准更响。
+ * - 换牌（hands_swapped，打出 7 选定对象后到达，与出牌不在同一批）：对调
+ *   的两声咻；playerId 是打出 7 的人、targetPlayerId 是对象，我是其中
+ *   任何一方都按我的基准更响。
+ * - 手牌轮换单独到达（hands_rotated，跳牌房规下响应窗口关闭时才结算）：
+ *   一声绕圈的「呼」，声像沿出牌方向扫过（rotationSweep）；跟在出 0 后面
+ *   的已并进那条轮换复合音（precededByZeroPlay 判定），不另响。轮换不是
+ *   谁的动作（事件里只有方向），视角按「我」处理（不低通），声像交给扫动。
+ */
+function drawSkipSwapSounds(
+  batch: ReadonlyArray<MatchEvent>,
+  anchorIndex: number,
+  meId: string,
+  matchSeats: MatchSeats | undefined,
+  random: () => number,
+): PendingSound[] {
+  const sounds: PendingSound[] = [];
+  for (const [index, event] of batch.entries()) {
+    if (event.type === "no_draw") {
+      const fromMe = event.playerId === meId;
+      const pan = fromMe ? 0 : seatPanFor(matchSeats, meId, event.playerId);
+      sounds.push(
+        applyRichness(pendingSound("cardDrawEmpty", 0, fromMe, pan), random),
+      );
+      continue;
+    }
+    if (event.type === "skipped") {
+      // 跟在锚点后面的被跳过并入锚点复合音，不另响
+      if (anchorIndex >= 0 && index > anchorIndex) {
+        continue;
+      }
+      const fromMe = event.playerId === meId;
+      const pan = fromMe ? 0 : seatPanFor(matchSeats, meId, event.playerId);
+      sounds.push(
+        applyRichness(pendingSound("playerSkipped", 0, fromMe, pan), random),
+      );
+      continue;
+    }
+    if (event.type === "hands_swapped") {
+      const fromMe = event.playerId === meId || event.targetPlayerId === meId;
+      // 声像取打出 7 的人的座位边（我就是打出者时 seatPanFor 给居中）
+      const pan = seatPanFor(matchSeats, meId, event.playerId);
+      sounds.push(
+        applyRichness(pendingSound("handsSwapped", 0, fromMe, pan), random),
+      );
+      continue;
+    }
+    if (event.type === "hands_rotated") {
+      // 跟在出 0 后面的已并进那条轮换复合音，不另响；单独到达的响「呼」，
+      // 声像沿出牌方向扫（#39 的座位边对这条不适用）
+      if (precededByZeroPlay(batch, index)) {
+        continue;
+      }
+      sounds.push(
+        applyRichness(
+          pendingSound(
+            "handsRotated",
+            0,
+            true,
+            0,
+            0,
+            rotationSweep(event.direction),
+          ),
+          random,
+        ),
+      );
+    }
   }
   return sounds;
 }
@@ -316,13 +489,15 @@ export function applyRichness(
 
 /** 待播项基准：延迟、声像、视角由规则给定；规则自己定的音高偏移（#40 的
  * 叠加升半音）从 pitchSemitones 进，applyRichness 在它之上再叠 ±4% 抖动；
- * 变体、音量抖动交给 applyRichness */
+ * 扫声像（#41 清单 15）由 sweep 成对给出（panFrom/panTo，播放器按条目时长
+ * 排线性斜坡）；变体、音量抖动交给 applyRichness */
 function pendingSound(
   id: SoundId,
   delayMs: number,
   fromMe: boolean,
   pan: number,
   pitchSemitones = 0,
+  sweep?: { panFrom: number; panTo: number },
 ): PendingSound {
   const entry = soundById(id);
   return {
@@ -331,6 +506,8 @@ function pendingSound(
     variantIndex: 0,
     pitchSemitones,
     pan,
+    panFrom: sweep?.panFrom,
+    panTo: sweep?.panTo,
     volumeDb: fromMe ? ME_VOLUME_DB : OPPONENT_VOLUME_DB,
     fromMe,
     duckMusic: entry.duckMusic,

@@ -33,7 +33,6 @@ const playedGreen9: MatchEvent = {
   card: green9,
 };
 const drewOne: MatchEvent = { type: "drew", playerId: "p2", count: 1 };
-const skippedP1: MatchEvent = { type: "skipped", playerId: "p1" };
 const challenged: MatchEvent = {
   type: "challenged",
   challengerId: "p1",
@@ -127,8 +126,7 @@ describe("已处理列表与重播", () => {
 });
 
 describe("不在清单里的事件暂不产生待播（对应票再加）", () => {
-  it("被跳过、质疑、胜负不产生待播（摸牌的基本声 #40 已加，#41 补全）", () => {
-    expect(sounds([started], [started, skippedP1])).toEqual([]);
+  it("质疑、胜负不产生待播（#42 补；被跳过单独到达的待播 #41 已加）", () => {
     expect(sounds([started], [started, challenged])).toEqual([]);
     expect(sounds([started], [started, finished])).toEqual([]);
   });
