@@ -1,11 +1,11 @@
 import { create } from "zustand";
 import {
   readStoredMusicEnabled,
-  readStoredSfxEnabled,
+  readStoredSoundEffectEnabled,
   storeMusicEnabled,
-  storeSfxEnabled,
+  storeSoundEffectEnabled,
 } from "./soundSettingsStorage";
-import { setSfxEnabled } from "./soundPlayer";
+import { setSoundEffectEnabled } from "./soundPlayer";
 
 // 背景音乐与音效两个开关的界面状态（#45，照 profileStore 的写法）：初值从
 // localStorage 读（soundSettingsStorage），切换时写回——刷新和换对局都保留，
@@ -14,30 +14,30 @@ import { setSfxEnabled } from "./soundPlayer";
 
 interface SoundSettingsState {
   musicEnabled: boolean;
-  sfxEnabled: boolean;
+  soundEffectEnabled: boolean;
   setMusicEnabled: (value: boolean) => void;
-  setSfxEnabled: (value: boolean) => void;
+  setSoundEffectEnabled: (value: boolean) => void;
 }
 
 export const useSoundSettingsStore = create<SoundSettingsState>((set) => {
-  const sfxEnabled = readStoredSfxEnabled(localStorage);
-  if (!sfxEnabled) {
+  const soundEffectEnabled = readStoredSoundEffectEnabled(localStorage);
+  if (!soundEffectEnabled) {
     // localStorage 里音效是关闭的：播放器模块默认开着，模块加载到这里把
-    // 门闸对齐成关（此后 hook 每次也传 sfxEnabled 给纯函数，双保险）
-    setSfxEnabled(false);
+    // 门闸对齐成关（此后 hook 每次也传 soundEffectEnabled 给纯函数，双保险）
+    setSoundEffectEnabled(false);
   }
   return {
     musicEnabled: readStoredMusicEnabled(localStorage),
-    sfxEnabled,
+    soundEffectEnabled,
     setMusicEnabled: (value) => {
       storeMusicEnabled(localStorage, value);
       set({ musicEnabled: value });
     },
-    setSfxEnabled: (value) => {
-      storeSfxEnabled(localStorage, value);
+    setSoundEffectEnabled: (value) => {
+      storeSoundEffectEnabled(localStorage, value);
       // 播放器：关——立刻停掉在播音效；开——播一声确认（复用按钮按下音）
-      setSfxEnabled(value);
-      set({ sfxEnabled: value });
+      setSoundEffectEnabled(value);
+      set({ soundEffectEnabled: value });
     },
   };
 });

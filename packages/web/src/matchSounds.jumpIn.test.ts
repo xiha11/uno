@@ -50,7 +50,7 @@ function sounds(latest: MatchEvent[]): PendingSound[] {
     processedEvents: [started],
     latestEvents: [started, ...latest],
     linkState: CONNECTED,
-    sfxEnabled: true,
+    soundEffectEnabled: true,
     meId: "p1",
     random: NEUTRAL_RANDOM,
   });

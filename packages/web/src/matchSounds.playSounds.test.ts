@@ -61,7 +61,7 @@ function sounds(latest: MatchEvent[]): PendingSound[] {
     processedEvents: [started],
     latestEvents: [started, ...latest],
     linkState: CONNECTED,
-    sfxEnabled: true,
+    soundEffectEnabled: true,
     meId: "p1",
     random: NEUTRAL_RANDOM,
   });
@@ -235,7 +235,7 @@ describe("开局批与单独到达的摸牌", () => {
       processedEvents: [],
       latestEvents: [started, played(redSkip), skippedP1],
       linkState: CONNECTED,
-      sfxEnabled: true,
+      soundEffectEnabled: true,
       meId: "p1",
       random: NEUTRAL_RANDOM,
     });

@@ -324,7 +324,7 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
     durationMs: 570,
     duckMusic: false,
   },
-  // 摸牌（#41 补全，清单 #11）：从牌堆抽一张的沙，card-slide-1..4 各裁到
+  // 摸牌（#41 补全，清单 #11）：从摸牌堆摸一张的沙，card-slide-1..4 各裁到
   // 有声音的那一段；罚摸连响的排程规则在 matchSounds（#40）
   {
     id: "cardDraw",
@@ -345,7 +345,7 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
     id: "cardDrawEmpty",
     number: 12,
     moment: "摸牌堆空",
-    trigger: "无牌可摸事件（两堆都空，回合结束）；一声干瘪的嗒，没有抽牌声",
+    trigger: "无牌可摸事件（两堆都空，回合结束）；一声干瘪的嗒，没有摸牌声",
     variants: [
       { layers: [{ file: "/sounds/draw-empty-1.mp3", offsetMs: 0 }] },
       { layers: [{ file: "/sounds/draw-empty-2.mp3", offsetMs: 0 }] },

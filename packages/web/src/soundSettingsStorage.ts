@@ -6,7 +6,7 @@ import type { PersistentStorageLike } from "./nicknameStorage";
 // 写入抛异常）或数据损坏时静默退回默认值（两个开关都默认开启）。
 
 const MUSIC_KEY = "uno.musicEnabled";
-const SFX_KEY = "uno.sfxEnabled";
+const SOUND_EFFECT_KEY = "uno.soundEffectEnabled";
 
 const TRUE_VALUE = "true";
 const FALSE_VALUE = "false";
@@ -19,8 +19,10 @@ export function readStoredMusicEnabled(
 }
 
 /** 读出记住的音效开关；没有记录、数据损坏或存储不可用时回默认值（开） */
-export function readStoredSfxEnabled(storage: PersistentStorageLike): boolean {
-  return readStoredToggle(storage, SFX_KEY);
+export function readStoredSoundEffectEnabled(
+  storage: PersistentStorageLike,
+): boolean {
+  return readStoredToggle(storage, SOUND_EFFECT_KEY);
 }
 
 /** 记住音乐开关；存储不可用时静默忽略 */
@@ -32,11 +34,11 @@ export function storeMusicEnabled(
 }
 
 /** 记住音效开关；存储不可用时静默忽略 */
-export function storeSfxEnabled(
+export function storeSoundEffectEnabled(
   storage: PersistentStorageLike,
   value: boolean,
 ): void {
-  storeToggle(storage, SFX_KEY, value);
+  storeToggle(storage, SOUND_EFFECT_KEY, value);
 }
 
 /** 只认 "true" / "false" 两个字面量，其余（null、空串、坏数据）一律回默认开 */

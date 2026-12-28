@@ -8,7 +8,7 @@ import styles from "./SoundToggles.module.css";
 // 变化；关闭时图标加一条斜线（声波弧收起），整钮再降一点透明度。
 // 状态存 localStorage（soundSettingsStore，刷新和换对局都保留），都默认开。
 // 界面音（清单 #27）：点击开关响一声轻「嗒」（受音效开关约束）——音效开关
-// 从关到开的确认音由播放器在 setSfxEnabled 里播（同一个音），不重复响；
+// 从关到开的确认音由播放器在 setSoundEffectEnabled 里播（同一个音），不重复响；
 // 从开到关的这次点击之后音效已关，「之后不再播」，所以不出声。
 // 摆位归使用方：牌桌摆进 tableLayout.soundToggles 矩形（默认右上角、挡到
 // 座位槽时改放菜单按钮旁），大厅放自己的行容器，本组件铺满父容器。
@@ -43,7 +43,7 @@ function MusicIcon({ enabled }: { enabled: boolean }) {
 }
 
 /** 喇叭：主体（填充）+ 声波弧（描边）；关闭时声波收起、加斜线 */
-function SfxIcon({ enabled }: { enabled: boolean }) {
+function SoundEffectIcon({ enabled }: { enabled: boolean }) {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
       <path d="M4 9.5v5h3.5L12 18V6L7.5 9.5H4Z" fill="currentColor" />
@@ -73,11 +73,15 @@ function SfxIcon({ enabled }: { enabled: boolean }) {
 
 export default function SoundToggles() {
   const musicEnabled = useSoundSettingsStore((state) => state.musicEnabled);
-  const sfxEnabled = useSoundSettingsStore((state) => state.sfxEnabled);
+  const soundEffectEnabled = useSoundSettingsStore(
+    (state) => state.soundEffectEnabled,
+  );
   const setMusicEnabled = useSoundSettingsStore(
     (state) => state.setMusicEnabled,
   );
-  const setSfxEnabled = useSoundSettingsStore((state) => state.setSfxEnabled);
+  const setSoundEffectEnabled = useSoundSettingsStore(
+    (state) => state.setSoundEffectEnabled,
+  );
 
   function handleToggleMusic(): void {
     setMusicEnabled(!musicEnabled);
@@ -85,10 +89,10 @@ export default function SoundToggles() {
     playUiSound("uiClick");
   }
 
-  function handleToggleSfx(): void {
+  function handleToggleSoundEffect(): void {
     // 开：播放器立刻播一声确认（复用按钮按下音）；关：立刻停掉在播的
-    // 音效、之后不再播（见 soundPlayer.setSfxEnabled）
-    setSfxEnabled(!sfxEnabled);
+    // 音效、之后不再播（见 soundPlayer.setSoundEffectEnabled）
+    setSoundEffectEnabled(!soundEffectEnabled);
   }
 
   return (
@@ -105,11 +109,11 @@ export default function SoundToggles() {
       <button
         type="button"
         className={styles.toggle}
-        aria-pressed={sfxEnabled}
+        aria-pressed={soundEffectEnabled}
         aria-label="音效"
-        onClick={handleToggleSfx}
+        onClick={handleToggleSoundEffect}
       >
-        <SfxIcon enabled={sfxEnabled} />
+        <SoundEffectIcon enabled={soundEffectEnabled} />
       </button>
     </div>
   );

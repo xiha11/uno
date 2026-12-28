@@ -127,7 +127,7 @@ export interface MatchSoundsInput {
   /** 房间链路连接状态：提醒音只在已连接时响（事件音不受它限制） */
   linkState: RoomLinkState;
   /** 音效开关（#45）：关闭时输出为空（播放器侧另有门闸与停音） */
-  sfxEnabled: boolean;
+  soundEffectEnabled: boolean;
   /** 我的玩家 id：判断出牌者是我还是对手（#39 起产生视角与声像） */
   meId: string;
   /** 对局座位与出牌方向（#39 起算声像）；对局数据尚未到达时 undefined，
@@ -155,7 +155,7 @@ export interface MatchSoundsInput {
  * 事件音之后（等这一批事件音播完，见 reminderSounds）。
  */
 export function matchSounds(input: MatchSoundsInput): PendingSound[] {
-  if (!input.sfxEnabled) {
+  if (!input.soundEffectEnabled) {
     return [];
   }
   const incoming = incomingEvents(input.processedEvents, input.latestEvents);
@@ -566,7 +566,7 @@ function precededByZeroPlay(
  * 单独到达部分）：四种事件都是
  * 延迟 0、一条待播；声像照常按当事玩家的座位边（手牌轮换例外，声像交给
  * 扫动，见下），视角增益由 pendingSound 按「当事方是不是我」给定。
- * - 无牌可摸（no_draw，两堆都空）：一声干瘪的嗒，没有抽牌声。
+ * - 无牌可摸（no_draw，两堆都空）：一声干瘪的嗒，没有摸牌声。
  * - 被跳过（skipped）：只有单独到达才响——同一批里跟在出牌事件后面的并入
  *   它前面最近那条出牌的复合音（cardPlaySkip 的唰层）不另响（#40 的合成
  *   规则，只对出牌锚点成立；并入判定按「前面有没有出牌」而不是整批最后

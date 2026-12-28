@@ -59,7 +59,7 @@ function sounds(
     processedEvents,
     latestEvents,
     linkState,
-    sfxEnabled: true,
+    soundEffectEnabled: true,
     meId: "p1",
     random: NEUTRAL_RANDOM,
   });
@@ -165,7 +165,7 @@ describe("纯函数边界", () => {
       processedEvents,
       latestEvents,
       linkState: CONNECTED,
-      sfxEnabled: true,
+      soundEffectEnabled: true,
       meId: "p1",
       random: NEUTRAL_RANDOM,
     });

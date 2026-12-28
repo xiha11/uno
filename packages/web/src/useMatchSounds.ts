@@ -20,7 +20,7 @@ import { playSounds } from "./soundPlayer";
 // 音效开关（#45）从开关 store 订阅（全局设置，与开关组件同一份状态）传给
 // 纯函数：关时输出为空；从关到开时本 effect 重跑，但已处理列表已对齐到
 // 最新、输出为空，不会重播积压的对局——打开的确认音由播放器在
-// setSfxEnabled 里播，不经过这里。我的 id 与座位/方向（#39，房间页传入）
+// setSoundEffectEnabled 里播，不经过这里。我的 id 与座位/方向（#39，房间页传入）
 // 让纯函数产生视角与声像；随机源传 Math.random。
 
 export function useMatchSounds(
@@ -39,14 +39,16 @@ export function useMatchSounds(
   // 上一秒的回合计时剩余毫秒（#43 滴答用）：初值取挂载时的值，
   // 第一次运行上一秒与这一秒相同、不会滴
   const previousRemainingMsRef = useRef<number | null>(turnRemainingMs);
-  const sfxEnabled = useSoundSettingsStore((state) => state.sfxEnabled);
+  const soundEffectEnabled = useSoundSettingsStore(
+    (state) => state.soundEffectEnabled,
+  );
 
   useEffect(() => {
     const sounds = matchSounds({
       processedEvents: processedEventsRef.current,
       latestEvents: events,
       linkState,
-      sfxEnabled,
+      soundEffectEnabled,
       meId,
       matchSeats,
       previousMatch: previousMatchRef.current,
@@ -61,5 +63,13 @@ export function useMatchSounds(
     if (sounds.length > 0) {
       playSounds(sounds);
     }
-  }, [events, linkState, sfxEnabled, meId, matchSeats, match, turnRemainingMs]);
+  }, [
+    events,
+    linkState,
+    soundEffectEnabled,
+    meId,
+    matchSeats,
+    match,
+    turnRemainingMs,
+  ]);
 }

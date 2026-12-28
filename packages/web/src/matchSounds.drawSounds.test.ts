@@ -5,7 +5,7 @@ import { soundById } from "./soundCatalog";
 
 // #41 摸牌、被跳过与换牌的接缝：清单 #11–#15 在对应事件下恰好一条待播；
 // 摸牌单独到达时延迟 0、按张数展开（罚摸连响沿用 #40 的规则，封顶与锚点
-// 起点在那里测过）；摸牌堆空一声干瘪的嗒、没有抽牌声；被跳过单独到达才
+// 起点在那里测过）；摸牌堆空一声干瘪的嗒、没有摸牌声；被跳过单独到达才
 // 响、被跳过的是我按「我」的基准音量更响；换牌我是其中一方时更响；手牌
 // 轮换的声像沿出牌方向扫（正向左→右、反向右→左），与出 0 同批时并入一条
 // 复合音、一张牌落地仍只出一条待播。期望值用规格字面量（±0.6、延迟 0、
@@ -62,14 +62,14 @@ function sounds(latest: MatchEvent[], meId = "p1"): PendingSound[] {
     processedEvents: [started],
     latestEvents: [started, ...latest],
     linkState: CONNECTED,
-    sfxEnabled: true,
+    soundEffectEnabled: true,
     meId,
     random: NEUTRAL_RANDOM,
   });
 }
 
 describe("清单 #11 摸牌", () => {
-  it("摸一张：一条抽牌声，延迟 0（牌飞进手牌时响）", () => {
+  it("摸一张：一条摸牌声，延迟 0（牌飞进手牌时响）", () => {
     const result = sounds([drew("p2", 1)]);
     expect(result).toHaveLength(1);
     expect(result[0].id).toBe("cardDraw");
@@ -88,7 +88,7 @@ describe("清单 #11 摸牌", () => {
 });
 
 describe("清单 #12 摸牌堆空", () => {
-  it("无牌可摸：一条干瘪的嗒，延迟 0，且没有抽牌声", () => {
+  it("无牌可摸：一条干瘪的嗒，延迟 0，且没有摸牌声", () => {
     const result = sounds([noDraw("p2")]);
     expect(result).toHaveLength(1);
     expect(result[0].id).toBe("cardDrawEmpty");

@@ -59,7 +59,7 @@ function promptSounds(overrides?: Partial<MatchSoundsInput>): PendingSound[] {
     processedEvents: [],
     latestEvents: [],
     linkState: CONNECTED,
-    sfxEnabled: true,
+    soundEffectEnabled: true,
     meId: ME,
     random: NEUTRAL_RANDOM,
     ...overrides,

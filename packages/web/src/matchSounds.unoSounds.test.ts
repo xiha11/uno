@@ -87,7 +87,7 @@ function sounds(latest: MatchEvent[]): PendingSound[] {
     processedEvents: [started],
     latestEvents: [started, ...latest],
     linkState: CONNECTED,
-    sfxEnabled: true,
+    soundEffectEnabled: true,
     meId: "p1",
     random: NEUTRAL_RANDOM,
   });
@@ -261,7 +261,7 @@ describe("清单 #20 胜负：延迟 300 毫秒（相对最后一张牌的结束
 });
 
 describe("罚摸连响的锚点扩展：抓 UNO 成功与质疑失败之后 150 毫秒起连响", () => {
-  it("抓 UNO 成功 + 罚摸两张：蜂鸣在 0，两张抽牌 150、230（锚点延迟 0 + 150、+80）", () => {
+  it("抓 UNO 成功 + 罚摸两张：蜂鸣在 0，两张摸牌 150、230（锚点延迟 0 + 150、+80）", () => {
     const result = sounds([unoCaught("p2", "p1"), drew("p2", 2)]);
     expect(result.map((sound) => [sound.id, sound.delayMs])).toEqual([
       ["unoCaught", 0],

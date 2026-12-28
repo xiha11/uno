@@ -23,7 +23,7 @@ import { SILENCE_THRESHOLD, trimLeadingSilence } from "./trimLeadingSilence";
 // 页面不可见时不播新的音；回到前台（以及 iOS 恢复不了时的下一次点击）若
 // 上下文挂起就恢复，不主动挂起。
 //
-// 音效开关（#45）：setSfxEnabled 关闭时立刻停掉全部在播 / 已排程的音效源、
+// 音效开关（#45）：setSoundEffectEnabled 关闭时立刻停掉全部在播 / 已排程的音效源、
 // 门闸落下的（playSounds、playUiSound 都不再出声）；打开时播一声确认
 // （复用按钮按下音）。开关的持久化与界面在 soundSettingsStore / SoundToggles。
 //
@@ -38,7 +38,7 @@ import { SILENCE_THRESHOLD, trimLeadingSilence } from "./trimLeadingSilence";
 // 只放在本模块；纯函数 matchSounds 保持无状态。
 
 let context: AudioContext | undefined;
-let sfxGain: GainNode | undefined;
+let soundEffectGain: GainNode | undefined;
 let masterGain: GainNode | undefined;
 let musicGain: GainNode | undefined;
 let preloadStarted = false;
@@ -46,8 +46,8 @@ let preloadStarted = false;
 let preloadDone: Promise<void> | undefined;
 let visibilityHooked = false;
 /** 音效开关（#45）：关闭时立刻停掉在播的音效、之后不再播；初值开，
- *  真实状态由开关 store 在模块加载时用 setSfxEnabled 对齐 */
-let sfxEnabled = true;
+ *  真实状态由开关 store 在模块加载时用 setSoundEffectEnabled 对齐 */
+let soundEffectEnabled = true;
 /** 解码好的音频缓冲，按文件路径索引 */
 const buffers = new Map<string, AudioBuffer>();
 /** 加载失败的文件：本次会话不再试（下载失败本次会话安静） */
@@ -112,8 +112,8 @@ export function unlockSounds(): void {
       context = new Ctor();
       masterGain = context.createGain();
       masterGain.connect(context.destination);
-      sfxGain = context.createGain();
-      sfxGain.connect(masterGain);
+      soundEffectGain = context.createGain();
+      soundEffectGain.connect(masterGain);
       // 音乐增益线（#46）：初始 0，音量自动化全部由 musicPlayer 写
       musicGain = context.createGain();
       musicGain.gain.value = 0;
@@ -150,10 +150,10 @@ export function whenSoundsLoaded(): Promise<void> {
  */
 export function playSounds(sounds: ReadonlyArray<PendingSound>): void {
   try {
-    if (!sfxEnabled) {
+    if (!soundEffectEnabled) {
       return;
     }
-    if (context === undefined || sfxGain === undefined) {
+    if (context === undefined || soundEffectGain === undefined) {
       return;
     }
     // 页面不可见时不播新的音（回到前台由 visibilitychange 恢复）
@@ -191,7 +191,7 @@ export function playSounds(sounds: ReadonlyArray<PendingSound>): void {
  * 丰富度机制（applyRichness，与对局里的待播项同一条通路）。
  */
 export function playUiSound(id: SoundId): void {
-  if (!sfxEnabled) {
+  if (!soundEffectEnabled) {
     return;
   }
   try {
@@ -220,20 +220,20 @@ export function playUiSound(id: SoundId): void {
  * playSounds / playUiSound 都不再出声；打开——播一声确认（复用按钮按下音，
  * 不必加文件）。重复设置同值时不动（幂等，不重复播确认音）。
  */
-export function setSfxEnabled(enabled: boolean): void {
-  if (enabled === sfxEnabled) {
+export function setSoundEffectEnabled(enabled: boolean): void {
+  if (enabled === soundEffectEnabled) {
     return;
   }
-  sfxEnabled = enabled;
+  soundEffectEnabled = enabled;
   if (!enabled) {
-    stopAllSfx();
+    stopAllSoundEffects();
     return;
   }
   playUiSound("uiClick");
 }
 
 /** 停掉全部已排程 / 正在播的音效（stop 对未起声的排程同样取消它） */
-function stopAllSfx(): void {
+function stopAllSoundEffects(): void {
   for (const voice of activeVoices) {
     for (const source of voice) {
       try {
@@ -342,7 +342,7 @@ function playOne(sound: PendingSound): void {
       layers.push({ buffer, offsetMs: layer.offsetMs });
     }
     const ctx = context;
-    const gain = sfxGain;
+    const gain = soundEffectGain;
     if (ctx === undefined || gain === undefined) {
       return;
     }

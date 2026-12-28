@@ -49,7 +49,7 @@ function input(
     processedEvents,
     latestEvents,
     linkState: CONNECTED,
-    sfxEnabled: true,
+    soundEffectEnabled: true,
     meId: "p1",
     random: seededRandom(42),
     ...overrides,
