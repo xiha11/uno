@@ -69,22 +69,17 @@ export default function RoomPage() {
   }, [copyState]);
 
   // 对局音效：必须在提前返回之前调用（结算时牌桌卸载也不漏胜负同批的声音）。
-  // 我的 id 取自己房间的座位；座位与方向、对局视图与回合计时剩余毫秒
-  // （#43 提醒音的判定输入，上一份值由 hook 自己保存）都取对局数据，
-  // 对局数据未到时视图是 undefined（提醒音不产生，出牌声按对手居中处理）
-  useMatchSounds(
-    matchEvents,
+  // 我的 id 取自己房间的座位；对局视图与回合计时剩余毫秒（#43 提醒音的
+  // 判定输入，上一份值由 hook 自己保存）都取对局数据，座位与方向由纯函数
+  // 从视图推出；对局数据未到时视图是 undefined（提醒音不产生，出牌声按
+  // 对手居中处理）
+  useMatchSounds({
+    events: matchEvents,
     linkState,
-    room?.you.playerId ?? "",
-    room?.match === undefined
-      ? undefined
-      : {
-          players: room.match.players,
-          direction: room.match.direction,
-        },
-    room?.match,
+    meId: room?.you.playerId ?? "",
+    match: room?.match,
     turnRemainingMs,
-  );
+  });
   // 背景音乐（#46）：同样在提前返回之前；还没有房间时形态是 undefined（目标 0），
   // 大厅 / 对局形态进来后才开始下载音乐、淡入
   useMusic(room === undefined ? undefined : roomPageView(room));

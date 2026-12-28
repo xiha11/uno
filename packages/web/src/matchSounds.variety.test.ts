@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Card, MatchEvent, RoomLinkState } from "@uno/client-core";
 import { matchSounds, type MatchSoundsInput } from "./matchSounds";
+import type { MatchView } from "@uno/client-core";
 import { applyRichness } from "./matchSounds.variety";
 import type { PendingSound } from "./pendingSound";
 
@@ -162,24 +163,41 @@ describe("发牌声也过同一套丰富度机制", () => {
 
 // ===== 视角与声像 =====
 
-/** 三人局：我是 p1，p2 是下家（左）、p3 是上家（右） */
-const THREE_PLAYERS = {
-  players: [{ playerId: "p1" }, { playerId: "p2" }, { playerId: "p3" }],
-  direction: "forward" as const,
-};
+/** 一份可用的对局视图：座位与方向从这里取（声像换算的输入） */
+function matchView(overrides: Partial<MatchView> = {}): MatchView {
+  return {
+    phase: "awaiting_play",
+    currentPlayerId: "p2",
+    direction: "forward",
+    currentColor: "red",
+    discardTop: red5,
+    drawPileCount: 10,
+    hand: [],
+    players: [{ playerId: "p1", isAi: false, handCount: 1 }],
+    legalActions: [],
+    ...overrides,
+  };
+}
+
+/** 三人局的座位表：我是 p1，p2 是下家（左）、p3 是上家（右） */
+const THREE_PLAYERS = [
+  { playerId: "p1", isAi: false, handCount: 1 },
+  { playerId: "p2", isAi: false, handCount: 1 },
+  { playerId: "p3", isAi: false, handCount: 1 },
+];
 
 /** 出牌者同一事件、同一随机序列下「我出」与「对手出」的两条待播 */
 function myAndOpponentSound(): [PendingSound, PendingSound] {
   const mine = matchSounds(
     input([started], [started, playedBy("p1", "red-5-1")], {
       random: seededRandom(11),
-      matchSeats: THREE_PLAYERS,
+      currentMatch: matchView({ players: THREE_PLAYERS }),
     }),
   )[0];
   const opponents = matchSounds(
     input([started], [started, playedBy("p2", "red-5-1")], {
       random: seededRandom(11),
-      matchSeats: THREE_PLAYERS,
+      currentMatch: matchView({ players: THREE_PLAYERS }),
     }),
   )[0];
   return [mine, opponents];
@@ -215,12 +233,12 @@ describe("座位落边 → 声像", () => {
   it("三人局：下家（左）−0.6、上家（右）+0.6", () => {
     const fromLeft = matchSounds(
       input([started], [started, playedBy("p2", "red-5-1")], {
-        matchSeats: THREE_PLAYERS,
+        currentMatch: matchView({ players: THREE_PLAYERS }),
       }),
     )[0];
     const fromRight = matchSounds(
       input([started], [started, playedBy("p3", "red-5-1")], {
-        matchSeats: THREE_PLAYERS,
+        currentMatch: matchView({ players: THREE_PLAYERS }),
       }),
     )[0];
     expect(fromLeft.pan).toBe(-0.6);
@@ -230,10 +248,12 @@ describe("座位落边 → 声像", () => {
   it("两人局：对手在对面（上），居中 0", () => {
     const sounds = matchSounds(
       input([started], [started, playedBy("p2", "red-5-1")], {
-        matchSeats: {
-          players: [{ playerId: "p1" }, { playerId: "p2" }],
-          direction: "forward",
-        },
+        currentMatch: matchView({
+          players: [
+            { playerId: "p1", isAi: false, handCount: 1 },
+            { playerId: "p2", isAi: false, handCount: 1 },
+          ],
+        }),
       }),
     );
     expect(sounds[0].pan).toBe(0);
@@ -243,16 +263,19 @@ describe("座位落边 → 声像", () => {
   it("方向反转（backward）后落边镜像：下家落到右边 +0.6", () => {
     const sounds = matchSounds(
       input([started], [started, playedBy("p2", "red-5-1")], {
-        matchSeats: { players: THREE_PLAYERS.players, direction: "backward" },
+        currentMatch: matchView({
+          players: THREE_PLAYERS,
+          direction: "backward",
+        }),
       }),
     );
     expect(sounds[0].pan).toBe(0.6);
   });
 
-  it("对局数据尚未到达（matchSeats undefined）：对手出牌照响、居中", () => {
+  it("对局数据尚未到达（currentMatch undefined）：对手出牌照响、居中", () => {
     const sounds = matchSounds(
       input([started], [started, playedBy("p2", "red-5-1")], {
-        matchSeats: undefined,
+        currentMatch: undefined,
       }),
     );
     expect(sounds).toHaveLength(1);

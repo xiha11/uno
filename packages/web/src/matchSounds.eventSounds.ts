@@ -55,8 +55,9 @@ const SEAT_PAN_LEFT = -0.6;
 /** 座位落在右边的声像（规格 +0.6；上边与我居中 0） */
 const SEAT_PAN_RIGHT = 0.6;
 
-/** 对局座位与出牌方向：声像换算的输入（match 视图的 players 与 direction） */
-export interface MatchSeats {
+/** 对局座位与出牌方向：声像换算的输入（match 视图的 players 与 direction，
+ * 由入口从 currentMatch 推出，不另收一份座位参数） */
+interface MatchSeats {
   /** 全部座位（含我，按出牌顺序；只需 playerId，MatchSeat 可直接赋值） */
   players: ReadonlyArray<{ playerId: string }>;
   /** 当前出牌方向（座位落槽顺序随方向镜像） */

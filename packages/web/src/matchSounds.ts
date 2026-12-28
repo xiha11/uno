@@ -1,6 +1,6 @@
 import type { MatchEvent, MatchView, RoomLinkState } from "@uno/client-core";
 import { incomingEvents } from "./matchAnimations";
-import { eventBatchSounds, type MatchSeats } from "./matchSounds.eventSounds";
+import { eventBatchSounds } from "./matchSounds.eventSounds";
 import { promptSounds } from "./matchSounds.prompts";
 import type { PendingSound } from "./pendingSound";
 
@@ -31,14 +31,12 @@ export interface MatchSoundsInput {
   soundEffectEnabled: boolean;
   /** 我的玩家 id：判断出牌者是我还是对手（#39 起产生视角与声像） */
   meId: string;
-  /** 对局座位与出牌方向（#39 起算声像）；对局数据尚未到达时 undefined，
-   *  此时对手的出牌声照响、按居中处理 */
-  matchSeats?: MatchSeats | undefined;
   /** 上一份对局视图（#43）：提醒音靠比较前后两份视图判定；挂载后第一次
    *  是 undefined——判定时「以前不是我 / 没有这个机会」处理（开局第一手
    *  轮到我也要响），对局数据尚未到达时与 currentMatch 一起为 undefined */
   previousMatch?: MatchView | undefined;
-  /** 这一份对局视图（#43）；对局数据尚未到达时 undefined，此时不产生提醒 */
+  /** 这一份对局视图（#43）；对局数据尚未到达时 undefined，此时不产生提醒、
+   *  事件音按居中处理（座位与方向从它的 players 与 direction 取，#39） */
   currentMatch?: MatchView | undefined;
   /** 上一秒的回合计时剩余毫秒（#43）：滴答按「秒数每减 1」判定；尚无
    *  上一次值（挂载后第一次）或不计时（null）时不产生滴答 */
@@ -60,10 +58,19 @@ export function matchSounds(input: MatchSoundsInput): PendingSound[] {
     return [];
   }
   const incoming = incomingEvents(input.processedEvents, input.latestEvents);
+  // 座位与出牌方向从对局视图取（视图的 players 与 direction 就是声像换算
+  // 要的全部信息）；对局数据尚未到达时 undefined，对手的出牌声照响、按居中
+  const matchSeats =
+    input.currentMatch === undefined
+      ? undefined
+      : {
+          players: input.currentMatch.players,
+          direction: input.currentMatch.direction,
+        };
   const eventSounds = eventBatchSounds(
     incoming,
     input.meId,
-    input.matchSeats,
+    matchSeats,
     input.random,
   );
   return [...eventSounds, ...promptSounds(input, eventSounds, incoming)];
