@@ -19,14 +19,13 @@ export interface PendingSound {
   /** 声像：−1 左 … 0 居中 … +1 右（#39 起按座位边产生） */
   pan: number;
   /**
-   * 声像扫动的起点与终点（#41 清单 15 手牌轮换）：两个都给出时，播放器在
-   * 整条音效的时长内把立体声声像从 panFrom 线性扫到 panTo（
+   * 声像扫动的起点与终点（#41 清单 15 手牌轮换）：给出时，播放器在整条
+   * 音效的时长内把立体声声像从 panSweep.from 线性扫到 panSweep.to（
    * StereoPannerNode.pan 的线性斜坡），pan 字段不再参与（留给不支持扫动
-   * 的场合作静态回退值）；缺省时声像恒为 pan 不扫动。两个成对使用，
-   * 只给其一按不扫处理。
+   * 的场合作静态回退值）；缺省时声像恒为 pan 不扫动。起点与终点成对出现
+   * 在同一个对象里，不存在只给其一的状态。
    */
-  panFrom?: number;
-  panTo?: number;
+  panSweep?: { from: number; to: number };
   /** 音量偏移（dB；#39 起含视角基准与随机抖动 ±1.5dB） */
   volumeDb: number;
   /** 出牌者是不是我（播放器据此决定要不要低通；开局发牌按「我」处理） */
@@ -55,13 +54,13 @@ export interface PendingSoundSpec {
   /** 音量偏移（dB；缺省按视角基准） */
   volumeDb?: number;
   /** 扫声像（成对给出起点与终点；缺省不扫） */
-  sweep?: { panFrom: number; panTo: number };
+  sweep?: { from: number; to: number };
 }
 
 /**
  * 一条基准待播项：延迟、声像、视角由规则给定；规则自己定的音高偏移（#40 的
  * 叠加升半音）从 pitchSemitones 进，applyRichness 在它之上再叠 ±4% 抖动；
- * 扫声像（#41 清单 15）由 sweep 成对给出（panFrom/panTo，播放器按条目时长
+ * 扫声像（#41 清单 15）由 sweep 成对给出（panSweep，播放器按条目时长
  * 排线性斜坡）；变体、音量抖动交给 applyRichness。
  */
 export function pendingSound(spec: PendingSoundSpec): PendingSound {
@@ -72,8 +71,7 @@ export function pendingSound(spec: PendingSoundSpec): PendingSound {
     variantIndex: 0,
     pitchSemitones: spec.pitchSemitones ?? 0,
     pan: spec.pan,
-    panFrom: spec.sweep?.panFrom,
-    panTo: spec.sweep?.panTo,
+    panSweep: spec.sweep,
     volumeDb:
       spec.volumeDb ?? (spec.fromMe ? ME_VOLUME_DB : OPPONENT_VOLUME_DB),
     fromMe: spec.fromMe,

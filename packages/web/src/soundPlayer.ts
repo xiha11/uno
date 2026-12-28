@@ -430,14 +430,14 @@ function playOne(sound: PendingSound): void {
       head = lowpass;
     }
     // 声像：没有立体声声像节点（老 Safari）就居中，不另写兜底。
-    // panFrom/panTo 成对给出时（#41 清单 15 手牌轮换）在整条时长内从
-    // panFrom 线性扫到 panTo；否则恒为 pan 不扫动
+    // panSweep 给出时（#41 清单 15 手牌轮换）在整条时长内从 from
+    // 线性扫到 to；否则恒为 pan 不扫动
     if (typeof ctx.createStereoPanner === "function") {
       const panner = ctx.createStereoPanner();
-      if (sound.panFrom !== undefined && sound.panTo !== undefined) {
-        panner.pan.setValueAtTime(sound.panFrom, startAt);
+      if (sound.panSweep !== undefined) {
+        panner.pan.setValueAtTime(sound.panSweep.from, startAt);
         panner.pan.linearRampToValueAtTime(
-          sound.panTo,
+          sound.panSweep.to,
           startAt + entry.durationMs / 1000,
         );
       } else {

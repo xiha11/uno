@@ -475,13 +475,10 @@ function resultSounds(
  * durationMs 排线性斜坡。#39 的「按座位边定声像」对这条不适用——它的
  * 声像由出牌方向决定。
  */
-function rotationSweep(direction: PlayDirection): {
-  panFrom: number;
-  panTo: number;
-} {
+function rotationSweep(direction: PlayDirection): { from: number; to: number } {
   return direction === "forward"
-    ? { panFrom: SEAT_PAN_LEFT, panTo: SEAT_PAN_RIGHT }
-    : { panFrom: SEAT_PAN_RIGHT, panTo: SEAT_PAN_LEFT };
+    ? { from: SEAT_PAN_LEFT, to: SEAT_PAN_RIGHT }
+    : { from: SEAT_PAN_RIGHT, to: SEAT_PAN_LEFT };
 }
 
 /**

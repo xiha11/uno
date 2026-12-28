@@ -146,16 +146,14 @@ describe("清单 #15 手牌轮换（单独到达）", () => {
     expect(result).toHaveLength(1);
     expect(result[0].id).toBe("handsRotated");
     expect(result[0].delayMs).toBe(0);
-    expect(result[0].panFrom).toBe(-0.6);
-    expect(result[0].panTo).toBe(0.6);
+    expect(result[0].panSweep).toEqual({ from: -0.6, to: 0.6 });
     expect(result[0].duckMusic).toBe(false);
   });
 
   it("反向轮换的扫向相反：从右扫到左（+0.6 → −0.6）", () => {
     const result = sounds([handsRotated("backward")]);
     expect(result).toHaveLength(1);
-    expect(result[0].panFrom).toBe(0.6);
-    expect(result[0].panTo).toBe(-0.6);
+    expect(result[0].panSweep).toEqual({ from: 0.6, to: -0.6 });
   });
 });
 
@@ -165,23 +163,20 @@ describe("清单 #15 手牌轮换（与出 0 同批）", () => {
     expect(result).toHaveLength(1);
     expect(result[0].id).toBe("cardPlayRotate");
     expect(result[0].delayMs).toBe(400);
-    expect(result[0].panFrom).toBe(-0.6);
-    expect(result[0].panTo).toBe(0.6);
+    expect(result[0].panSweep).toEqual({ from: -0.6, to: 0.6 });
   });
 
   it("反向出 0：复合音的扫向相反", () => {
     const result = sounds([played("p1", red0), handsRotated("backward")]);
     expect(result).toHaveLength(1);
-    expect(result[0].panFrom).toBe(0.6);
-    expect(result[0].panTo).toBe(-0.6);
+    expect(result[0].panSweep).toEqual({ from: 0.6, to: -0.6 });
   });
 
   it("未开 7/0 房规：出数字 0 只有拍落，没有轮换复合音", () => {
     const result = sounds([played("p1", red0)]);
     expect(result).toHaveLength(1);
     expect(result[0].id).toBe("cardPlayNumber");
-    expect(result[0].panFrom).toBeUndefined();
-    expect(result[0].panTo).toBeUndefined();
+    expect(result[0].panSweep).toBeUndefined();
   });
 });
 
