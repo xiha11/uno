@@ -53,6 +53,22 @@
 - prompt-tick-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`tick_001.ogg`（整段；回合计时滴答，最后 3 秒的「变尖」由规则升调 +5 半音，同一组文件，变体 1）
 - prompt-tick-2.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`tick_002.ogg`（整段；回合计时滴答的变体 2）
 
+以上之外，以下为指定颜色、质疑、报抓 UNO 与胜负（issue #42，清单 10、16–20）的文件，来自 interface-sounds、digital-audio 与 music-jingles 包；裁剪点按 silencedetect（−30dB/−20dB）实测的有声段收紧（报 UNO 的两声用 atempo 收紧时长、不升调），除胜负外都裁到 0.6 秒以内：
+
+- color-chime-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`confirmation_002.ogg`（取有声段 0–0.43 秒、尾部淡出；指定颜色的「叮咚」，四色四音靠规则升调，变体 1）
+- color-chime-2.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`confirmation_003.ogg`（取有声段 0–0.27 秒、尾部淡出；指定颜色的变体 2）
+- challenge-dong.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`bong_001.ogg`（整段 0.12 秒；质疑的发起「咚」，也是成功 / 失败复合音的第一层，三个条目复用这一个文件）
+- challenge-bright.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`powerUp8.ogg`（跳过开头静音 0.13 秒、取 0.28 秒、尾部淡出；质疑成功的明亮层）
+- challenge-low.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`error_003.ogg`（取有声段 0–0.27 秒、尾部淡出；质疑失败的低沉层）
+- uno-call-1.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`zapTwoTone.ogg`（跳过开头静音 0.12 秒、取两声到 0.90 秒，atempo 2.0 收紧到约 0.45 秒、尾部淡出；报 UNO 的两声上扬，变体 1）
+- uno-call-2.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`zapTwoTone2.ogg`（跳过开头静音 0.08 秒、取两声到 0.82 秒，atempo 1.9 收紧、尾部淡出；报 UNO 的变体 2）
+- uno-caught-1.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`zap1.ogg`（跳过开头静音 0.10 秒、取 0.26 秒、尾部淡出；抓 UNO 成功的蜂鸣，被罚的是我时由规则升调 +7 半音变刺耳（同一组文件），变体 1）
+- uno-caught-2.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`zap2.ogg`（跳过开头静音 0.06 秒、取 0.26 秒、尾部淡出；抓 UNO 成功的变体 2）
+- uno-miss-1.mp3 — https://kenney.nl/assets/interface-sounds — CC0 — 原始文件：`minimize_004.ogg`（取有声段 0–0.36 秒、尾部淡出；抓 UNO 失败的扑空滑音，变体 1）
+- uno-miss-2.mp3 — https://kenney.nl/assets/digital-audio — CC0 — 原始文件：`phaserDown3.ogg`（跳过开头静音 0.08 秒、取 0.36 秒、尾部淡出；抓 UNO 失败的变体 2）
+- match-won.mp3 — https://kenney.nl/assets/music-jingles — CC0 — 原始文件：`Pizzicato jingles/jingles_PIZZI07.ogg`（整段 1.32 秒、尾部淡出；我赢的短胜利旋律）
+- match-lost.mp3 — https://kenney.nl/assets/music-jingles — CC0 — 原始文件：`Steel jingles/jingles_STEEL13.ogg`（整段 1.05 秒、尾部淡出；我输的低回收尾）
+
 # 背景音乐来源与许可（issue #46）
 
 背景音乐候选全部来自 [OpenGameArt](https://opengameart.org) 的 CC0 曲目（可自由使用、修改、分发，无需署名；本文件仅为记录来源）。仓库里只放曲表选定的一首（`music/two-left-socks.mp3`），其余候选不进仓库。

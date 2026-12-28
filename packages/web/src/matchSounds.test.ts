@@ -126,9 +126,9 @@ describe("已处理列表与重播", () => {
 });
 
 describe("不在清单里的事件暂不产生待播（对应票再加）", () => {
-  it("质疑、胜负不产生待播（#42 补；被跳过单独到达的待播 #41 已加）", () => {
-    expect(sounds([started], [started, challenged])).toEqual([]);
-    expect(sounds([started], [started, finished])).toEqual([]);
+  it("质疑、胜负的待播在 #42 落地（各一条；细则见 matchSounds.unoSounds.test.ts）", () => {
+    expect(sounds([started], [started, challenged])).toHaveLength(1);
+    expect(sounds([started], [started, finished])).toHaveLength(1);
   });
 
   // 非数字牌的出牌（跳过、反转、+2、万能、+4）的待播在 #40 落地，

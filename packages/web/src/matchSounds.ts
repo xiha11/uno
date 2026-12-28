@@ -1,5 +1,6 @@
 import type {
   Card,
+  Color,
   MatchEvent,
   MatchView,
   PlayDirection,
@@ -27,11 +28,12 @@ import { turnTimer } from "./turnTimer";
 // 输出按播放顺序排列。同一批事件的合成规则（出牌是锚点、摸牌并响、胜负
 // 延迟等）随对应票在这里落地：含开局事件的一批只响发牌声（清单 #1 的
 // 触发，首张的效果事件并入发牌声）；出牌按牌种选复合音（清单 #2–#8，
-// #40），罚摸在锚点之后连响（#40），摸牌堆空、被跳过、换牌与手牌轮换的
-// 单独到达（清单 #12–#15，#41）。事件音分「事件批次」与「提醒音」
-// 两块：提醒音（#43）没有对应事件、靠比较前后两份视图判定，排在事件音
-// 之后。跨调度的状态（两批最小间隔、同时发声上限）不在这——都在
-// soundPlayer.ts，本模块保持无状态。
+// #40），罚摸在锚点之后连响（#40；#42 把质疑失败与抓 UNO 成功也算锚点），
+// 摸牌堆空、被跳过、换牌与手牌轮换的单独到达（清单 #12–#15，#41），指定
+// 颜色、质疑、报抓 UNO 与胜负（清单 #10、#16–#20，#42）。事件音分「事件
+// 批次」与「提醒音」两块：提醒音（#43）没有对应事件、靠比较前后两份视图
+// 判定，排在事件音之后。跨调度的状态（两批最小间隔、同时发声上限）不在
+// 这——都在 soundPlayer.ts，本模块保持无状态。
 
 /**
  * 出牌音的落定延迟：新顶牌滑入弃牌堆的动画 0.4 秒（CenterTable.module.css
@@ -49,6 +51,21 @@ const DRAW_CLICK_GAP_MS = 80;
 const MAX_DRAW_CLICKS = 8;
 /** 叠加音高的封顶（半音数）：累计张数再多也不再升 */
 const STACK_PITCH_CAP_SEMITONES = 12;
+
+// 指定颜色、质疑、报抓 UNO 与胜负的界（#42；规格「音效清单」A 表 10、16–20）
+/** 四种颜色的指定颜色音高（半音数，红最低蓝最高）：同一组叮咚文件，间隔
+ * 2 半音，远大于丰富度的 ±4%（≈0.68 半音）抖动，四色听得出差别 */
+const COLOR_PITCH_SEMITONES: Record<Color, number> = {
+  red: 0,
+  yellow: 2,
+  green: 4,
+  blue: 6,
+};
+/** 抓 UNO 被罚的是我时的升调（「刺耳」，同一组蜂鸣文件；照滴答「变尖」
+ * +5 半音的做法，规则给定的偏移在抖动之上叠加、不会被抖动抹掉） */
+export const UNO_CAUGHT_HARSH_PITCH_SEMITONES = 7;
+/** 胜负音相对这批事件音最晚结束时刻的延迟（最后那张牌的声音之后 300 毫秒） */
+export const RESULT_DELAY_MS = 300;
 
 /** 音高抖动幅度：规格的 ±4% 频率比换算成半音数 12·log2(1.04) ≈ 0.679 */
 export const PITCH_JITTER_SEMITONES = 0.679;
@@ -197,18 +214,25 @@ function seatPanFor(
 /**
  * 事件音：一批刚到的事件 → 待播列表（按事件顺序）；变体与抖动在这统一过。
  *
- * 同一批事件的合成规则（规格「同一批事件的合成规则」，#40、#41 落地的部分）：
- * - 出牌事件是锚点。同一批里跟在锚点后面的 skipped、direction_reversed、
- *   hands_rotated 不各响各的——skipped、direction_reversed 的声音就是
- *   锚点复合音里的点缀层；出数字 0 时 hands_rotated 并成一条轮换复合音
- *   （#41），单独到达的 hands_rotated 与 skipped 见 drawSkipSwapSounds。
+ * 同一批事件的合成规则（规格「同一批事件的合成规则」，#40、#41、#42 落地的部分）：
+ * - 锚点事件：出牌（延迟 400，等落定动画）、质疑失败的 challenged 与
+ *   uno_caught（延迟 0，不落牌立即响；#42 的锚点扩展）。同一批里跟在
+ *   锚点后面的 skipped、direction_reversed、hands_rotated 不各响各的——
+ *   skipped、direction_reversed 并进出牌锚点的复合音（见 drawSkipSwapSounds，
+ *   只对出牌锚点成立；质疑失败 / 抓 UNO 的复合音里没有唰层，被跳过照旧
+ *   单独响）；出数字 0 时 hands_rotated 并成一条轮换复合音（#41）。
  * - 罚摸连响：同一批里跟在锚点后面的 drew 事件，在锚点的排程时刻之后
- *   150 毫秒起连响（锚点延迟 400 → 550 起），每张一下、间隔 80 毫秒、
- *   一批之内封顶 8 下。锚点 = 这批里最后一条出牌事件；锚点之前到达的
- *   drew（比如摸完立刻打出、两个动作的批次并到一起送达）与没有锚点时
- *   单独到达的 drew 一样从延迟 0 起响——摸牌音在牌飞进手牌时响。每条
- *   drew 按 count 展开，count 大于 1 就是连续几下（间隔同为 80 毫秒）。
- * - 含开局事件的一批只响发牌声（上面已有）；胜负事件的 300 毫秒留给 #42。
+ *   150 毫秒起连响（出牌锚点 400+150=550 起；抓 UNO 成功、质疑失败
+ *   150 起），每张一下、间隔 80 毫秒、一批之内封顶 8 下。锚点 = 这批里
+ *   最后一条锚点事件；锚点之前到达的 drew（比如摸完立刻打出、两个动作的
+ *   批次并到一起送达）与没有锚点时单独到达的 drew 一样从延迟 0 起响——
+ *   摸牌音在牌飞进手牌时响。每条 drew 按 count 展开，count 大于 1 就是
+ *   连续几下（间隔同为 80 毫秒）。
+ * - 指定颜色、质疑、报抓 UNO（#42 清单 #10、#16–#19）：延迟 0 一条待播；
+ *   wild_draw_four_returned 不另响。
+ * - 含开局事件的一批只响发牌声（上面已有）；胜负（清单 #20）与最后那张
+ *   牌同一批到达，延迟 = 这批事件音最晚结束时刻 + 300 毫秒（见
+ *   resultSounds），排在全部事件音之后。
  */
 function eventBatchSounds(
   batch: ReadonlyArray<MatchEvent>,
@@ -225,11 +249,28 @@ function eventBatchSounds(
     return [applyRichness(pendingSound("cardDeal", 0, true, 0), random)];
   }
   const sounds: PendingSound[] = [];
-  // 出牌事件是锚点：按牌种选复合音，带 stacked 的走叠加条目并按累计要摸
-  // 张数升半音；锚点取这批里最后一条出牌事件。数字 0 与同批跟在后面的
-  // 手牌轮换并成一条轮换复合音（#41 清单 #15，一张牌落地仍只出一条待播），
-  // 声像由方向决定，#39 的座位边对这条不适用
+  // 锚点预扫：出牌（延迟 400）、质疑失败的 challenged 与 uno_caught（延迟
+  // 0）都是锚点，取这批里最后一条；出牌锚点的下标另记一份——被跳过的
+  // 并入只对出牌锚点成立（质疑失败 / 抓 UNO 复合音里没有唰层，见上）
   let anchorIndex = -1;
+  let anchorDelayMs = 0;
+  let playedAnchorIndex = -1;
+  for (const [index, event] of batch.entries()) {
+    if (event.type === "played") {
+      anchorIndex = index;
+      anchorDelayMs = PLAYED_LAND_DELAY_MS;
+      playedAnchorIndex = index;
+    } else if (
+      (event.type === "challenged" && !event.success) ||
+      event.type === "uno_caught"
+    ) {
+      anchorIndex = index;
+      anchorDelayMs = 0;
+    }
+  }
+  // 出牌：按牌种选复合音，带 stacked 的走叠加条目并按累计要摸张数升半音。
+  // 数字 0 与同批跟在后面的手牌轮换并成一条轮换复合音（#41 清单 #15，
+  // 一张牌落地仍只出一条待播），声像由方向决定，#39 的座位边对这条不适用
   for (const [index, event] of batch.entries()) {
     if (event.type !== "played") {
       continue;
@@ -271,8 +312,9 @@ function eventBatchSounds(
         ),
       );
     }
-    anchorIndex = index;
   }
+  // 指定颜色、质疑、报抓 UNO（#42，清单 #10、#16–#19）
+  sounds.push(...colorUnoSounds(batch, meId, matchSeats, random));
   // 罚摸连响：锚点之后的 drew 从锚点排程时刻 +150ms 起每 80ms 一下（一批
   // 封顶 8 下）；锚点之前或没有锚点的 drew 延迟 0，按 count 展开
   let scheduledClicks = 0;
@@ -288,7 +330,7 @@ function eventBatchSounds(
       : event.count;
     for (let n = 0; n < clicks; n += 1) {
       const delayMs = afterAnchor
-        ? PLAYED_LAND_DELAY_MS +
+        ? anchorDelayMs +
           ANCHOR_DRAW_GAP_MS +
           (scheduledClicks + n) * DRAW_CLICK_GAP_MS
         : n * DRAW_CLICK_GAP_MS;
@@ -300,9 +342,140 @@ function eventBatchSounds(
   }
   // 摸牌堆空、被跳过（单独到达）与换牌、手牌轮换（#41，清单 #12–#15）
   sounds.push(
-    ...drawSkipSwapSounds(batch, anchorIndex, meId, matchSeats, random),
+    ...drawSkipSwapSounds(batch, playedAnchorIndex, meId, matchSeats, random),
   );
+  // 胜负（#42 清单 #20）：要等全部事件音算完才知道最晚结束时刻，排最后
+  sounds.push(...resultSounds(batch, sounds, meId, random));
   return sounds;
+}
+
+/**
+ * 指定颜色、质疑、报抓 UNO（#42，清单 #10、#16–#19）：延迟 0、各一条待播。
+ * - 指定颜色（color_chosen）：四种颜色固定四个音（COLOR_PITCH_SEMITONES，
+ *   红 0 黄 2 绿 4 蓝 6），对手指定时同样响——视角与声像照 #39（我的基准
+ *   更响、对手按座位边）。
+ * - 质疑（challenged，一个事件同时带发起与结果）：按 success 选条目——
+ *   成功「咚 + 明亮」、失败「咚 + 低沉」；我是当事一方（challengerId 或
+ *   accusedId 是我）时按我的基准更响（照 #41 换牌的写法：任何一方都算），
+ *   声像取发起者（质疑是发起者的动作）的座位边。wild_draw_four_returned
+ *   不另响（质疑成功复合音之后 +4 收回是结算的细目）。
+ * - 报 UNO（uno_called）：两声上扬，谁的都响。
+ * - 抓 UNO 成功（uno_caught，playerId 是被罚的人）：蜂鸣；被罚的是我时
+ *   升调变刺耳（UNO_CAUGHT_HARSH_PITCH_SEMITONES）；抓的人和被罚的人都算
+ *   当事一方（fromMe 照换牌：任何一方都按我的基准），声像取被罚者的座位边
+ *   ——跟在他后面的罚摸连响同向，听得出是谁在被罚。
+ * - 抓 UNO 失败（uno_catch_failed，byPlayerId 是抓错的人）：扑空的滑音；
+ *   抓错的是我时按我的基准更响，声像取抓错者的座位边（扑空是他的动作）。
+ */
+function colorUnoSounds(
+  batch: ReadonlyArray<MatchEvent>,
+  meId: string,
+  matchSeats: MatchSeats | undefined,
+  random: () => number,
+): PendingSound[] {
+  const sounds: PendingSound[] = [];
+  for (const event of batch) {
+    if (event.type === "color_chosen") {
+      const fromMe = event.playerId === meId;
+      const pan = fromMe ? 0 : seatPanFor(matchSeats, meId, event.playerId);
+      sounds.push(
+        applyRichness(
+          pendingSound(
+            "colorChosen",
+            0,
+            fromMe,
+            pan,
+            COLOR_PITCH_SEMITONES[event.color],
+          ),
+          random,
+        ),
+      );
+      continue;
+    }
+    if (event.type === "challenged") {
+      const fromMe = event.challengerId === meId || event.accusedId === meId;
+      const pan = seatPanFor(matchSeats, meId, event.challengerId);
+      sounds.push(
+        applyRichness(
+          pendingSound(
+            event.success ? "challengeSuccess" : "challengeFailed",
+            0,
+            fromMe,
+            pan,
+          ),
+          random,
+        ),
+      );
+      continue;
+    }
+    if (event.type === "uno_called") {
+      const fromMe = event.playerId === meId;
+      const pan = fromMe ? 0 : seatPanFor(matchSeats, meId, event.playerId);
+      sounds.push(
+        applyRichness(pendingSound("unoCalled", 0, fromMe, pan), random),
+      );
+      continue;
+    }
+    if (event.type === "uno_caught") {
+      const punishedIsMe = event.playerId === meId;
+      const fromMe = punishedIsMe || event.byPlayerId === meId;
+      const pan = punishedIsMe
+        ? 0
+        : seatPanFor(matchSeats, meId, event.playerId);
+      sounds.push(
+        applyRichness(
+          pendingSound(
+            "unoCaught",
+            0,
+            fromMe,
+            pan,
+            punishedIsMe ? UNO_CAUGHT_HARSH_PITCH_SEMITONES : 0,
+          ),
+          random,
+        ),
+      );
+      continue;
+    }
+    if (event.type === "uno_catch_failed") {
+      const fromMe = event.byPlayerId === meId;
+      const pan = fromMe ? 0 : seatPanFor(matchSeats, meId, event.byPlayerId);
+      sounds.push(
+        applyRichness(pendingSound("unoCatchFailed", 0, fromMe, pan), random),
+      );
+    }
+  }
+  return sounds;
+}
+
+/**
+ * 胜负（#42，清单 #20）：与最后一张牌的出牌事件同一批到达（质疑失败摸完
+ * 也可能直接终局），hook 挂在房间页所以牌桌卸载也照样响。延迟 = 这批事件
+ * 音最晚结束的时刻 + 300 毫秒（「最后那张牌的声音之后约 300 毫秒」）；这批
+ * 没有别的事件音时就是 300。我赢选 matchWon（短胜利旋律）、我输选
+ * matchLost（低回的收尾）——对局结果永远是听者自己的事，两条都按「我」
+ * 处理（全音量、居中、不低通）。结算页此后不再有事件，安静。
+ */
+function resultSounds(
+  batch: ReadonlyArray<MatchEvent>,
+  eventSounds: ReadonlyArray<PendingSound>,
+  meId: string,
+  random: () => number,
+): PendingSound[] {
+  const finished = batch.find((event) => event.type === "finished");
+  if (finished === undefined || finished.type !== "finished") {
+    return [];
+  }
+  return [
+    applyRichness(
+      pendingSound(
+        finished.winnerId === meId ? "matchWon" : "matchLost",
+        eventBatchEndMs(eventSounds) + RESULT_DELAY_MS,
+        true,
+        0,
+      ),
+      random,
+    ),
+  ];
 }
 
 /**
@@ -368,9 +541,11 @@ function precededByZeroPlay(
  * 扫动，见下），视角增益由 pendingSound 按「当事方是不是我」给定。
  * - 无牌可摸（no_draw，两堆都空）：一声干瘪的嗒，没有抽牌声。
  * - 被跳过（skipped）：只有单独到达才响——同一批里跟在出牌锚点后面的并入
- *   锚点复合音（cardPlaySkip 的唰层）不另响（#40 的合成规则）；锚点之前
- *   到达或没有锚点的（接受摸牌后失去回合、质疑失败、跳牌房规下效果在响应
- *   窗口关闭时结算）单独响「噗加闷响」，被跳过的是我时按我的基准更响。
+ *   锚点复合音（cardPlaySkip 的唰层）不另响（#40 的合成规则，只对出牌
+ *   锚点成立）；出牌锚点之前到达或没有出牌锚点的（接受摸牌后失去回合、
+ *   质疑失败——#42 起质疑失败虽是罚摸连响的锚点，但它的复合音里没有唰层，
+ *   被跳过照旧单独响、跳牌房规下效果在响应窗口关闭时结算）单独响「噗加
+ *   闷响」，被跳过的是我时按我的基准更响。
  * - 换牌（hands_swapped，打出 7 选定对象后到达，与出牌不在同一批）：对调
  *   的两声咻；playerId 是打出 7 的人、targetPlayerId 是对象，我是其中
  *   任何一方都按我的基准更响。
@@ -381,7 +556,7 @@ function precededByZeroPlay(
  */
 function drawSkipSwapSounds(
   batch: ReadonlyArray<MatchEvent>,
-  anchorIndex: number,
+  playedAnchorIndex: number,
   meId: string,
   matchSeats: MatchSeats | undefined,
   random: () => number,
@@ -397,8 +572,8 @@ function drawSkipSwapSounds(
       continue;
     }
     if (event.type === "skipped") {
-      // 跟在锚点后面的被跳过并入锚点复合音，不另响
-      if (anchorIndex >= 0 && index > anchorIndex) {
+      // 跟在出牌锚点后面的被跳过并入锚点复合音，不另响
+      if (playedAnchorIndex >= 0 && index > playedAnchorIndex) {
         continue;
       }
       const fromMe = event.playerId === meId;

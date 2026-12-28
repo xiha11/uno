@@ -25,6 +25,15 @@ export type SoundId =
   | "handsSwapped"
   | "handsRotated"
   | "cardPlayRotate"
+  | "colorChosen"
+  | "challengeStarted"
+  | "challengeSuccess"
+  | "challengeFailed"
+  | "unoCalled"
+  | "unoCaught"
+  | "unoCatchFailed"
+  | "matchWon"
+  | "matchLost"
   | "promptMyTurn"
   | "promptDrawTargeted"
   | "promptCallUno"
@@ -405,6 +414,132 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
     ],
     durationMs: 470,
     duckMusic: false,
+  },
+  // 指定颜色、质疑、报抓 UNO 与胜负（#42，清单 #10、#16–#20）：全部压低
+  // 音乐（规格「压低」名单里的质疑、报 UNO、抓 UNO 与胜负旋律，指定颜色
+  // 按本票约定一并压低）。指定颜色四种颜色固定四个音——同一组文件、音高
+  // 由 matchSounds 按颜色给（红 0、黄 2、绿 4、蓝 6，间隔远大于 ±4% 抖动）。
+  // 质疑一个事件同时带发起与结果，做成复合音：咚是第一层，成败各补一层
+  // （明亮 / 低沉）；发起那条「咚」单独成条目供试听路由列行，对局里不单独
+  // 播，三条目编号都是 16。抓 UNO 成功与质疑失败是罚摸连响的锚点（#42 的
+  // 锚点扩展，规则在 matchSounds）。时长取转码后 MP3 的实际时长（含编码
+  // 预填充），复合音含层偏移取最晚一层的结尾。
+  {
+    id: "colorChosen",
+    number: 10,
+    moment: "指定颜色",
+    trigger:
+      "指定颜色事件（万能牌 / +4 选定颜色后）：一声叮咚，四种颜色固定四个音（红 0、黄 2、绿 4、蓝 6 半音，红最低蓝最高）；对手指定时同样响",
+    variants: [
+      { layers: [{ file: "/sounds/color-chime-1.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/color-chime-2.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 500,
+    duckMusic: true,
+  },
+  {
+    id: "challengeStarted",
+    number: 16,
+    moment: "质疑（发起）",
+    trigger:
+      "质疑事件的发起「咚」（对局里不单独播——成败复合音的第一层就是它；此条目供试听路由列行）",
+    variants: [
+      { layers: [{ file: "/sounds/challenge-dong.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 180,
+    duckMusic: true,
+  },
+  {
+    id: "challengeSuccess",
+    number: 16,
+    moment: "质疑（成功）",
+    trigger:
+      "质疑事件且 success 为真：咚 + 明亮一层；同批的 wild_draw_four_returned 不另响",
+    variants: [
+      {
+        layers: [
+          { file: "/sounds/challenge-dong.mp3", offsetMs: 0 },
+          { file: "/sounds/challenge-bright.mp3", offsetMs: 100 },
+        ],
+      },
+    ],
+    durationMs: 410,
+    duckMusic: true,
+  },
+  {
+    id: "challengeFailed",
+    number: 16,
+    moment: "质疑（失败）",
+    trigger:
+      "质疑事件且 success 为假：咚 + 低沉一层；质疑失败是罚摸连响的锚点，同批跟在后面的摸牌在 150 毫秒后起连响",
+    variants: [
+      {
+        layers: [
+          { file: "/sounds/challenge-dong.mp3", offsetMs: 0 },
+          { file: "/sounds/challenge-low.mp3", offsetMs: 100 },
+        ],
+      },
+    ],
+    durationMs: 440,
+    duckMusic: true,
+  },
+  {
+    id: "unoCalled",
+    number: 17,
+    moment: "报 UNO",
+    trigger: "报 UNO 事件（打出者在响应窗口内报了）：两声上扬",
+    variants: [
+      { layers: [{ file: "/sounds/uno-call-1.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/uno-call-2.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 500,
+    duckMusic: true,
+  },
+  {
+    id: "unoCaught",
+    number: 18,
+    moment: "抓 UNO 成功",
+    trigger:
+      "抓 UNO 事件（playerId 是被罚的人、byPlayerId 是抓的人）：蜂鸣；被罚的是我时由规则升调 +7 半音变刺耳（同一组文件）；同批跟在后面的罚摸两张在 150 毫秒后起连响（锚点）",
+    variants: [
+      { layers: [{ file: "/sounds/uno-caught-1.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/uno-caught-2.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 310,
+    duckMusic: true,
+  },
+  {
+    id: "unoCatchFailed",
+    number: 19,
+    moment: "抓 UNO 失败",
+    trigger:
+      "抓 UNO 失败事件（byPlayerId 是抓错的人）：扑空的滑音；抓错的是我时更响（matchSounds）",
+    variants: [
+      { layers: [{ file: "/sounds/uno-miss-1.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/uno-miss-2.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 390,
+    duckMusic: true,
+  },
+  {
+    id: "matchWon",
+    number: 20,
+    moment: "对局结束（我赢）",
+    trigger:
+      "胜负事件且 winnerId 是我：短胜利旋律；延迟 = 这批事件音最晚结束时刻 + 300 毫秒（最后那张牌的声音之后）",
+    variants: [{ layers: [{ file: "/sounds/match-won.mp3", offsetMs: 0 }] }],
+    durationMs: 1380,
+    duckMusic: true,
+  },
+  {
+    id: "matchLost",
+    number: 20,
+    moment: "对局结束（我输）",
+    trigger:
+      "胜负事件且 winnerId 不是我：低回的收尾；延迟同上，结算页此后不再有事件音",
+    variants: [{ layers: [{ file: "/sounds/match-lost.mp3", offsetMs: 0 }] }],
+    durationMs: 1120,
+    duckMusic: true,
   },
   // 提醒音效（#43，清单 B 表 21–26）：只对「轮到我做有时限的决定」响，
   // 判定在 matchSounds.ts 的 reminderSounds（比较前后两份视图，没有对应
