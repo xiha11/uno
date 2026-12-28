@@ -34,6 +34,22 @@ describe("按玩家 id 推导头像特征", () => {
     expect(avatarTraits("player-7f3a")).toEqual(avatarTraits("player-7f3a"));
   });
 
+  it("已知 id 的完整特征钉死字面量（算法被无意改动时这里变红）", () => {
+    // 期望值取自现行实现：FNV-1a("player-7f3a") = 0x7ef02276，四段字节按
+    // avatarTraits 的取法展开；改任何一步（哈希、取段、映射）都会红
+    expect(avatarTraits("player-7f3a")).toEqual({
+      hue: 106,
+      body: 1,
+      eyes: 2,
+      mouth: 0,
+      horns: 0,
+      spots: [[48, 40, 2]],
+      breatheDuration: 2.4,
+      blinkDuration: 4.6,
+      blinkDelay: 1.8,
+    });
+  });
+
   it("8 个不同 id 的特征两两不完全相同", () => {
     const ids = ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8"];
     const traits = ids.map((id) => avatarTraits(id));

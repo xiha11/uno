@@ -41,4 +41,19 @@ describe("弃牌偏转（discardScatter）", () => {
     );
     expect(distinct.size).toBeGreaterThan(1);
   });
+
+  it("已知牌 id 的偏转钉死字面量（算法被无意改动时这里变红）", () => {
+    // 期望值手算自现行算法：FNV-1a("red-5-1") 的三段归一化后乘上限；
+    // 浮点用 10 位小数比较，任何一步换算法都会红
+    expect(discardScatter("red-5-1", 20, 4)).toEqual({
+      rotateDeg: expect.closeTo(7.68, 10),
+      dx: expect.closeTo(-2.064, 10),
+      dy: expect.closeTo(-3.936, 10),
+    });
+    expect(discardScatter("wild-3", 20, 4)).toEqual({
+      rotateDeg: expect.closeTo(18.12, 10),
+      dx: expect.closeTo(-3.864, 10),
+      dy: expect.closeTo(0.504, 10),
+    });
+  });
 });
