@@ -53,29 +53,25 @@ describe("最近动作的整批文案", () => {
       },
       { type: "drew", playerId: "p1", count: 4 },
     ];
-    // 一批 5 条超过上限：显示最近 4 行（最前面的「打出了 +4」被截掉），顺序不变。
+    // 一批 5 条超过上限：显示最近 2 行（前面三条被截掉），顺序不变。
     expect(recentActionLines(batch, nicknames, "p2")).toEqual([
-      "阿明 选择了 绿色",
-      "你 质疑了 阿明，质疑成功",
       "阿明 收回了 +4，当前颜色恢复为 红色",
       "阿明 摸了 4 张牌",
     ]);
   });
 
-  it("一批 4 条以内：全部显示，顺序不变", () => {
+  it("一批 2 条以内：全部显示，顺序不变", () => {
     const batch: MatchEvent[] = [
-      { type: "skipped", playerId: "p1" },
       { type: "played", playerId: "p1", card: wildDrawFour },
       { type: "drew", playerId: "p2", count: 2 },
     ];
     expect(recentActionLines(batch, nicknames, "p2")).toEqual([
-      "阿明 被跳过",
       "阿明 打出了 +4",
       "你 摸了 2 张牌",
     ]);
   });
 
-  it("超过 4 行：只保留最近的 4 行，顺序不变", () => {
+  it("超过 2 行：只保留最近的 2 行，顺序不变", () => {
     const batch: MatchEvent[] = [
       { type: "skipped", playerId: "p1" },
       { type: "drew", playerId: "p1", count: 1 },
@@ -85,8 +81,6 @@ describe("最近动作的整批文案", () => {
       { type: "drew", playerId: "p1", count: 5 },
     ];
     expect(recentActionLines(batch, nicknames, "p2")).toEqual([
-      "阿明 摸了 2 张牌",
-      "阿明 摸了 3 张牌",
       "阿明 摸了 4 张牌",
       "阿明 摸了 5 张牌",
     ]);
@@ -129,17 +123,12 @@ describe("最近动作的跨批次累积", () => {
       nicknames,
       "p2",
     );
-    expect(update.lines).toEqual([
-      "阿明 打出了 +4",
-      "阿明 选择了 绿色",
-      "你 摸了 4 张牌",
-    ]);
+    expect(update.lines).toEqual(["阿明 选择了 绿色", "你 摸了 4 张牌"]);
     expect(update.announced).toEqual(["你 摸了 4 张牌"]);
   });
 
-  it("累积超过 4 行：显示只留最近的 4 行，朗读仍是这一批新增的行", () => {
+  it("累积超过 2 行：显示只留最近的 2 行，朗读仍是这一批新增的行", () => {
     const existing = [
-      "阿明 被跳过",
       "阿明 摸了 2 张牌",
       "阿明 摸了 3 张牌",
       "阿明 摸了 4 张牌",
@@ -150,16 +139,11 @@ describe("最近动作的跨批次累积", () => {
       nicknames,
       "p2",
     );
-    expect(update.lines).toEqual([
-      "阿明 摸了 2 张牌",
-      "阿明 摸了 3 张牌",
-      "阿明 摸了 4 张牌",
-      "阿明 被跳过",
-    ]);
+    expect(update.lines).toEqual(["阿明 摸了 4 张牌", "阿明 被跳过"]);
     expect(update.announced).toEqual(["阿明 被跳过"]);
   });
 
-  it("一批就有 5 条：显示和朗读都只留这批最近 4 条（与可见内容一致）", () => {
+  it("一批就有 5 条：显示和朗读都只留这批最近 2 条（与可见内容一致）", () => {
     const update = appendRecentActionLines(
       ["阿明 被跳过"],
       [
@@ -172,18 +156,8 @@ describe("最近动作的跨批次累积", () => {
       nicknames,
       "p2",
     );
-    expect(update.lines).toEqual([
-      "阿明 摸了 3 张牌",
-      "阿明 摸了 4 张牌",
-      "阿明 摸了 5 张牌",
-      "阿明 摸了 6 张牌",
-    ]);
-    expect(update.announced).toEqual([
-      "阿明 摸了 3 张牌",
-      "阿明 摸了 4 张牌",
-      "阿明 摸了 5 张牌",
-      "阿明 摸了 6 张牌",
-    ]);
+    expect(update.lines).toEqual(["阿明 摸了 5 张牌", "阿明 摸了 6 张牌"]);
+    expect(update.announced).toEqual(["阿明 摸了 5 张牌", "阿明 摸了 6 张牌"]);
   });
 
   it("批次里有开局事件：旧对局的行清空，只显示这一批", () => {
@@ -200,7 +174,7 @@ describe("最近动作的跨批次累积", () => {
     ]);
   });
 
-  it("开局批次超过 4 条：同样只留最近的 4 条", () => {
+  it("开局批次超过 2 条：同样只留最近的 2 条", () => {
     const update = appendRecentActionLines(
       ["上一局的旧内容"],
       [
@@ -213,12 +187,7 @@ describe("最近动作的跨批次累积", () => {
       nicknames,
       "p2",
     );
-    expect(update.lines).toEqual([
-      "阿明 摸了 2 张牌",
-      "阿明 被跳过",
-      "阿明 摸了 3 张牌",
-      "阿明 摸了 4 张牌",
-    ]);
+    expect(update.lines).toEqual(["阿明 摸了 3 张牌", "阿明 摸了 4 张牌"]);
     expect(update.announced).toEqual(update.lines);
   });
 

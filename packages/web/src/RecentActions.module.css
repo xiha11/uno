@@ -1,29 +1,26 @@
-/* 最近动作提示（issue #11 修复，第二轮浏览器测试改为跨批次累积）：最多 4 行，
-   颜色用全局 CSS 变量。容器高度正好容纳 4 行（行高 1.25rem：4 行 5rem +
-   上下内边距 0.5rem = 5.5rem），行高与容器高度匹配，不超过 4 行就不会出现
-   滚动条（issue #11 第二轮修复：之前固定 3.5rem 放不下 3 行就出滚动条）。
-   包装层占牌桌 flex 布局里的一格；读屏朗读区视觉隐藏，不占布局 */
+/* 最近动作提示（issue #11 修复，第二轮浏览器测试改为跨批次累积）：
+   最多 2 行（issue #25：左上角固定区域只放得下两行），颜色用全局 CSS 变量。
+   组件自身不管定位：包装层填满父级给的矩形（横屏牌桌里由 MatchTable 按
+   tableLayout 的 recentActions 区域摆放），高度不够时从顶部整行裁掉、
+   块内不滚动（行高见 .recentAction，裁整行不露半行），最新的行始终完整可见。
+   读屏朗读区视觉隐藏，不占布局 */
 .recentActionWrap {
-  position: relative;
-  flex-shrink: 0;
-  width: 100%;
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .recentAction {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  width: 100%;
-  height: 5.5rem;
+  justify-content: flex-end;
+  height: 100%;
   margin: 0;
-  padding: 0.25rem var(--uno-space-md);
-  overflow-y: auto;
-  font-size: 1rem;
-  line-height: 1.25;
+  overflow: hidden;
+  font-size: var(--uno-table-font-small, 0.75rem);
+  line-height: calc(var(--uno-table-font-small, 0.75rem) + 4px);
   letter-spacing: 0.02em;
-  background-color: var(--uno-color-panel);
-  border-radius: 0.375rem;
 }
 
 /* 每条动作一行；行与行之间在 DOM 里有空白分隔，读屏把新增的几行连成一句朗读 */
@@ -41,18 +38,4 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-
-/* ===== 手机竖屏适配（issue #20）。断点与桌面豁免见 App.module.css 末尾 ===== */
-@media (max-width: 480px) {
-  /* 最近动作收成 2 行（任务书允许）：给桌区和手牌让出约 40px 视口高度。
-     从底部对齐、块内不滚动（前端修复六，原居中 + overflow-y: auto）：
-     超过 2 行时多出的行从顶部整行裁掉（行高 1.25rem，不露半行），
-     最新的一两行始终完整可见——原来居中，3 行时首尾各被裁 10px、
-     4 行时最新一行只剩顶部 4px，默认看不到最新动作 */
-  .recentAction {
-    height: 3rem;
-    justify-content: flex-end;
-    overflow-y: hidden;
-  }
 }

@@ -6,8 +6,8 @@ import { describeEvent, type NicknameEntry } from "./describeEvent";
 // （例如 AI 质疑 +4 只能看到「摸了 4 张牌」）；现在整批都显示。
 // 文件名避开 RecentActions.tsx：Windows 大小写不敏感，同名会被解析到组件。
 
-/** 最多显示的行数；超过时只保留最近的几行 */
-export const RECENT_ACTION_MAX_LINES = 4;
+/** 最多显示的行数（issue #25：左上角固定区域只放得下两行）；超过时只保留最近的几行 */
+export const RECENT_ACTION_MAX_LINES = 2;
 
 /**
  * 一批事件的文案，每条一行、按事件原顺序（一批之内保持先出牌、后摸牌）。
@@ -26,7 +26,7 @@ export function recentActionLines(
 
 /** 跨批次累积一次更新的结果：显示的行与要朗读的新增行 */
 export interface RecentActionsUpdate {
-  /** 累积后的全部行（最多 4 行，新的在最下面） */
+  /** 累积后的全部行（最多 2 行，新的在最下面） */
   lines: string[];
   /** 这一批新增的行（读屏只朗读这些；与显示的尾部一致） */
   announced: string[];
@@ -34,7 +34,7 @@ export interface RecentActionsUpdate {
 
 /**
  * 跨批次累积（issue：接受摸牌这类单独动作不再把上一批整批替换掉）：
- * 把这一批事件的文案追加到已有的行后面，只保留最近的 4 行（新的在最下面）；
+ * 把这一批事件的文案追加到已有的行后面，只保留最近的 2 行（新的在最下面）；
  * 批次里有开局事件（match_started，新对局开始）时旧内容清空。
  * 返回累积后的行和这一批新增的行——读屏只朗读新增的行，不重读全部。
  * 两个入参都不修改。
