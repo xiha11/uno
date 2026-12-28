@@ -544,7 +544,7 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
     duckMusic: true,
   },
   // 提醒音效（#43，清单 B 表 21–26）：只对「轮到我做有时限的决定」响，
-  // 判定在 matchSounds.ts 的 reminderSounds（比较前后两份视图，没有对应
+  // 判定在 matchSounds.ts 的 promptSounds（比较前后两份视图，没有对应
   // 事件）；触发规则、多条提醒的排序与「等事件音播完」都落在那。全部
   // 压低音乐（规格：五类提醒音效在压低名单里，滴答与它们同类）。时长
   // 取转码后 MP3 的实际时长（含编码预填充），变体取较长者。

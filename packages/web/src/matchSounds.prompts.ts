@@ -19,14 +19,14 @@ import { turnTimer } from "./turnTimer";
 
 // 提醒音的界（#43；规格「音效清单」B 表与丰富度一节）
 /** 多条提醒同时成立时相邻两条的间隔（毫秒），与两批最小间隔同量 */
-const REMINDER_GAP_MS = 120;
+const PROMPT_GAP_MS = 120;
 /** 滴答「变尖」的升调（半音数）：最后 3 秒由规则升调，同一组文件 */
 const TICK_SHARP_PITCH_SEMITONES = 5;
 /** 滴答「变尖」的秒数界：显示秒数 ≤3（最后 3 秒）时升调 */
 const TICK_SHARP_MAX_SECONDS = 3;
 
 /** 提醒音判定的入参：整体入参里与提醒相关的字段（入口原样传入） */
-export interface ReminderSoundsInput {
+export interface PromptSoundsInput {
   /** 房间链路连接状态：提醒音只在已连接时响（事件音不受它限制） */
   linkState: RoomLinkState;
   /** 我的玩家 id */
@@ -56,13 +56,13 @@ export interface ReminderSoundsInput {
  * 排序与延迟：排在这一批事件音之后，第一条的延迟 = 事件音里最晚结束的
  * 时刻（delayMs + durationMs 的最大值，发牌声约 1.2 秒之后才响「轮到你」
  * 就是这条规则的结果）；没有事件音时延迟 0。多条同时成立按 21 → 26 的
- * 顺序排，相邻两条间隔 REMINDER_GAP_MS。
+ * 顺序排，相邻两条间隔 PROMPT_GAP_MS。
  *
  * 每条都只对我响：fromMe 恒真、声像居中，交给 emit 出变体与抖动（规则
  * 给定的音高偏移先叠加，滴答的升调不会被抖动抹掉）。
  */
-export function reminderSounds(
-  input: ReminderSoundsInput,
+export function promptSounds(
+  input: PromptSoundsInput,
   eventSounds: ReadonlyArray<PendingSound>,
   incoming: ReadonlyArray<MatchEvent>,
 ): PendingSound[] {
@@ -148,7 +148,7 @@ export function reminderSounds(
   return prompts.map((prompt, index) =>
     emit(input.random, {
       id: prompt.id,
-      delayMs: base + index * REMINDER_GAP_MS,
+      delayMs: base + index * PROMPT_GAP_MS,
       fromMe: true,
       pan: 0,
       pitchSemitones: prompt.pitchSemitones,

@@ -1,7 +1,7 @@
 import type { MatchEvent, MatchView, RoomLinkState } from "@uno/client-core";
 import { incomingEvents } from "./matchAnimations";
 import { eventBatchSounds, type MatchSeats } from "./matchSounds.eventSounds";
-import { reminderSounds } from "./matchSounds.prompts";
+import { promptSounds } from "./matchSounds.prompts";
 import type { PendingSound } from "./pendingSound";
 
 // 「对局状态 → 待播音效列表」（规格 #33 触发一节）：全部规则的唯一入口，
@@ -53,7 +53,7 @@ export interface MatchSoundsInput {
  * 对局状态 → 待播音效列表，按播放顺序排列；没有该响的输出空数组。
  * 「刚到的事件」复用 matchAnimations.incomingEvents（按最长公共前缀找
  * 分叉点），与动画的判定一致。音效开关关闭时输出为空。提醒音排在
- * 事件音之后（等这一批事件音播完，见 reminderSounds）。
+ * 事件音之后（等这一批事件音播完，见 promptSounds）。
  */
 export function matchSounds(input: MatchSoundsInput): PendingSound[] {
   if (!input.soundEffectEnabled) {
@@ -66,5 +66,5 @@ export function matchSounds(input: MatchSoundsInput): PendingSound[] {
     input.matchSeats,
     input.random,
   );
-  return [...eventSounds, ...reminderSounds(input, eventSounds, incoming)];
+  return [...eventSounds, ...promptSounds(input, eventSounds, incoming)];
 }
