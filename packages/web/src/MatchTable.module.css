@@ -13,8 +13,13 @@
   position: relative;
   width: 100%;
   height: 100%;
-  /* 手牌底边伸出牌桌底边（handCut × 牌高），在牌桌框裁掉，不出滚动条 */
+  /* 手牌底边伸出牌桌底边（handCut × 牌高），在牌桌框裁掉，不出滚动条。
+     clip 连程序滚动一起禁掉：hidden 的元素内容溢出时仍是可滚动容器，键盘
+     Tab 走到手牌按钮按 Enter、或手牌保持焦点时窗口尺寸变化，浏览器把焦点
+     元素滚进可视区，整桌内容会被顶上移（位置只由视口决定、对局中不跳）；
+     先写 hidden 给不支持 clip 的旧浏览器回退 */
   overflow: hidden;
+  overflow: clip;
   /* 牌桌背景沿用现状：面板底色 */
   background-color: var(--uno-color-panel);
 }
