@@ -1,1 +1,4 @@
 * text=auto eol=lf
+
+# 音频是二进制：不让 text=auto 把 MP3 按文本归一化（main 的第一批二进制文件）
+*.mp3 binary

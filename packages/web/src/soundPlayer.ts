@@ -1,0 +1,223 @@
+import type { PendingSound } from "./matchSounds";
+import { SOUND_CATALOG, soundById } from "./soundCatalog";
+import { SILENCE_THRESHOLD, trimLeadingSilence } from "./trimLeadingSilence";
+
+// 页面级音频单例（照 unoClient.ts 的模块导出写法）：持有唯一的 AudioContext、
+// 解码好的 AudioBuffer（按文件名索引）、一条音效增益线和一条主增益线
+// （音乐增益线留给 #46，共用这一个 AudioContext）。
+//
+// 解锁：unlockSounds 必须在「建房 / 单机 / 加入房间」按钮点击处理函数的调用
+// 栈里同步调用（Safari 要求在手势内创建并恢复，不能提前、不能放定时器），
+// 首次调用时创建上下文并开始预加载。
+//
+// 预加载：fetch + decodeAudioData，按音效表顺序加载（发牌声、高频的出牌声
+// 优先）；解码后裁掉开头的静音（MP3 编码预填充 + 素材起始静音，见
+// trimLeadingSilence.ts）。下载失败本次会话不再试。
+//
+// 播放：playSounds 接收「对局状态 → 待播音效列表」的输出，逐条按延迟排程；
+// 该响的音还没解码完就直接跳过，不排队补播。任何音频异常（初始化失败、被
+// 浏览器拦截、下载失败、解码失败、播放抛错）都在本模块内吞掉，不向调用方
+// 抛、不留未捕获的 rejection，绝不影响对局。
+//
+// 页面不可见时不播新的音；回到前台（以及 iOS 恢复不了时的下一次点击）若
+// 上下文挂起就恢复，不主动挂起。
+
+let context: AudioContext | undefined;
+let sfxGain: GainNode | undefined;
+let masterGain: GainNode | undefined;
+let preloadStarted = false;
+let visibilityHooked = false;
+/** 解码好的音频缓冲，按文件路径索引 */
+const buffers = new Map<string, AudioBuffer>();
+/** 加载失败的文件：本次会话不再试（下载失败本次会话安静） */
+const failedFiles = new Set<string>();
+
+type AudioContextConstructor = typeof AudioContext;
+
+/** AudioContext 构造器：新标准优先，老 Safari 用带前缀的 webkitAudioContext；
+ * 都没有就返回 undefined，整个模块静默 */
+function audioContextConstructor(): AudioContextConstructor | undefined {
+  return (
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext?: AudioContextConstructor })
+      .webkitAudioContext
+  );
+}
+
+/**
+ * 创建并解锁 AudioContext，开始预加载。必须在「建房 / 单机 / 加入房间」
+ * 按钮点击处理函数的调用栈里同步调用；重复调用安全（已解锁时只试着恢复）。
+ * 任何异常吞掉，不影响进入房间。
+ */
+export function unlockSounds(): void {
+  try {
+    if (context === undefined) {
+      const Ctor = audioContextConstructor();
+      if (Ctor === undefined) {
+        return;
+      }
+      context = new Ctor();
+      masterGain = context.createGain();
+      masterGain.connect(context.destination);
+      sfxGain = context.createGain();
+      sfxGain.connect(masterGain);
+      hookPageVisibility();
+    }
+    if (context.state === "suspended") {
+      // 被浏览器拦截（不在手势里）等情况：吞掉，等下次点击
+      context.resume().catch(() => {});
+    }
+    if (!preloadStarted) {
+      preloadStarted = true;
+      startPreload();
+    }
+  } catch {
+    // 初始化失败：整个模块静默
+  }
+}
+
+/**
+ * 播放一批待播音效（matchSounds 的输出）：逐条按各自的延迟排程。
+ * 上下文没解锁、页面不可见、音还没解码完：直接跳过，不排队补播。
+ */
+export function playSounds(sounds: ReadonlyArray<PendingSound>): void {
+  try {
+    if (context === undefined || sfxGain === undefined) {
+      return;
+    }
+    // 页面不可见时不播新的音（回到前台由 visibilitychange 恢复）
+    if (document.visibilityState !== "visible") {
+      return;
+    }
+    for (const sound of sounds) {
+      playOne(sound);
+    }
+  } catch {
+    // 播放层的任何异常都吞掉
+  }
+}
+
+/** 排一条待播：整条音效的各层按各自偏移叠在同一时刻起（复合音） */
+function playOne(sound: PendingSound): void {
+  try {
+    const entry = soundById(sound.id);
+    const variant = entry.variants[0];
+    if (variant === undefined) {
+      return;
+    }
+    // 变体选择、音高、声像、音量在 #39 落地；现在取第一个变体、原样播
+    const layers: { buffer: AudioBuffer; offsetMs: number }[] = [];
+    for (const layer of variant.layers) {
+      const buffer = buffers.get(layer.file);
+      if (buffer === undefined) {
+        // 该响的音还没解码完（或加载失败）：跳过，不排队补播
+        return;
+      }
+      layers.push({ buffer, offsetMs: layer.offsetMs });
+    }
+    const ctx = context;
+    const gain = sfxGain;
+    if (ctx === undefined || gain === undefined) {
+      return;
+    }
+    const startAt = ctx.currentTime + sound.delayMs / 1000;
+    for (const layer of layers) {
+      const source = ctx.createBufferSource();
+      source.buffer = layer.buffer;
+      source.connect(gain);
+      source.start(startAt + layer.offsetMs / 1000);
+    }
+  } catch {
+    // 排程抛错（上下文已关闭等）：吞掉
+  }
+}
+
+/** 按音效表顺序预加载（表序即优先级：发牌声、高频出牌声在表头） */
+function startPreload(): void {
+  let chain: Promise<void> = Promise.resolve();
+  for (const entry of SOUND_CATALOG) {
+    const layers = entry.variants[0]?.layers ?? [];
+    for (const layer of layers) {
+      chain = chain.then(() => loadFile(layer.file));
+    }
+  }
+  // chain 不被 await：预加载是后台活动，链上每个文件各自吞错
+}
+
+/** 下载并解码一个音频文件，解码后裁掉起始静音再入索引 */
+async function loadFile(file: string): Promise<void> {
+  if (buffers.has(file) || failedFiles.has(file)) {
+    return;
+  }
+  const ctx = context;
+  if (ctx === undefined) {
+    return;
+  }
+  try {
+    const response = await fetch(file);
+    if (!response.ok) {
+      throw new Error(`音效下载失败：${response.status}`);
+    }
+    const audioData = await response.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(audioData);
+    const trimmed = trimDecodedBuffer(ctx, decoded);
+    if (trimmed === undefined) {
+      // 全静音：整段裁掉，当没有这个文件
+      failedFiles.add(file);
+      return;
+    }
+    buffers.set(file, trimmed);
+  } catch {
+    failedFiles.add(file);
+    // 下载、解码失败：本次会话安静，不重试
+  }
+}
+
+/** 裁掉解码结果的起始静音：返回新缓冲（或原缓冲）；全静音返回 undefined */
+function trimDecodedBuffer(
+  ctx: AudioContext,
+  decoded: AudioBuffer,
+): AudioBuffer | undefined {
+  const start = trimLeadingSilence(
+    decoded.getChannelData(0),
+    SILENCE_THRESHOLD,
+  );
+  if (start >= decoded.length) {
+    return undefined;
+  }
+  if (start === 0) {
+    return decoded;
+  }
+  const trimmed = ctx.createBuffer(
+    decoded.numberOfChannels,
+    decoded.length - start,
+    decoded.sampleRate,
+  );
+  for (let channel = 0; channel < decoded.numberOfChannels; channel += 1) {
+    trimmed
+      .getChannelData(channel)
+      .set(decoded.getChannelData(channel).subarray(start));
+  }
+  return trimmed;
+}
+
+/** 页面可见性：回前台恢复挂起的上下文；iOS 恢复不了时下一次点击再恢复 */
+function hookPageVisibility(): void {
+  if (visibilityHooked) {
+    return;
+  }
+  visibilityHooked = true;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      resumeIfSuspended();
+    }
+  });
+  document.addEventListener("pointerdown", resumeIfSuspended);
+}
+
+/** 上下文挂起就恢复（不主动挂起）；失败吞掉 */
+function resumeIfSuspended(): void {
+  if (context?.state === "suspended") {
+    context.resume().catch(() => {});
+  }
+}

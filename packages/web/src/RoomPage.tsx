@@ -19,6 +19,7 @@ import { seatBadges } from "./seatBadges";
 import { emptyRoomView, roomPageView } from "./roomPageView";
 import { useRoomStore } from "./roomStore";
 import { credentialStorage, roomClient, roomStorage } from "./unoClient";
+import { useMatchSounds } from "./useMatchSounds";
 import { useSubmit } from "./useSubmit";
 import ErrorText from "./ErrorText";
 import MatchTable from "./MatchTable";
@@ -62,6 +63,9 @@ export default function RoomPage() {
     const timer = window.setTimeout(() => setCopyState("idle"), 2000);
     return () => window.clearTimeout(timer);
   }, [copyState]);
+
+  // 对局音效：必须在提前返回之前调用（结算时牌桌卸载也不漏胜负同批的声音）
+  useMatchSounds(matchEvents, linkState);
 
   if (room === undefined) {
     // 刷新后、凭据重连有结果之前：持久化里还有房间和凭据时按「正在回到座位」
