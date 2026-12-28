@@ -10,7 +10,12 @@ import { SOUND_CATALOG } from "./soundCatalog";
 import { navigateToHash } from "./hashNavigate";
 import { applyRichness } from "./matchSounds.variety";
 import { auditionSound } from "./soundAudition";
-import { MUSIC_CATALOG, type MusicTrack } from "./musicCatalog";
+import {
+  createLoopSource,
+  MUSIC_CATALOG,
+  resolveLoopEnd,
+  type MusicTrack,
+} from "./musicCatalog";
 import { MUSIC_CANDIDATES } from "./musicCandidates";
 import {
   loadAudio,
@@ -177,8 +182,9 @@ export default function SoundsPage() {
       <section className={styles.section}>
         <h2 className={styles.sectionTitle}>音乐</h2>
         <p className={styles.note}>
-          循环起点 / 终点用秒填（终点 0 表示播到文件末尾）；播放中改数值会立刻
-          生效，反复听循环接缝。选定一首后，把 loopStart / loopEnd 的数值抄进{" "}
+          循环起点 / 终点用秒填（0 = 自动：实测首尾非静音区间，与曲表数据的
+          约定一致）；播放中改数值会立刻生效，反复听循环接缝。选定一首后， 把
+          loopStart / loopEnd 的数值抄进{" "}
           <code>packages/web/src/musicCatalog.ts</code>
           （开发工具，不做自动写回）。
         </p>
@@ -221,7 +227,8 @@ function MusicRow(props: {
   >("idle");
   const [playing, setPlaying] = useState(false);
   const [loopStart, setLoopStart] = useState(props.initialLoop?.loopStart ?? 0);
-  // 终点 0 表示播到文件末尾（与曲表数据的约定一致）；解码后换成实际时长显示
+  // 终点 0 = 自动（实测非静音末尾，与曲表数据的约定一致）；解码后换成实际
+  // 时长显示
   const [loopEnd, setLoopEnd] = useState(props.initialLoop?.loopEnd ?? 0);
   const sourceRef = useRef<AudioBufferSourceNode | undefined>(undefined);
 
@@ -273,11 +280,14 @@ function MusicRow(props: {
       return;
     }
     stopSource();
-    const source = out.context.createBufferSource();
-    source.buffer = decoded;
-    source.loop = true;
-    source.loopStart = loopStart;
-    source.loopEnd = loopEnd > 0 ? loopEnd : decoded.duration;
+    // 建循环源与「0 = 自动」的解析在 musicCatalog（与音乐播放器共用一份）：
+    // 起点终点按曲表哨兵解析后从循环起点起播
+    const source = createLoopSource(out.context, decoded, {
+      file: props.file,
+      title: props.title,
+      loopStart,
+      loopEnd,
+    });
     source.connect(out.destination);
     source.start(0, source.loopStart);
     sourceRef.current = source;
@@ -289,9 +299,9 @@ function MusicRow(props: {
     setLoopStart(start);
     setLoopEnd(end);
     const current = sourceRef.current;
-    if (current !== undefined) {
+    if (current !== undefined && buffer !== undefined) {
       current.loopStart = start;
-      current.loopEnd = end > 0 ? end : (buffer?.duration ?? 0);
+      current.loopEnd = resolveLoopEnd({ loopEnd: end }, buffer);
     }
   }
 
@@ -350,7 +360,7 @@ function MusicRow(props: {
                 handleLoopChange(loopStart, Number(event.target.value))
               }
             />{" "}
-            秒（0 = 到末尾）
+            秒（0 = 自动）
           </p>
         )}
       </div>

@@ -1,9 +1,14 @@
 import type { RoomPageView } from "./roomPageView";
+import { nonSilentRange } from "./nonSilentRange";
+import { SILENCE_THRESHOLD } from "./trimLeadingSilence";
 
 // 曲表（规格 #33 背景音乐一节）：按场景配置的纯数据——大厅、对局、结算各
 // 一个槽位，现在大厅和对局填同一首，结算为空。以后分场景换曲只改这里的数据，
 // 不动逻辑。循环点是数据（秒，AudioBuffer 内的偏移），不写死在播放逻辑里；
 // 在试听路由（#/sounds，开发模式）里剪好循环点后把数值抄回这里。
+// 「0 = 自动」的循环点解析（resolveLoopEnd）与建循环源（createLoopSource）
+// 也在这——音乐播放器（musicPlayer.ts）与试听路由共用，哨兵与建源的几行
+// 只写一份。
 //
 // 文件与来源见 packages/web/public/sounds/CREDITS.md；候选（不进仓库）见
 // musicCandidates.ts，只被试听路由引用。
@@ -38,3 +43,49 @@ export const MUSIC_CATALOG: Record<RoomPageView, MusicTrack | undefined> = {
   match: LOBBY_TRACK,
   result: undefined,
 };
+
+/**
+ * 循环终点（秒）：表值非 0 覆盖；0 = 自动——解码后实测最后一个非静音采样
+ * 之后（不把 MP3 尾部的编码静音圈进循环），整段静音回退整段时长。音乐
+ * 播放器与试听路由共用，「0 = 自动」的哨兵只写这一份。
+ */
+export function resolveLoopEnd(
+  track: Pick<MusicTrack, "loopEnd">,
+  buffer: AudioBuffer,
+): number {
+  if (track.loopEnd > 0) {
+    return track.loopEnd;
+  }
+  const range = nonSilentRange(buffer.getChannelData(0), SILENCE_THRESHOLD);
+  return range.start >= buffer.length
+    ? buffer.duration
+    : range.end / buffer.sampleRate;
+}
+
+/**
+ * 起一个循环的 AudioBufferSourceNode：loop 开、缓冲挂上、循环起点与终点
+ * 按「表值非 0 覆盖、0 = 自动（实测首尾非静音区间，整段静音起点回 0、
+ * 终点回整段时长）」解析。返回的源未连接、未起播——接输出口与 start 由
+ * 调用方做（音乐播放器接音乐增益线、可从暂停偏移起播；试听路由接主增益
+ * 线、从循环起点起播）。终点走 resolveLoopEnd（同一份哨兵）。
+ */
+export function createLoopSource(
+  context: AudioContext,
+  buffer: AudioBuffer,
+  track: MusicTrack,
+): AudioBufferSourceNode {
+  const loopEnd = resolveLoopEnd(track, buffer);
+  const range = nonSilentRange(buffer.getChannelData(0), SILENCE_THRESHOLD);
+  // 循环起点：表值非 0 覆盖；0 = 自动——实测第一个非静音采样，整段静音回 0
+  let loopStart = track.loopStart;
+  if (loopStart <= 0) {
+    loopStart =
+      range.start < buffer.length ? range.start / buffer.sampleRate : 0;
+  }
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.loop = true;
+  source.loopStart = loopStart;
+  source.loopEnd = loopEnd;
+  return source;
+}

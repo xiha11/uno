@@ -1,5 +1,5 @@
 import type { RoomPageView } from "./roomPageView";
-import { MUSIC_CATALOG } from "./musicCatalog";
+import { createLoopSource, MUSIC_CATALOG } from "./musicCatalog";
 import {
   musicTarget,
   type MusicDuckState,
@@ -12,8 +12,6 @@ import {
   onContextCreated,
 } from "./audioContext";
 import { onMusicDuck } from "./soundPlayer";
-import { SILENCE_THRESHOLD } from "./trimLeadingSilence";
-import { nonSilentRange } from "./nonSilentRange";
 
 // 背景音乐播放器（issue #46，规格 #33 背景音乐一节）：持有一个循环的
 // AudioBufferSourceNode 与音量自动化，挂在 audioContext 的音乐增益线上（与
@@ -37,7 +35,8 @@ import { nonSilentRange } from "./nonSilentRange";
 // 真的停源，不只压增益。同一目标重算时不打断正在进行的淡变。
 //
 // 循环点：曲表的 loopStart / loopEnd 非 0 时用表值；0 表示自动——解码后
-// 实测首尾非静音区间（nonSilentRange），不把 MP3 首尾的编码静音圈进循环。
+// 实测首尾非静音区间，不把 MP3 首尾的编码静音圈进循环（解析与建源在
+// musicCatalog，与试听路由共用一份）。
 //
 // 下载时机：进入房间页（大厅或对局形态）后才开始，不阻塞首屏；下载解码
 // 走 audioContext 的 loadAudio（缓存、失败记忆、并发合并都在那），失败本次
@@ -109,24 +108,8 @@ function ensureLoaded(): void {
   void loadAudio(out.context, file).then(() => sync());
 }
 
-/** 循环点：表值非 0 覆盖，0 = 自动（解码后实测首尾非静音区间） */
-function resolveLoopPoints(
-  track: { loopStart: number; loopEnd: number },
-  buffer: AudioBuffer,
-): { loopStart: number; loopEnd: number } {
-  const range = nonSilentRange(buffer.getChannelData(0), SILENCE_THRESHOLD);
-  const wholeSilent = range.start >= buffer.length;
-  const autoStartSeconds = wholeSilent ? 0 : range.start / buffer.sampleRate;
-  const autoEndSeconds = wholeSilent
-    ? buffer.duration
-    : range.end / buffer.sampleRate;
-  return {
-    loopStart: track.loopStart > 0 ? track.loopStart : autoStartSeconds,
-    loopEnd: track.loopEnd > 0 ? track.loopEnd : autoEndSeconds,
-  };
-}
-
-/** 用当前曲表数据起一个循环源（offset 给出时从该缓冲内偏移起播）：成功返回 true */
+/** 用当前曲表数据起一个循环源（offset 给出时从该缓冲内偏移起播）：成功返回 true。
+ *  循环点解析与建源在 musicCatalog（「0 = 自动」哨兵与建源和试听路由共用一份） */
 function startSource(
   out: { context: AudioContext; gain: GainNode },
   offsetSeconds?: number,
@@ -137,19 +120,14 @@ function startSource(
   if (track === undefined || buffer === undefined) {
     return false;
   }
-  const { loopStart, loopEnd } = resolveLoopPoints(track, buffer);
-  const created = out.context.createBufferSource();
-  created.buffer = buffer;
-  created.loop = true;
-  created.loopStart = loopStart;
-  created.loopEnd = loopEnd;
+  const created = createLoopSource(out.context, buffer, track);
   created.connect(out.gain);
-  const offset = offsetSeconds ?? loopStart;
+  const offset = offsetSeconds ?? created.loopStart;
   created.start(0, offset);
   startedAtCtxTime = out.context.currentTime;
   startedAtOffset = offset;
-  activeLoopStart = loopStart;
-  activeLoopEnd = loopEnd;
+  activeLoopStart = created.loopStart;
+  activeLoopEnd = created.loopEnd;
   source = created;
   stopScheduled = false;
   return true;
