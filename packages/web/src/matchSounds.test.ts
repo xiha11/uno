@@ -47,6 +47,8 @@ const finished: MatchEvent = {
 };
 
 const CONNECTED: RoomLinkState = "connected";
+// 中性随机值：变体取正中下标、音高/音量抖动为 0，期望值手算稳定
+const NEUTRAL_RANDOM = () => 0.5;
 
 /** 便捷入口：已处理列表 → 最新列表，连接状态默认已连接，音效开关默认开 */
 function sounds(
@@ -59,6 +61,8 @@ function sounds(
     latestEvents,
     linkState,
     sfxEnabled: true,
+    meId: "p1",
+    random: NEUTRAL_RANDOM,
   });
 }
 
@@ -68,9 +72,11 @@ describe("开局发牌（清单 #1）", () => {
       {
         id: "cardDeal",
         delayMs: 0,
+        variantIndex: 0,
         pitchSemitones: 0,
         pan: 0,
-        volumeDb: 0,
+        volumeDb: 1.5,
+        fromMe: true,
         duckMusic: true,
       },
     ]);
@@ -87,9 +93,11 @@ describe("出数字牌（清单 #2）", () => {
       {
         id: "cardPlayNumber",
         delayMs: 400,
+        variantIndex: 2,
         pitchSemitones: 0,
         pan: 0,
-        volumeDb: 0,
+        volumeDb: 1.5,
+        fromMe: true,
         duckMusic: false,
       },
     ]);
@@ -181,6 +189,8 @@ describe("纯函数边界", () => {
       latestEvents,
       linkState: CONNECTED,
       sfxEnabled: true,
+      meId: "p1",
+      random: NEUTRAL_RANDOM,
     });
     expect(processedEvents).toEqual([started]);
     expect(latestEvents).toEqual([started, playedRed5]);

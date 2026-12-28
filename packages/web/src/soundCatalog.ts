@@ -41,8 +41,8 @@ export interface SoundEntry {
 }
 
 // 时长来源：发牌声 1200ms 对齐发牌动画总时长（useMatchAnimations.ts 的
-// DEAL_ANIMATION_MS，清单写「约 1.2 秒」）；拍落声 690ms 是 card-play.mp3
-// 的音频时长（素材 card-place-1.ogg 约 0.69 秒）。
+// DEAL_ANIMATION_MS，清单写「约 1.2 秒」）；拍落声四变体是 card-place-1..4
+// 裁掉开头静音后的实际时长（0.26/0.37/0.42/0.63 秒），取最长者 630ms。
 export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
   {
     id: "cardDeal",
@@ -58,8 +58,13 @@ export const SOUND_CATALOG: ReadonlyArray<SoundEntry> = [
     number: 2,
     moment: "出数字牌",
     trigger: "出牌事件（数字牌）",
-    variants: [{ layers: [{ file: "/sounds/card-play.mp3", offsetMs: 0 }] }],
-    durationMs: 690,
+    variants: [
+      { layers: [{ file: "/sounds/card-place-1.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/card-place-2.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/card-place-3.mp3", offsetMs: 0 }] },
+      { layers: [{ file: "/sounds/card-place-4.mp3", offsetMs: 0 }] },
+    ],
+    durationMs: 630,
     duckMusic: false,
   },
   // 界面音（#45，清单 C 表）：由界面动作直接触发（playUiSound），不经过

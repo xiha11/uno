@@ -25,6 +25,8 @@ describe("音效开关约束待播列表", () => {
         latestEvents: [started],
         linkState: CONNECTED,
         sfxEnabled: false,
+        meId: "p1",
+        random: Math.random,
       }),
     ).toEqual([]);
   });
@@ -36,6 +38,8 @@ describe("音效开关约束待播列表", () => {
         latestEvents: [started, playedRed5],
         linkState: CONNECTED,
         sfxEnabled: false,
+        meId: "p1",
+        random: Math.random,
       }),
     ).toEqual([]);
   });
@@ -47,6 +51,8 @@ describe("音效开关约束待播列表", () => {
         latestEvents: [started],
         linkState: CONNECTED,
         sfxEnabled: true,
+        meId: "p1",
+        random: Math.random,
       }),
     ).toHaveLength(1);
     expect(
@@ -55,6 +61,8 @@ describe("音效开关约束待播列表", () => {
         latestEvents: [started, playedRed5],
         linkState: CONNECTED,
         sfxEnabled: true,
+        meId: "p1",
+        random: Math.random,
       }),
     ).toHaveLength(1);
   });
