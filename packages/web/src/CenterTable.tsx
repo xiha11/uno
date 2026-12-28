@@ -217,18 +217,10 @@ export default function CenterTable({
             <span className={styles.pileText}>
               剩余 {match.drawPileCount} 张
             </span>
-            {/* 当前颜色文字与环同色（同一组 --uno-card-* 变量）；待选择时中性色 */}
-            <span
-              className={[
-                styles.pileText,
-                currentColor === null
-                  ? ""
-                  : styles[`pileColor_${currentColor}`],
-              ]
-                .filter(Boolean)
-                .join(" ")}
-            >
-              当前颜色：{colorText}
+            {/* 当前颜色文字用正常文字色（给色弱玩家读的，规格用户故事 19；
+                蓝 / 红在深色面板上对比度不够），颜色名加粗 */}
+            <span className={styles.pileText}>
+              当前颜色：<strong>{colorText}</strong>
             </span>
           </button>
         </div>

@@ -22,8 +22,9 @@ import styles from "./HandRow.module.css";
 // disabled：选色 / 选换牌对象弹层出现期间整行禁用（先完成选择才能继续），
 // 未连接时也整行禁用（不能跳牌）。
 // dealing 时每张牌带发牌飞入动画（按顺序错开延迟，见样式 deal-in）；
-// 摸牌飞入：我刚摸到牌（drawnFly，见 useMatchAnimations）时，那张牌从摸牌堆中心
-// 飞到它在手牌里的位置（fly-in，起点用 --fly-x/--fly-y 传入）；
+// 摸牌飞入：我刚摸了牌（drawnFly，见 useMatchAnimations）时，这一轮新进手牌的
+// 牌（一张或多张）各自从摸牌堆中心飞到它在手牌里的位置（fly-in，起点用
+// --fly-x/--fly-y 传入）；
 // 我出的牌按原位置留一个淡出占位（leavingCard，pointer-events 已关，点不到）。
 
 interface HandRowProps {
@@ -39,8 +40,8 @@ interface HandRowProps {
   dealing: boolean;
   /** 我刚出的那张牌：按它原来的位置留一个淡出占位；没有时是 undefined */
   leavingCard: { card: Card; index: number } | undefined;
-  /** 我刚摸到的牌（摸牌飞入动画）：牌 id 与纪元数（每摸一次加一）；没有时是 undefined */
-  drawnFly: { cardId: string; epoch: number } | undefined;
+  /** 我刚摸进的牌（摸牌飞入动画）：这一轮新进的牌 id 与纪元数（每摸一次加一）；没有时是 undefined */
+  drawnFly: { cardIds: ReadonlyArray<string>; epoch: number } | undefined;
   /** 点手牌：可出的出牌（play / play_drawn / stack），见 MatchTable.handleCardClick */
   onCardClick: (cardId: string) => void;
 }
@@ -136,7 +137,7 @@ export default function HandRow({
           fan.pivotY -
           Math.cos(rad) * (fan.radius + fan.cardHeight / 2) -
           (fan.cards[index]?.lift ?? 0);
-        const flying = drawnFly?.cardId === card.id;
+        const flying = drawnFly?.cardIds.includes(card.id) ?? false;
         return (
           <button
             key={flying ? `${card.id}#${drawnFly?.epoch ?? 0}` : card.id}

@@ -1,4 +1,4 @@
-import type { MatchEvent } from "@uno/client-core";
+import type { Card, MatchEvent } from "@uno/client-core";
 import type { TableSeatSide } from "./tableLayout";
 
 // 牌桌动画的事件与方位纯函数（issue #19；issue #25 起出牌来向按座位边）。
@@ -72,6 +72,30 @@ export function startsNewMatchSince(
 
 /** 出牌者座位的边对应的方向，决定弃牌堆顶新牌滑入动画的来向 */
 export type DealInDirection = "left" | "right" | "top" | "bottom";
+
+/**
+ * 我刚摸进手牌的牌 id（按当前手牌的顺序）：这一批事件里有我摸牌（drew，
+ * 摸 1 张与摸 N 张的 accept_draw 都是一条事件）时，当前手牌相对上一份
+ * 新进的牌；批次里没有我摸牌、或手牌没有多出新牌时返回空。重连、重挂载
+ * 不重播由调用方保证（挂载时已有的事件不算新到的批次）。三份入参都不修改。
+ */
+export function drawnCardIds(
+  batch: ReadonlyArray<MatchEvent>,
+  meId: string,
+  previousHand: ReadonlyArray<Card>,
+  currentHand: ReadonlyArray<Card>,
+): ReadonlyArray<string> {
+  const iDrew = batch.some(
+    (event) => event.type === "drew" && event.playerId === meId,
+  );
+  if (!iDrew) {
+    return [];
+  }
+  const previousIds = new Set(previousHand.map((card) => card.id));
+  return currentHand
+    .filter((card) => !previousIds.has(card.id))
+    .map((card) => card.id);
+}
 
 /**
  * 出牌者座位的边 → 新顶牌滑入的来向（issue #25：方向跟出牌者座位所在的边）。

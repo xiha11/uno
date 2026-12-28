@@ -228,9 +228,14 @@ export function computeHandFan(input: HandFanInput): HandFanLayout {
   const areaHeight = cardHeight + endDrop + input.metrics.handLift + 1;
   const totalDeg = (half * 360) / Math.PI;
   const stepDeg = totalDeg / (n - 1);
+  // 圆心 y（相对容器顶，原型约定）：两端牌的底角最低（矢高 + 倾斜），让它
+  // 落在容器底上方 1px（余下的是抬起余量）。牌盒底边贴着它（top = pivotY −
+  // 牌高），translateY(-radius) 后中间那张的底边 = 牌桌底边 + handCut × 牌高
+  const pivotY =
+    areaHeight - input.metrics.handLift - 1 + radius * Math.cos(half) - dip;
   const cards: HandFanCard[] = Array.from({ length: n }, (_, index) => ({
     left: cardLeft,
-    top: areaHeight - input.metrics.handLift - 1 + radius - cardHeight,
+    top: pivotY - cardHeight,
     rotateDeg: -totalDeg / 2 + index * stepDeg,
     lift: liftOf(index),
   }));
@@ -247,9 +252,7 @@ export function computeHandFan(input: HandFanInput): HandFanLayout {
     centerX,
     endDrop,
     areaHeight,
-    // 两端牌的底角最低：让它落在容器底上方 1px（余下的是抬起余量）
-    pivotY:
-      areaHeight - input.metrics.handLift - 1 + radius * Math.cos(half) - dip,
+    pivotY,
     bboxLeft:
       centerX -
       (radius + cardHeight) * Math.sin(half) -

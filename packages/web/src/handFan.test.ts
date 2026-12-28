@@ -139,6 +139,52 @@ describe("手牌扇形几何", () => {
     }
   });
 
+  it("中间那张牌的底边在牌桌底边下方 handCut × 牌高处（露出牌高的 1 − handCut）", () => {
+    // 摆位换算（HandRow 的做法）：容器顶边 = 牌桌高 − 牌高 × (1 − handCut)；
+    // 不转的牌 translateY(-radius) 沿牌轴上移 radius，变换后底边（牌桌坐标）
+    // = 容器顶 + 牌盒 top + 牌高 − radius。期望值从 metrics 手算
+    for (const frame of BASE_FRAMES) {
+      const metrics = metricsOf(frame);
+      const cardHeight = metrics.handCardW * 1.5;
+      const fanTop = metrics.height - cardHeight * (1 - metrics.handCut);
+      const expected = metrics.height + metrics.handCut * cardHeight;
+      for (const count of [1, 5]) {
+        const fan = fanOf(frame, count);
+        const middle = fan.cards[(count - 1) / 2]; // 张数为奇数，rotateDeg = 0
+        expect(middle.rotateDeg).toBe(0);
+        expect(fanTop + middle.top + cardHeight - fan.radius).toBeCloseTo(
+          expected,
+        );
+      }
+    }
+    // 手算例（844×390，5 张）：容器顶 288.75、牌高 135，底边 = 390 + 0.25 × 135 = 423.75
+    const phone = metricsOf(PHONE);
+    const phoneFanTop = phone.height - phone.handCardH * (1 - phone.handCut);
+    const phoneFan = fanOf(PHONE, 5);
+    expect(
+      phoneFanTop + phoneFan.cards[2].top + phone.handCardH - phoneFan.radius,
+    ).toBeCloseTo(423.75);
+  });
+
+  it("可出的中间牌抬起后最高点 = layout.hand.top（手牌可见区顶）", () => {
+    // 抬起后最高点是中间那张：变换后顶边（牌桌坐标）= 容器顶 + top − radius
+    // − handLift。期望值直接取 tableLayout 的 hand.top（它有自己的单测）
+    for (const frame of BASE_FRAMES) {
+      const metrics = metricsOf(frame);
+      const fanTop = metrics.height - metrics.handCardH * (1 - metrics.handCut);
+      const fan = computeHandFan({
+        count: 5,
+        metrics,
+        playable: Array.from({ length: 5 }, () => true),
+      });
+      const middle = fan.cards[2];
+      expect(middle.lift).toBeCloseTo(metrics.handLift);
+      expect(fanTop + middle.top - fan.radius - metrics.handLift).toBeCloseTo(
+        handRectOf(frame).top,
+      );
+    }
+  });
+
   it("牌心内容的位置在露出段里：取露出段的中点，压紧时守住下限", () => {
     // 间距 0.64（放得下）时牌心内容中心 = 露出段 [0, 0.64] 的中点 = 0.32
     expect(fanOf(PHONE, 12).centerRatio).toBeCloseTo(0.32);

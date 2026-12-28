@@ -137,9 +137,9 @@
   }
 }
 
-/* 摸牌飞入（ticket #30）：我刚摸到的那张牌从摸牌堆中心飞进手牌（约 0.3s）。
-   起点用 --fly-x/--fly-y 传入（= 摸牌堆中心 − 这张牌在手牌里的位置），
-   类挂在 faceWrap 上、换 key 重播 */
+/* 摸牌飞入（ticket #30）：我刚摸进手牌的牌（一张或多张）各自从摸牌堆中心
+   飞进手牌（约 0.3s）。起点用 --fly-x/--fly-y 传入（= 摸牌堆中心 − 这张牌
+   在手牌里的位置），类挂在 faceWrap 上、换 key 重播 */
 .drawnIn {
   animation: fly-in 0.3s ease-out backwards;
 }
