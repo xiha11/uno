@@ -82,6 +82,21 @@ export function batchShiftMs(lastBatchStartMs: number, nowMs: number): number {
   return nowMs >= earliest ? 0 : earliest - nowMs;
 }
 
+/**
+ * 整批平移（纯函数，#40 的两批最小间隔）：批内每条的延迟都加同一个平移量
+ * （批内相对延迟不变），再按有效起播时刻（delayMs）升序排序返回新数组、
+ * 不修改入参。平移的是整批而不是第一条——第一条被推后时，提醒音等后面
+ * 的条目要一起往后挪，不然提醒会在发牌声之前响、胜负的 300 毫秒也被压缩。
+ */
+export function shiftBatch(
+  sounds: ReadonlyArray<PendingSound>,
+  shiftMs: number,
+): PendingSound[] {
+  return sounds
+    .map((sound) => ({ ...sound, delayMs: sound.delayMs + shiftMs }))
+    .sort((a, b) => a.delayMs - b.delayMs);
+}
+
 /** 上一批第一声的预定起响时刻（performance.now() 时基）；undefined = 本会话还没播过 */
 let lastBatchStartMs: number | undefined;
 
@@ -128,6 +143,14 @@ export function unlockSounds(): void {
       preloadStarted = true;
       startPreload();
     }
+    // 首次创建上下文：通知音乐侧开始下载并重算（刷新后直接落在房间页时，
+    // updateMusic 在解锁前已经跑过一次、拿不到输出口，等这次才真正开始）
+    if (!contextCreatedNotified) {
+      contextCreatedNotified = true;
+      for (const listener of contextCreatedListeners) {
+        listener();
+      }
+    }
   } catch {
     // 初始化失败：整个模块静默
   }
@@ -141,6 +164,24 @@ export function unlockSounds(): void {
  */
 export function whenSoundsLoaded(): Promise<void> {
   return preloadDone ?? Promise.resolve();
+}
+
+/** 上下文创建监听者：无参数通知（音乐侧拿到输出口自己重算） */
+type ContextCreatedListener = () => void;
+
+const contextCreatedListeners: ContextCreatedListener[] = [];
+let contextCreatedNotified = false;
+
+/**
+ * 订阅「上下文已创建」（#46 / 审查 c6）：unlockSounds 首次创建 AudioContext
+ * 后通知（解锁之前订阅的通知会在解锁后补发；解锁之后订阅的立即补发）。
+ * 音乐模块在加载时注册，用于开始下载曲目并重算目标。
+ */
+export function onContextCreated(listener: ContextCreatedListener): void {
+  contextCreatedListeners.push(listener);
+  if (contextCreatedNotified) {
+    listener();
+  }
 }
 
 /**
@@ -163,17 +204,16 @@ export function playSounds(sounds: ReadonlyArray<PendingSound>): void {
     if (sounds.length === 0) {
       return;
     }
-    // 两批最小间隔（#40）：距上一批第一声不足 120 毫秒时，把这一批的
-    // 第一声往后推（批次内的相对延迟不动）；上一批的起响时刻记下本批
-    // 第一声被排定的绝对时刻
+    // 两批最小间隔（#40）：距上一批第一声不足 120 毫秒时，整批统一加同一
+    // 个平移量（批内相对延迟不变）并按有效起播时刻排序——提醒音在发牌声
+    // 之后等规则靠 matchSounds 的延迟保证，平移不打破它；上一批的起响时刻
+    // 记下本批第一声（排序后最早的）被排定的绝对时刻
     const nowMs = performance.now();
     const shiftMs =
       lastBatchStartMs === undefined
         ? 0
         : batchShiftMs(lastBatchStartMs, nowMs);
-    const shifted = sounds.map((sound, index) =>
-      index === 0 ? { ...sound, delayMs: sound.delayMs + shiftMs } : sound,
-    );
+    const shifted = shiftBatch(sounds, shiftMs);
     lastBatchStartMs = nowMs + shifted[0].delayMs;
     for (const sound of shifted) {
       playOne(sound);
@@ -232,8 +272,13 @@ export function setSoundEffectEnabled(enabled: boolean): void {
   playUiSound("uiClick");
 }
 
-/** 停掉全部已排程 / 正在播的音效（stop 对未起声的排程同样取消它） */
+/** 停掉全部已排程 / 正在播的音效（stop 对未起声的排程同样取消它），
+ *  并取消尚未触发的压低通知——被停掉的排程音不再让音乐压低 */
 function stopAllSoundEffects(): void {
+  for (const timer of pendingDuckTimers) {
+    window.clearTimeout(timer);
+  }
+  pendingDuckTimers.clear();
   for (const voice of activeVoices) {
     for (const source of voice) {
       try {
@@ -290,6 +335,28 @@ function notifyMusicDuck(delayMs: number, durationMs: number): void {
   for (const listener of musicDuckListeners) {
     listener(delayMs, durationMs);
   }
+}
+
+/** 尚未触发的压低通知（setTimeout 句柄）：停音（开关关、页面隐藏）时取消 */
+const pendingDuckTimers = new Set<number>();
+
+/**
+ * 到起播时刻再通知压低（审查 c9）：带「压低音乐」标记的音效常有延迟
+ * （胜负在最后一张牌的声音之后、提醒音在事件音播完之后），排程瞬间就通知
+ * 会让音乐提前压低并保持到窗口结束。按排程延迟排一个 setTimeout，到起播
+ * 时刻才通知（窗口时长仍取音效表的 durationMs）；延迟 0 的照旧立即通知。
+ * 停掉全部音效（stopAllSoundEffects）时一并取消，被取消的排程音不再通知。
+ */
+function notifyMusicDuckAtStart(delayMs: number, durationMs: number): void {
+  if (delayMs <= 0) {
+    notifyMusicDuck(0, durationMs);
+    return;
+  }
+  const timer = window.setTimeout(() => {
+    pendingDuckTimers.delete(timer);
+    notifyMusicDuck(0, durationMs);
+  }, delayMs);
+  pendingDuckTimers.add(timer);
 }
 
 /**
@@ -396,9 +463,9 @@ function playOne(sound: PendingSound): void {
         }
       };
     }
-    // 带压低标记的音效真正起播了：通知音乐侧压低（#46，窗口按时长给）
+    // 带压低标记的音效到起播时刻再通知音乐侧压低（#46，窗口按时长给）
     if (sound.duckMusic) {
-      notifyMusicDuck(sound.delayMs, entry.durationMs);
+      notifyMusicDuckAtStart(sound.delayMs, entry.durationMs);
     }
     trackVoice(voice);
   } catch {
@@ -480,7 +547,9 @@ function trimDecodedBuffer(
   return trimmed;
 }
 
-/** 页面可见性：回前台恢复挂起的上下文；iOS 恢复不了时下一次点击再恢复 */
+/** 页面可见性：切到后台停掉全部在播 / 已排程的音效（含未触发的压低通知，
+ *  音乐的暂停由 musicPlayer 自己的可见性监听处理）；回前台恢复挂起的上下文。
+ *  iOS 恢复不了时下一次点击再恢复 */
 function hookPageVisibility(): void {
   if (visibilityHooked) {
     return;
@@ -489,6 +558,10 @@ function hookPageVisibility(): void {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       resumeIfSuspended();
+    } else {
+      // 后台：页面不可见时不播新的音（playSounds 的门闸），已起 / 已排程的
+      // 也一并停掉（规格验收「页面切到后台立刻停」）
+      stopAllSoundEffects();
     }
   });
   document.addEventListener("pointerdown", resumeIfSuspended);
@@ -500,3 +573,25 @@ function resumeIfSuspended(): void {
     context.resume().catch(() => {});
   }
 }
+
+/**
+ * 首次手势解锁（审查 c6）：模块加载时安装一次性的 pointerdown 与 keydown
+ * 监听，第一次手势就在调用栈内 unlockSounds（幂等）——刷新后直接落在
+ * 房间页时没有建房 / 加入按钮的点击可蹭，靠这里创建上下文、预加载、通知
+ * 音乐开始下载。原有的按钮内调用保留（先到先解锁，这里再调一次无害）。
+ */
+function hookFirstGesture(): void {
+  if (typeof window === "undefined") {
+    // 非浏览器环境（自动化测试等）：整个模块静默
+    return;
+  }
+  const unlock = (): void => {
+    window.removeEventListener("pointerdown", unlock);
+    window.removeEventListener("keydown", unlock);
+    unlockSounds();
+  };
+  window.addEventListener("pointerdown", unlock, { once: true });
+  window.addEventListener("keydown", unlock, { once: true });
+}
+
+hookFirstGesture();

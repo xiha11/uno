@@ -14,15 +14,17 @@ export interface MusicTrack {
   file: string;
   /** 曲名（来源见 CREDITS.md） */
   title: string;
-  /** 循环起点（秒，AudioBuffer 内）；0 = 从头 */
+  /** 循环起点（秒，AudioBuffer 内）；0 = 自动（解码后实测第一个非静音采样） */
   loopStart: number;
-  /** 循环终点（秒，AudioBuffer 内）；0 = 到缓冲末尾 */
+  /** 循环终点（秒，AudioBuffer 内）；0 = 自动（实测最后一个非静音采样之后） */
   loopEnd: number;
 }
 
 // two-left-socks.mp3：源曲 3 分 20 秒的 bossa nova 循环，取开头 52 秒、
 // 尾部 4 秒与源曲结尾 4 秒做等功率交叉淡化后无缝循环（转码与截取参数见
-// CREDITS.md）。loopEnd 0 表示播到缓冲末尾。
+// CREDITS.md）。循环点 0 / 0 = 自动：播放器解码后实测首尾非静音区间
+// （nonSilentRange），不把 MP3 首尾的编码静音圈进循环；表值非 0 时覆盖
+// 自动值（试听路由里剪好循环点后把秒数抄回这里）。
 const LOBBY_TRACK: MusicTrack = {
   file: "/sounds/music/two-left-socks.mp3",
   title: "Two Left Socks",
