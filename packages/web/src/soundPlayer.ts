@@ -25,16 +25,24 @@ import { soundById, type SoundId } from "./soundCatalog";
 //
 // 两批最小间隔与同时发声上限：新一批的第一声不早于上一批第一声之后 120
 // 毫秒（batchShiftMs 纯函数判定，界面音不受它约束）；在播 / 已排程的待播项
-// 超过 8 条时停掉最旧一条的全部层。这两条是跨调度的状态，只放在本模块；
-// 纯函数 matchSounds 保持无状态。
+// 超过 8 条时停掉最旧一条的全部层（连同它尚未触发的压低通知）。这两条是
+// 跨调度的状态，只放在本模块；纯函数 matchSounds 保持无状态。
 
 /** 音效开关：关闭时立刻停掉在播的音效、之后不再播；初值开，真实状态由
  *  开关 store 在模块加载时用 setSoundEffectEnabled 对齐 */
 let soundEffectEnabled = true;
 
-/** 已排程 / 正在播的音效（一条待播项一组层源，一起起、一起停；停音、
- *  上限都按「一条」计，不按层计） */
-const activeVoices: AudioBufferSourceNode[][] = [];
+/** 一条在播 / 已排程的音效：各层的源（一起起、一起停），连同它尚未触发的
+ *  压低通知计时器——停这条音效时一起取消（停音、上限都按「一条」计） */
+interface ActiveVoice {
+  /** 这一待播项各层的源 */
+  sources: AudioBufferSourceNode[];
+  /** 尚未触发的压低通知（setTimeout 句柄）；undefined = 没有压低标记或已通知 */
+  duckTimer?: number;
+}
+
+/** 已排程 / 正在播的音效，数组按加入序排（队头最旧） */
+const activeVoices: ActiveVoice[] = [];
 
 /** 对手出牌的低通截止频率：「闷一点」用低通实现，不为对手另存一套文件 */
 const OPPONENT_LOWPASS_HZ = 2000;
@@ -160,20 +168,10 @@ export function setSoundEffectEnabled(enabled: boolean): void {
 }
 
 /** 停掉全部已排程 / 正在播的音效（stop 对未起声的排程同样取消它），
- *  并取消尚未触发的压低通知——被停掉的排程音不再让音乐压低 */
+ *  并逐条取消尚未触发的压低通知——被停掉的排程音不再让音乐压低 */
 function stopAllSoundEffects(): void {
-  for (const timer of pendingDuckTimers) {
-    window.clearTimeout(timer);
-  }
-  pendingDuckTimers.clear();
   for (const voice of activeVoices) {
-    for (const source of voice) {
-      try {
-        source.stop();
-      } catch {
-        // 已停止等：吞掉
-      }
-    }
+    stopVoice(voice);
   }
   activeVoices.length = 0;
 }
@@ -201,39 +199,59 @@ function notifyMusicDuck(delayMs: number, durationMs: number): void {
   }
 }
 
-/** 尚未触发的压低通知（setTimeout 句柄）：停音（开关关、页面隐藏）时取消 */
-const pendingDuckTimers = new Set<number>();
+/** 停一条音效：取消它尚未触发的压低通知计时器，再停掉全部层的源（stop 对
+ *  未起声的排程同样取消它）——发声上限挤掉最旧一条、开关关、切后台都走这，
+ *  不再为一条已经停掉的音效压低音乐 */
+function stopVoice(voice: ActiveVoice): void {
+  if (voice.duckTimer !== undefined) {
+    window.clearTimeout(voice.duckTimer);
+    voice.duckTimer = undefined;
+  }
+  for (const source of voice.sources) {
+    try {
+      source.stop();
+    } catch {
+      // 已停止等：吞掉
+    }
+  }
+  voice.sources.length = 0;
+}
 
 /**
  * 到起播时刻再通知压低：带「压低音乐」标记的音效常有延迟（胜负在最后
  * 一张牌的声音之后、提醒音在事件音播完之后），排程瞬间就通知会让音乐提前
- * 压低并保持到窗口结束。按排程延迟排一个 setTimeout，到起播时刻才通知
- * （窗口时长仍取音效表的 durationMs）；延迟 0 的照旧立即通知。
- * 停掉全部音效（stopAllSoundEffects）时一并取消，被取消的排程音不再通知。
+ * 压低并保持到窗口结束。按排程延迟排一个 setTimeout（挂在条目上，见
+ * ActiveVoice.duckTimer，随条目停掉而取消），到起播时刻才通知（窗口时长
+ * 仍取音效表的 durationMs）；延迟 0 的照旧立即通知。
  */
-function notifyMusicDuckAtStart(delayMs: number, durationMs: number): void {
+function scheduleDuckNotify(
+  voice: ActiveVoice,
+  delayMs: number,
+  durationMs: number,
+): void {
   if (delayMs <= 0) {
     notifyMusicDuck(0, durationMs);
     return;
   }
   const timer = window.setTimeout(() => {
-    pendingDuckTimers.delete(timer);
+    voice.duckTimer = undefined;
     notifyMusicDuck(0, durationMs);
   }, delayMs);
-  pendingDuckTimers.add(timer);
+  voice.duckTimer = timer;
 }
 
 /**
  * 记录一条待播项的层源组：播完（含被停掉）的源自动移出组、空组移出
  * 队列；在播 / 已排程的条数超过 8 时停掉最旧一条的全部层——复合音的各层
- * 一起算一条、一起停，队头即最旧（数组按加入序排）。
+ * 一起算一条、一起停，队头即最旧（数组按加入序排）；被挤掉那条的压低
+ * 通知计时器随 stopVoice 一并取消。
  */
-function trackVoice(voice: AudioBufferSourceNode[]): void {
-  if (voice.length === 0) {
+function trackVoice(voice: ActiveVoice): void {
+  if (voice.sources.length === 0) {
     return;
   }
   for (let i = activeVoices.length - 1; i >= 0; i -= 1) {
-    if (activeVoices[i].length === 0) {
+    if (activeVoices[i].sources.length === 0) {
       activeVoices.splice(i, 1);
     }
   }
@@ -243,13 +261,7 @@ function trackVoice(voice: AudioBufferSourceNode[]): void {
     if (oldest === undefined) {
       break;
     }
-    for (const source of oldest) {
-      try {
-        source.stop();
-      } catch {
-        // 已停止等：吞掉
-      }
-    }
+    stopVoice(oldest);
   }
 }
 
@@ -313,7 +325,7 @@ function playOne(
       head = panner;
     }
     // 各层源收进同一组：一条待播项一起起、一起停（上限按「一条」计）
-    const voice: AudioBufferSourceNode[] = [];
+    const voice: ActiveVoice = { sources: [] };
     for (const layer of layers) {
       const source = ctx.createBufferSource();
       source.buffer = layer.buffer;
@@ -322,17 +334,18 @@ function playOne(
       source.connect(head);
       source.start(startAt + layer.offsetMs / 1000);
       // 播完（含被停掉）移出组；组空了等 trackVoice 里清队
-      voice.push(source);
+      voice.sources.push(source);
       source.onended = () => {
-        const index = voice.indexOf(source);
+        const index = voice.sources.indexOf(source);
         if (index >= 0) {
-          voice.splice(index, 1);
+          voice.sources.splice(index, 1);
         }
       };
     }
-    // 带压低标记的音效到起播时刻再通知音乐侧压低（窗口按时长给）
+    // 带压低标记的音效到起播时刻再通知音乐侧压低（窗口按时长给）；计时器
+    // 挂在条目上，这条音效被停（上限挤掉、开关关、切后台）时一并取消
     if (sound.duckMusic) {
-      notifyMusicDuckAtStart(sound.delayMs, entry.durationMs);
+      scheduleDuckNotify(voice, sound.delayMs, entry.durationMs);
     }
     trackVoice(voice);
   } catch {
