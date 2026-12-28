@@ -159,6 +159,11 @@ const FRAME_SMALL = 360;
 const FRAME_PHONE = 390;
 const FRAME_DESKTOP = 720;
 
+/** 牌背扇的半角上限与半径比例：与 opponentFan 的 MAX_HALF_DEG / RADIUS_RATIO
+ *  同值（见下方牌背扇一节） */
+const FAN_MAX_HALF_RAD = (20 * Math.PI) / 180;
+const FAN_RADIUS_RATIO = 0.55;
+
 type Stops = ReadonlyArray<readonly [number, number]>;
 
 /** 分段线性插值（两端夹紧） */
@@ -307,9 +312,23 @@ export function tableLayout(
   );
 
   // ===== 牌背扇 =====
-  const backsReach = Math.round(backH * 1.12) - 8;
-  const backsHalfSpan =
-    Math.round(backW / 2 + backH * Math.sin((20 * Math.PI) / 180)) + 2;
+  // 预留区域不小于 opponentFan 的真实上界（#28 实测旧公式差 1–4px）：按它的
+  // 半角上限 20°（张数 ≥4 就到顶）、半径比例 0.55 取值，cornerLift 用与角度
+  // 无关的上界 hypot(半宽, 牌高 + 半径)（半角没到顶角最高角时它比真实值大，
+  // 上界对所有张数成立）；常数与 opponentFan 的 MAX_HALF_DEG / RADIUS_RATIO
+  // 同值，独立写出避免互相 import。伸出量扣除塞进座位块的 8px 根部
+  // （SeatLayer 的 BACK_TUCK），向上取整只放不小
+  const backsReach =
+    Math.ceil(
+      1 -
+        FAN_RADIUS_RATIO * backH * Math.cos(FAN_MAX_HALF_RAD) +
+        (backW / 2) * Math.sin(FAN_MAX_HALF_RAD) +
+        Math.hypot(backW / 2, backH * (1 + FAN_RADIUS_RATIO)),
+    ) - 8;
+  const backsHalfSpan = Math.ceil(
+    (backW / 2) * Math.cos(FAN_MAX_HALF_RAD) +
+      backH * (1 + FAN_RADIUS_RATIO) * Math.sin(FAN_MAX_HALF_RAD),
+  );
 
   // ===== 方向环与摸牌堆 =====
   const ringCx = width / 2;
