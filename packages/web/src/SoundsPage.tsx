@@ -3,20 +3,31 @@
 // 首页）。页面分区按规格 #33 留好三块——音效表（本票）、试听条件（#39 加
 // 「我的 / 对手」与座位边）、音乐（#46）——后面的票往对应分区里填，不改结构。
 // 音效表从 soundCatalog.ts 自动生成：每加一种音效，这里自动多一行。
+import { useState } from "react";
 import type { SoundEntry } from "./soundCatalog";
 import { SOUND_CATALOG } from "./soundCatalog";
 import { navigateToHash } from "./hashNavigate";
 import { auditionSound } from "./soundAudition";
-import { playSounds, unlockSounds } from "./soundPlayer";
+import { playSounds, unlockSounds, whenSoundsLoaded } from "./soundPlayer";
 import styles from "./SoundsPage.module.css";
 
 export default function SoundsPage() {
+  // 首次点击时预加载还没完成，等它结束再播（期间显示加载提示）
+  const [waitingLoad, setWaitingLoad] = useState(false);
+
   function handlePlay(entry: SoundEntry) {
     // 浏览器要求在手势里创建 AudioContext：第一次点击在此解锁（重复调用安全，
     // 也顺带恢复挂起的上下文、开始预加载）
     unlockSounds();
-    // 走播放器正常的播放入口（与对局 hook 用同一个），立即播一声
-    playSounds([auditionSound(entry)]);
+    // 走播放器正常的播放入口（与对局 hook 用同一个）。直接播会被「未解码完
+    // 就跳过、不排队补播」吞掉——首次点击那一声就永远不响——所以先等预加载
+    // 结束（已加载完时立即 resolve，失败也 resolve 不 reject）再交给它。
+    // 对局路径不经过这里，行为不变。
+    setWaitingLoad(true);
+    void whenSoundsLoaded().then(() => {
+      setWaitingLoad(false);
+      playSounds([auditionSound(entry)]);
+    });
   }
 
   function handleBackToHome() {
@@ -41,6 +52,11 @@ export default function SoundsPage() {
 
       <section className={styles.section}>
         <h2 className={styles.sectionTitle}>音效表</h2>
+        {waitingLoad && (
+          <p className={styles.note} role="status">
+            正在加载音效…
+          </p>
+        )}
         <table className={styles.table}>
           <thead>
             <tr>
