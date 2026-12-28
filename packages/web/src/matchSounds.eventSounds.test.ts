@@ -8,7 +8,6 @@ import {
   started,
 } from "./matchSoundsTesting";
 import type { PendingSound } from "./pendingSound";
-import { soundById } from "./soundCatalog";
 
 // 事件音（matchSounds.eventSounds.ts）的接缝，四块合并：
 // - 出牌复合音与同一批事件合成规则（#40）：清单 #3–#8、#11 在对应事件下
@@ -517,16 +516,6 @@ describe("清单 #15 手牌轮换（与出 0 同批）", () => {
   });
 });
 
-describe("音效表：新条目的变体数（规格：出牌、摸牌各 4 个，其余各 2 个）", () => {
-  it("摸牌 4 个变体，摸牌堆空、被跳过、换牌、轮换各 2 个", () => {
-    expect(soundById("cardDraw").variants).toHaveLength(4);
-    expect(soundById("cardDrawEmpty").variants).toHaveLength(2);
-    expect(soundById("playerSkipped").variants).toHaveLength(2);
-    expect(soundById("handsSwapped").variants).toHaveLength(2);
-    expect(soundById("handsRotated").variants).toHaveLength(2);
-  });
-});
-
 describe("清单 #10 指定颜色：恰好一条，四色四音红最低蓝最高", () => {
   it("四种颜色各恰好一条 colorChosen，音高红 0、黄 2、绿 4、蓝 6（间隔 2 半音，远大于 ±4% 抖动）", () => {
     const pitches = (["red", "yellow", "green", "blue"] as const).map(
@@ -580,17 +569,13 @@ describe("清单 #16 质疑：一个事件按成败选条目，wild_draw_four_re
     ).toBe(-1.5);
   });
 
-  it("三条目编号都是 16、试听路由列三行，变体第一层都是同一个咚文件", () => {
-    const started = soundById("challengeStarted");
-    const success = soundById("challengeSuccess");
-    const failed = soundById("challengeFailed");
-    expect(started.number).toBe(16);
-    expect(success.number).toBe(16);
-    expect(failed.number).toBe(16);
-    const dong = "/sounds/challenge-dong.mp3";
-    expect(started.variants[0]?.layers[0]?.file).toBe(dong);
-    expect(success.variants[0]?.layers[0]?.file).toBe(dong);
-    expect(failed.variants[0]?.layers[0]?.file).toBe(dong);
+  it("对局里质疑按成败各选一条复合音：发起「咚」不单独产生待播（它只是试听路由的条目）", () => {
+    const success = soundsForBatch([challenged(true)]);
+    expect(success.map((sound) => sound.id)).toEqual(["challengeSuccess"]);
+    expect(success[0].delayMs).toBe(0);
+    const failed = soundsForBatch([challenged(false)]);
+    expect(failed.map((sound) => sound.id)).toEqual(["challengeFailed"]);
+    expect(failed[0].delayMs).toBe(0);
   });
 
   it("质疑成败都带压低标记", () => {

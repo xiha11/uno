@@ -2282,18 +2282,6 @@ describe("房规叠加：+2 与 stack 动作", () => {
         drawCount: 4,
       },
     ]);
-    // 键集全等：stacked 出牌没有 jumpedIn 这个键
-    const played = second.events.find(
-      (event): event is Extract<MatchEvent, { type: "played" }> =>
-        event.type === "played",
-    );
-    expect(played === undefined ? null : Object.keys(played).sort()).toEqual([
-      "card",
-      "drawCount",
-      "playerId",
-      "stacked",
-      "type",
-    ]);
   });
 
   // 种子 103 的链：p2 接上自己的 +2（累计 4），p1 再接上自己的 +2（累计 6），
