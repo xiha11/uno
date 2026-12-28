@@ -1,0 +1,76 @@
+/* 座位头像样式（ticket #28，照原型分支的 Avatar.module.css 重写）：
+   尺寸吃牌桌根元素下发的 --uno-avatar-size（tableLayout.metrics.avatar）；
+   边框画进尺寸里（border-box），紧凑视口的座位块才装得下。
+   待机动效：呼吸 + 轻微摆动（根元素）、眨眼（眼睛组），周期与相位由
+   玩家 id 推导（Avatar.tsx 下发 --av-* 变量）；轮到该玩家时呼吸加快
+   并加金色发光环。prefers-reduced-motion 时全部关闭。 */
+
+.root {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  box-sizing: border-box;
+  width: var(--uno-avatar-size, 36px);
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 2px solid rgb(255 255 255 / 85%);
+  border-radius: 30%;
+  box-shadow: 0 2px 4px rgb(0 0 0 / 40%);
+  /* 呼吸的支点靠下，摆动时像立在座位上 */
+  transform-origin: 50% 85%;
+  animation: avatar-breathe var(--av-breathe, 3s) ease-in-out infinite;
+}
+
+/* 轮到该玩家：动画明显加快，并加发光环（余光也能注意到轮到谁，#28） */
+.active {
+  animation-duration: calc(var(--av-breathe, 3s) * 0.45);
+  border-color: #ffe14d;
+  box-shadow:
+    0 0 0 3px rgb(255 225 77 / 70%),
+    0 0 14px 5px rgb(255 225 77 / 55%);
+}
+
+.art {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* 眨眼：整组眼睛纵向压扁一下（transform-box 让缩放以眼睛组自身为基准） */
+.eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: avatar-blink var(--av-blink, 4s) ease-in-out infinite;
+  animation-delay: var(--av-blink-delay, 0s);
+}
+
+@keyframes avatar-breathe {
+  0%,
+  100% {
+    transform: scale(1) rotate(-1.5deg);
+  }
+
+  50% {
+    transform: scale(1.05) rotate(1.5deg);
+  }
+}
+
+@keyframes avatar-blink {
+  0%,
+  92%,
+  100% {
+    transform: scaleY(1);
+  }
+
+  95% {
+    transform: scaleY(0.12);
+  }
+}
+
+/* 减少动态效果：头像静止（轮到的发光环保留，不随时间变化） */
+@media (prefers-reduced-motion: reduce) {
+  .root,
+  .eyes {
+    animation: none;
+  }
+}
