@@ -6,8 +6,8 @@ import { tableLayout, type TableRect, type TableSeatSide } from "./tableLayout";
 // 三个基准视口：手机横屏 844×390、小横屏 740×360、桌面 1280×720；
 // 其余框高在基准之间按高度分段线性插值，两端夹紧；百分比量按框宽/框高取。
 // 舍入约定（与实现一致）：ringCy / ringSize / pileCx / handCx / 侧边槽块顶
-// 四舍五入，backsReach / backsHalfSpan 向上取整（预留区域不小于 opponentFan
-// 的真实上界），侧边座位块高向下取整，其余保留插值原值。
+// 四舍五入，backsReach / backsHalfSpan 向上取整（预留区域取 opponentFan
+// fanBounds 的真实上界），侧边座位块高向下取整，其余保留插值原值。
 
 const PHONE = { width: 844, height: 390 } as const;
 const SMALL = { width: 740, height: 360 } as const;
@@ -192,8 +192,8 @@ describe("tableLayout", () => {
       expect(m.handCx).toBe(470); // round(107 + 725.84/2)
       expect(m.handTop).toBeCloseTo(260.75, 10); // 390 − 28 − 135×75%
 
-      // 牌背扇（预留 ≥ opponentFan 的真实上界：伸出 = ceil(40.03) − 8、
-      // 半宽 = ceil(27.83)，见 opponentFan.computeOpponentFan 的 reach/halfSpan）
+      // 牌背扇（预留 ≥ opponentFan 的真实上界：伸出 = ceil(40.03) − FAN_TUCK、
+      // 半宽 = ceil(27.83)，见 opponentFan.fanBounds(22)）
       expect(m.backsReach).toBe(33);
       expect(m.backsHalfSpan).toBe(28);
 
@@ -324,8 +324,8 @@ describe("tableLayout", () => {
       expect(m.handMaxW).toBeCloseTo(1100.8, 10); // min(1280×86%, 1280−136−8)
       expect(m.handCx).toBe(686); // round(136 + 1100.8/2)
       expect(m.handTop).toBeCloseTo(510.6, 10); // 720 − 36 − 204×85%
-      // 牌背扇（预留 ≥ opponentFan 的真实上界：伸出 = ceil(50.67) − 8、
-      // 半宽 = ceil(35.42)）
+      // 牌背扇（预留 ≥ opponentFan 的真实上界：伸出 = ceil(50.67) − FAN_TUCK、
+      // 半宽 = ceil(35.42)，见 opponentFan.fanBounds(28)）
       expect(m.backsReach).toBe(43);
       expect(m.backsHalfSpan).toBe(36);
       expect(m.actionGap).toBe(6);

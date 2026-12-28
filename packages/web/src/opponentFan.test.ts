@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeOpponentFan } from "./opponentFan";
+import { computeOpponentFan, fanBounds } from "./opponentFan";
 
 // 对手牌背扇几何（ticket #28，照原型分支的 opponentFan）：牌背在一张
 // 「根部在下沿」的正方形里排开、各自绕底部中心转开，调用方再把正方形
@@ -43,23 +43,25 @@ describe("对手牌背扇的几何", () => {
     expect(computeOpponentFan(40, PHONE_BACK_W).cards).toHaveLength(40);
   });
 
-  it("每张牌背都落在扇的区域里：到根部线的伸出距离 ≤ reach，到中线的距离 ≤ halfSpan", () => {
-    // reach / halfSpan 是区域上界（角度上限 20° 时取到）：半宽 =
-    // 11·cos20° + (33 + 0.55×33)·sin20° ≈ 27.8；伸出 = 枢轴落差
-    // 1 − 18.15·cos20° + 11·sin20°，加顶角翘高 hypot(11, 51.15) ≈ 40.0
-    // （转角居中的牌背外顶角比端牌更高）
+  it("每张牌背都落在扇的区域上界里：伸出 ≤ fanBounds.reach，到中线 ≤ fanBounds.halfSpan", () => {
+    // fanBounds 是预留牌背区用的区域上界（角度上限 20° 时取到，张数 ≥4
+    // 就到顶）：半宽 = 11·cos20° + (33 + 0.55×33)·sin20° ≈ 27.8；伸出 =
+    // 枢轴落差 1 − 18.15·cos20° + 11·sin20°，加顶角翘高 hypot(11, 51.15)
+    // ≈ 40.0（转角居中的牌背外顶角比端牌更高）
+    const bound = fanBounds(PHONE_BACK_W);
+    expect(bound.reach).toBeCloseTo(40.0, 1);
+    expect(bound.halfSpan).toBeCloseTo(27.8, 1);
     const fan = computeOpponentFan(8, PHONE_BACK_W);
-    expect(fan.reach).toBeCloseTo(40.0, 1);
-    expect(fan.halfSpan).toBeCloseTo(27.8, 1);
     for (const card of fan.cards) {
       for (const [x, y] of corners(card, PHONE_BACK_W, fan.radius)) {
         expect(x).toBeGreaterThanOrEqual(-0.01);
         expect(x).toBeLessThanOrEqual(fan.size + 0.01);
         expect(y).toBeGreaterThanOrEqual(-0.01);
         expect(y).toBeLessThanOrEqual(fan.size + 0.01);
-        expect(fan.size - y).toBeLessThanOrEqual(fan.reach + 0.01);
+        // 牌背不伸出预留区（tableLayout 的 backs 按 fanBounds 算）
+        expect(fan.size - y).toBeLessThanOrEqual(bound.reach + 0.01);
         expect(Math.abs(x - fan.size / 2)).toBeLessThanOrEqual(
-          fan.halfSpan + 0.01,
+          bound.halfSpan + 0.01,
         );
       }
     }

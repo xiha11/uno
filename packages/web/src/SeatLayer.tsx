@@ -6,7 +6,7 @@ import { distinctAvatarTraits, type AvatarTraits } from "./avatarTraits";
 import CardBack from "./CardBack";
 import type { NicknameEntry } from "./describeEvent";
 import { turnBadge } from "./matchControls";
-import { computeOpponentFan, SIDE_ROTATION } from "./opponentFan";
+import { computeOpponentFan, FAN_TUCK, SIDE_ROTATION } from "./opponentFan";
 import {
   rectStyle,
   type TableLayout,
@@ -33,8 +33,9 @@ import styles from "./SeatLayer.module.css";
 // 对局（单机）只靠头像动效表示轮到谁。现有的回合文字（「出牌中」「轮到你出牌」）保留
 // 为无障碍名称（视觉隐藏），不再占徽章行。
 // 对手手牌（#28）：座位块旁画出手牌张数那么多的牌背（CardBack），照
-// opponentFan 的几何从座位块伸向桌心；扇的根部塞进座位块 8px、画在块的
-// 后面（DOM 序在块之前，块的底色盖住根部），不盖徽章行。我不画牌背。
+// opponentFan 的几何从座位块伸向桌心；摆位按座位槽的牌背预留区
+// （slot.backs），扇的根部塞进座位块 FAN_TUCK px、画在块的后面（DOM 序在
+// 块之前，块的底色盖住根部），不盖徽章行。我不画牌背。
 // 牌上带房主标记（issue #13 大厅同款）、托管中（issue #17）、只剩一张牌的
 // UNO 标记（issue #13）与 +2/+4 的待摸张数——徽章行内容沿用旧版座位块。
 // 昵称与托管标记来自房间快照的 seats；UNO 标记自算；回合计时自己订阅
@@ -56,45 +57,39 @@ interface SeatLayerProps {
   layout: TableLayout;
 }
 
-/** 牌背扇的根部塞进座位块的深度（px）：tableLayout 的 backsReach 预留了这 8px */
-const BACK_TUCK = 8;
-
 /**
- * 牌背扇正方形在座位层里的位置：根部那条边（正方形靠座位块的一侧，转过后
- * 是块的某条边）塞进块内 BACK_TUCK px，扇自由端朝桌心伸出。
+ * 牌背扇正方形在座位层里的位置：按座位槽的牌背预留区（slot.backs，与
+ * tableLayout 的预留同源）摆放——根部那条边（正方形靠座位块的一侧，转过后
+ * 是块的某条边）越过预留区的内缘、再塞进块内 FAN_TUCK px（opponentFan
+ * 导出的塞入深度，预留区也按它回扣），扇自由端朝桌心伸出。
  */
-function fanPlace(
-  side: TableSeatSlot["side"],
-  rect: TableRect,
-  size: number,
-): CSSProperties {
-  if (side === "top") {
+function fanPlace(slot: TableSeatSlot, size: number): CSSProperties {
+  const backs = slot.backs;
+  if (slot.side === "top") {
     return {
-      left: rect.left + rect.width / 2 - size / 2,
-      top: rect.top + rect.height - BACK_TUCK,
+      left: backs.left + backs.width / 2 - size / 2,
+      top: backs.top - FAN_TUCK,
     };
   }
-  if (side === "left") {
+  if (slot.side === "left") {
     return {
-      left: rect.left + rect.width - BACK_TUCK,
-      top: rect.top + rect.height / 2 - size / 2,
+      left: backs.left - FAN_TUCK,
+      top: backs.top + backs.height / 2 - size / 2,
     };
   }
   return {
-    left: rect.left + BACK_TUCK - size,
-    top: rect.top + rect.height / 2 - size / 2,
+    left: backs.left + backs.width + FAN_TUCK - size,
+    top: backs.top + backs.height / 2 - size / 2,
   };
 }
 
 /** 一个对手的牌背扇：张数 = 手牌数，从座位块伸向桌心（照原型 OpponentBacks） */
 function OpponentFan({
   slot,
-  rect,
   count,
   backWidth,
 }: {
   slot: TableSeatSlot;
-  rect: TableRect;
   count: number;
   backWidth: number;
 }) {
@@ -106,7 +101,7 @@ function OpponentFan({
     <span
       className={styles.fan}
       style={{
-        ...fanPlace(slot.side, rect, fan.size),
+        ...fanPlace(slot, fan.size),
         width: fan.size,
         height: fan.size,
         transform: `rotate(${SIDE_ROTATION[slot.side]}deg)`,
@@ -343,7 +338,6 @@ export default function SeatLayer({
             {fanSlot !== undefined && (
               <OpponentFan
                 slot={fanSlot}
-                rect={rect}
                 count={handCount}
                 backWidth={backWidth}
               />
