@@ -172,6 +172,27 @@ curl http://localhost:1357/
 
 完整验证：浏览器打开 <http://localhost:1357>，按「打一局（单机）」的步骤完整打完一局。
 
+## 发布
+
+推送 `vX.Y.Z` 格式的 tag 会触发 `.github/workflows/release.yml`，构建镜像并推送到阿里云 ACR；预发布版在后面加连字符后缀，如 `v1.2.0-beta.1`。版本号以 tag 为准，各 `package.json` 不维护 `version`。
+
+```sh
+git tag v1.2.0
+git push origin v1.2.0
+```
+
+镜像地址为 `<ACR_REGISTRY>/<ACR_NAMESPACE>/uno`，每次推送的 tag：
+
+| 推送的 tag | 镜像 tag |
+| --- | --- |
+| `v1.2.0`，是最高的正式版 | `1.2.0` 和 `latest` |
+| `v1.2.0`，已有更高的正式版 | 只有 `1.2.0` |
+| `v1.2.0-beta.1` | 只有 `1.2.0-beta.1` |
+
+`latest` 只跟最高的正式版走，所以重发旧版本不会把它拉回去。重新发布某个已有版本：在 Actions 页面手动运行 Release 工作流，`tag` 填该 tag；工作流检出 tag 对应的代码构建，界面上选的分支不影响结果。
+
+仓库要配置四个 secrets：`ACR_REGISTRY`（镜像仓库主机名，如 `registry.cn-hangzhou.aliyuncs.com`）、`ACR_NAMESPACE`（命名空间）、`ACR_REGISTRY_USERNAME`、`ACR_REGISTRY_PASSWORD`。发布工作流不跑 lint 和测试，这些由 CI 单独跑，不会拦住发布。
+
 ## 代码导读
 
 - `packages/shared/src/`：牌与规则引擎（`match.ts`）、协议消息（`protocol.ts`）、确定性随机数（`random.ts`）。
